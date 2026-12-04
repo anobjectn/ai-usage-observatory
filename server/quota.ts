@@ -77,10 +77,6 @@ function isValidUsagePayload(value: unknown): value is { generatedAt?: number; p
   );
 }
 
-function isOptionalString(value: unknown): boolean {
-  return value === undefined || value === null || typeof value === "string";
-}
-
 function isValidResetsPayload(value: unknown): value is Record<string, unknown> {
   if (!isPlainObject(value)) return false;
   const banked = value.codexBankedResetCredits;
@@ -90,9 +86,9 @@ function isValidResetsPayload(value: unknown): value is Record<string, unknown> 
     && banked.credits.every((credit) =>
       isPlainObject(credit)
       && typeof credit.id === "string"
-      && isOptionalString(credit.title)
-      && isOptionalString(credit.status)
-      && isOptionalString(credit.expiresAt),
+      && typeof credit.title === "string"
+      && typeof credit.status === "string"
+      && (credit.expiresAt === null || typeof credit.expiresAt === "string"),
     );
 }
 

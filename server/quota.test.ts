@@ -130,7 +130,7 @@ test("malformed /usage payloads fail gracefully without crashing local analytics
     stubFetch((url) => {
       if (url.includes("/usage")) return { body: { generatedAt: 1, providers: [{ provider: "anthropic", status: "ok", source: "api", snapshot }] } };
       if (url.includes("/resets")) {
-        return { body: { codexBankedResetCredits: { credits: [{ id: "c1", title: { bad: true }, status: "available" }] } } };
+        return { body: { codexBankedResetCredits: { credits: [{ id: "c1", title: { bad: true }, status: "available", expiresAt: null }] } } };
       }
       return { body: {} };
     });
@@ -141,6 +141,44 @@ test("malformed /usage payloads fail gracefully without crashing local analytics
     expect(invalid.error).toContain("/usage: invalid response shape");
     expect(invalid.error).toContain("/resets: invalid response shape");
   }
+
+  for (const badCredit of [
+    { id: 123, title: "Bonus", status: "available", expiresAt: null },
+    { id: "c1", title: null, status: "available", expiresAt: null },
+    { id: "c1", title: "Bonus", status: null, expiresAt: null },
+    { id: "c1", title: "Bonus", status: "available" }, // omitted expiresAt
+    { id: "c1", title: "Bonus", status: "available", expiresAt: 12345 },
+  ]) {
+    stubFetch((url) => {
+      if (url.includes("/usage")) return { body: { generatedAt: 1, providers: [] } };
+      if (url.includes("/resets")) return { body: { codexBankedResetCredits: { credits: [badCredit] } } };
+      return { body: {} };
+    });
+    const badResets = await collectQuota();
+    expect(badResets.sourceState).toBe("degraded");
+    expect(badResets.resets).toBeUndefined();
+    expect(badResets.error).toContain("/resets: invalid response shape");
+  }
+
+  stubFetch((url) => {
+    if (url.includes("/usage")) return { body: { generatedAt: 1, providers: [] } };
+    if (url.includes("/resets")) {
+      return {
+        body: {
+          codexBankedResetCredits: {
+            credits: [
+              { id: "c1", title: "Bonus", status: "available", expiresAt: null },
+              { id: "c2", title: "Promo", status: "available", expiresAt: "2026-12-31T00:00:00Z" },
+            ],
+          },
+        },
+      };
+    }
+    return { body: {} };
+  });
+  const validResets = await collectQuota();
+  expect(validResets.sourceState).toBe("connected");
+  expect(validResets.resets).toBeDefined();
 });
 
 test("a timeout while reading a response body reports timeout guidance instead of invalid JSON", async () => {
