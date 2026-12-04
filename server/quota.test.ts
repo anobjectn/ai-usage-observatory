@@ -8,10 +8,16 @@ import { windowsForModels } from "./session-quota-context";
 
 const realFetch = globalThis.fetch;
 const realEnabled = process.env.QUOTA_SERVICE_ENABLED;
+const realQuotaDbPath = process.env.QUOTA_DB_PATH;
+const realQuotaUrl = process.env.QUOTA_SERVICE_URL;
 afterEach(() => {
   globalThis.fetch = realFetch;
   if (realEnabled === undefined) delete process.env.QUOTA_SERVICE_ENABLED;
   else process.env.QUOTA_SERVICE_ENABLED = realEnabled;
+  if (realQuotaDbPath === undefined) delete process.env.QUOTA_DB_PATH;
+  else process.env.QUOTA_DB_PATH = realQuotaDbPath;
+  if (realQuotaUrl === undefined) delete process.env.QUOTA_SERVICE_URL;
+  else process.env.QUOTA_SERVICE_URL = realQuotaUrl;
 });
 
 function stubFetch(handler: (url: string, init?: RequestInit) => { status?: number; body: unknown }) {
@@ -21,6 +27,86 @@ function stubFetch(handler: (url: string, init?: RequestInit) => { status?: numb
     return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
   }) as typeof fetch;
 }
+
+test("an optional absent service stays quiet, but explicit or previously connected service outages explain recovery", async () => {
+  delete process.env.QUOTA_SERVICE_ENABLED;
+  delete process.env.QUOTA_SERVICE_URL;
+  process.env.QUOTA_DB_PATH = join(tmpdir(), `missing-quota-${crypto.randomUUID()}.sqlite`);
+  const offline = () => { globalThis.fetch = (async () => { throw new TypeError("Failed to fetch"); }) as unknown as typeof fetch; };
+  offline();
+  const optional = await collectQuota();
+  expect(optional.sourceState).toBe("disabled");
+  expect(optional.error).toBeUndefined();
+
+  process.env.QUOTA_SERVICE_ENABLED = "1";
+  const expected = await collectQuota();
+  expect(expected.sourceState).toBe("unreachable");
+  expect(expected.error).toContain("Could not reach quota-service");
+  expect(expected.error).toContain("bun run serve");
+
+  delete process.env.QUOTA_SERVICE_ENABLED;
+  stubFetch(() => ({ body: {} }));
+  expect((await collectQuota()).sourceState).toBe("connected");
+  offline();
+  expect((await collectQuota()).sourceState).toBe("unreachable");
+  stubFetch(() => ({ body: {} }));
+  const recovered = await collectQuota();
+  expect(recovered.sourceState).toBe("connected");
+  expect(recovered.error).toBeUndefined();
+});
+
+test("a responding service with HTTP errors is degraded, not described as stopped", async () => {
+  stubFetch(() => ({ status: 503, body: {} }));
+  const result = await collectQuota();
+  expect(result.sourceState).toBe("degraded");
+  expect(result.error).toContain("service status and logs");
+  expect(result.error).not.toContain("may be stopped");
+});
+
+test("an unreachable live service keeps local history and explains that live collection failed", async () => {
+  const path = join(tmpdir(), `quota-outage-${crypto.randomUUID()}.sqlite`);
+  const db = new Database(path);
+  db.run("CREATE TABLE snapshots (id INTEGER PRIMARY KEY, provider TEXT, status TEXT, captured_at INTEGER, snapshot_json TEXT)");
+  db.run("CREATE TABLE reset_credits (id INTEGER PRIMARY KEY, status TEXT, captured_at INTEGER, credits_json TEXT)");
+  db.run("INSERT INTO snapshots VALUES (1, 'anthropic', 'ok', 1000, ?)", [
+    JSON.stringify({ kind: "window", fiveHour: { usedPercent: 25, resetsAt: 10_000 } }),
+  ]);
+  db.close();
+  process.env.QUOTA_DB_PATH = path;
+  globalThis.fetch = (async () => { throw new TypeError("Failed to fetch"); }) as unknown as typeof fetch;
+  try {
+    const result = await collectQuota();
+    expect(result).toMatchObject({ available: true, sourceState: "history_only", history: { available: true } });
+    expect(result.history.series[0]?.usedPercent).toBe(25);
+    expect(result.error).toContain("Could not reach quota-service");
+    expect(result.error).toContain("bun run serve");
+  } finally { rmSync(path, { force: true }); }
+});
+
+test("remote-service guidance avoids local restart instructions and strips URL credentials and query parameters", () => {
+  const result = Bun.spawnSync([process.execPath, "-e", `
+    import { collectQuota } from ${JSON.stringify(join(import.meta.dir, "quota.ts"))};
+    globalThis.fetch = async () => { throw new Error("offline"); };
+    const quota = await collectQuota();
+    console.log(JSON.stringify({ source: quota.source, error: quota.error, state: quota.sourceState }));
+  `], {
+    env: {
+      ...process.env, QUOTA_SERVICE_ENABLED: "1",
+      QUOTA_SERVICE_URL: "https://fixture:fixture-password@quota.example.invalid/quota?api_key=fixture-token",
+      QUOTA_DB_PATH: join(tmpdir(), `missing-quota-${crypto.randomUUID()}.sqlite`),
+    },
+    stdout: "pipe", stderr: "pipe",
+  });
+  expect(result.exitCode).toBe(0);
+  const output = result.stdout.toString();
+  const quota = JSON.parse(output);
+  expect(quota.state).toBe("unreachable");
+  expect(quota.source).toBe("https://quota.example.invalid/quota");
+  expect(quota.error).toContain("reachable from the AIUO server");
+  expect(quota.error).not.toContain("bun run serve");
+  expect(output).not.toContain("fixture-password");
+  expect(output).not.toContain("fixture-token");
+});
 
 describe("collectQuota field preservation", () => {
   test("passes usageCredits, codexCredits, anthropicWebCredits, timestamps, and rawLimits through untouched", async () => {

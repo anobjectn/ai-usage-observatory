@@ -322,9 +322,9 @@ export function Sources({
             {data.quotas.sourceState === "disabled"
               ? "Optional provider allowance collection is off."
               : data.quotas.sourceState === "history_only"
-                ? "Recognized read-only history is available. Live collection is off."
+                ? "Read-only local history is available, but live quota-service is unreachable."
                 : data.quotas.sourceState === "degraded"
-                  ? "Valid provider data remains available, but one or more quota sources failed."
+                  ? "quota-service responded, but one or more live endpoints failed. Available readings are retained."
                   : data.quotas.available
                     ? "Authoritative allowance data from quota-service."
                     : "Configured quota-service is unreachable. Analytics continue normally."}

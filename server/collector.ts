@@ -462,8 +462,8 @@ async function buildSnapshot() {
           : quota.sourceState === "degraded" || quota.sourceState === "history_only" ? "degraded"
             : quota.sourceState === "disabled" ? "disabled" : "unavailable",
         detail: quota.sourceState === "connected" ? "Provider-reported limits connected"
-          : quota.sourceState === "history_only" ? "Read-only local history available; live collection is off"
-            : quota.sourceState === "degraded" ? `Some quota sources failed; valid provider data was preserved${quota.error ? ` · ${quota.error}` : ""}`
+          : quota.sourceState === "history_only" ? `Read-only local history available; live quota-service is unreachable${quota.error ? ` · ${quota.error}` : ""}`
+            : quota.sourceState === "degraded" ? `Some quota endpoints failed; available readings were preserved${quota.error ? ` · ${quota.error}` : ""}`
               : quota.sourceState === "disabled" ? "Optional quota collection is off"
                 : quota.error ?? "Configured quota-service could not be reached",
         kind: "provider quota",

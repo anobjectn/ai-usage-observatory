@@ -29,6 +29,12 @@ process group with `USAGE_OBSERVATORY_MANAGED=1`, a per-start boot id, and a Bun
 only its own child, and exits when that child exits outside an update. The server exits when its
 launcher disappears. `bun run dev` and `bun run start:server` run no launcher.
 
+`server/update/launcher-lock.ts` holds a nonblocking OS advisory lock on the permanent
+`.usage-observatory/launcher.guard` inode for the launcher's lifetime (Bun FFI to macOS/Linux
+`flock`). The kernel releases it on exit, including SIGKILL. Under that guard, startup reclaims
+legacy JSON ownership only for a valid lock whose PID probe returns ESRCH and whose port is
+free. Live PIDs, permission errors, malformed ownership, and port conflicts fail closed.
+
 - **Check** (`server/update/git.ts`) runs fixed Git argv without a shell and without prompts. It
   rejects unsupported checkouts (not `main`, detached, no `origin`, other upstream, shallow,
   linked worktree, sparse, submodules), in-progress Git operations, and then fetches only

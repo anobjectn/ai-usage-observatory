@@ -6,6 +6,16 @@ import type { QuotaObservation, QuotaPlan, QuotaProvider, QuotaReach } from "../
 
 const baseUrl = process.env.QUOTA_SERVICE_URL ?? "http://127.0.0.1:8787";
 const defaultHistoryDbPath = join(homedir(), ".quota-service", "quota.db");
+let quotaServiceSeen = false;
+
+function quotaServiceLocation() {
+  try {
+    const url = new URL(baseUrl);
+    return { display: `${url.origin}${url.pathname.replace(/\/$/, "")}`, local: ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname) };
+  } catch {
+    return { display: "the configured URL", local: false };
+  }
+}
 
 type SnapshotHistoryRow = {
   provider: string;
@@ -634,16 +644,22 @@ export async function importAnthropicWebCredits(body: unknown): Promise<{ status
 export async function collectQuota() {
   const collectedAt = new Date().toISOString();
   const history = collectQuotaHistory();
+  const location = quotaServiceLocation();
   if (process.env.QUOTA_SERVICE_ENABLED === "0") {
-    return { available: false, source: baseUrl, sourceState: "disabled" as const, history, collectedAt };
+    return { available: false, source: location.display, sourceState: "disabled" as const, history, collectedAt };
   }
   const endpoint = async (path: string) => {
+    let reached = false;
     try {
       const response = await fetch(`${baseUrl}${path}`, { signal: AbortSignal.timeout(4000) });
-      if (!response.ok) throw new Error(`${path} returned ${response.status}`);
+      reached = true;
+      if (!response.ok) return { ok: false as const, reached, error: `${path} returned ${response.status}` };
       return { ok: true as const, data: await response.json() };
-    } catch (error) {
-      return { ok: false as const, error: error instanceof Error ? error.message : String(error) };
+    } catch {
+      return {
+        ok: false as const, reached,
+        error: `${path}: ${reached ? "invalid JSON response" : "request failed"}`,
+      };
     }
   };
   const [usageResult, resetsResult, statusResult] = await Promise.all([
@@ -674,25 +690,34 @@ export async function collectQuota() {
   }
   const failures = [usageResult, resetsResult, statusResult].flatMap((result) => result.ok ? [] : [result.error]);
   const successCount = 3 - failures.length;
-  const configured = Boolean(process.env.QUOTA_SERVICE_URL) || history.available;
+  if (successCount > 0) quotaServiceSeen = true;
+  const configured = process.env.QUOTA_SERVICE_ENABLED === "1" || Boolean(process.env.QUOTA_SERVICE_URL)
+    || history.available || quotaServiceSeen;
+  const reachable = [usageResult, resetsResult, statusResult].some((result) => result.ok || result.reached);
   const sourceState = successCount === 3
     ? "connected" as const
-    : successCount > 0
+    : reachable
       ? "degraded" as const
       : history.available
         ? "history_only" as const
         : configured
           ? "unreachable" as const
           : "disabled" as const;
+  const error = sourceState === "disabled" || !failures.length ? undefined
+    : `${reachable ? "Some requests to" : "Could not reach"} quota-service at ${location.display}. ${
+      reachable ? "Check its service status and logs."
+        : location.local ? "It may be stopped. Run bun run serve in the quota-service folder, then refresh AIUO."
+          : "Check that the service is running and QUOTA_SERVICE_URL is reachable from the AIUO server."
+    } Local usage analytics remain available. ${failures.join("; ")}`;
   return {
     available: successCount > 0 || history.available,
-    source: baseUrl,
+    source: location.display,
     sourceState,
     ...(usage ? { usage } : {}),
     ...(resetsResult.ok ? { resets: resetsResult.data } : {}),
     ...(statusResult.ok ? { status: statusResult.data } : {}),
     history,
-    ...(failures.length ? { error: failures.join("; ") } : {}),
+    ...(error ? { error } : {}),
     collectedAt,
   };
 }

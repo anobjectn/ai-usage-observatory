@@ -463,7 +463,7 @@ export function InformationSources({ data }: { data: DashboardData }) {
             {data.quotas.sourceState === "disabled"
               ? "Optional provider allowance collection is off"
               : data.quotas.sourceState === "history_only"
-                ? "Read-only local allowance history; live collection is off"
+                ? "Read-only local allowance history; live quota-service is unreachable"
                 : data.quotas.available
                   ? "Provider-reported allowance data"
                   : "Configured provider allowance service is unavailable; no quota estimate is substituted"}
