@@ -4,9 +4,19 @@ import { renderToStaticMarkup } from "react-dom/server";
 import type { DashboardData } from "../types";
 import { QuotaServiceWarning } from "./quota-service-warning";
 
-const render = (sourceState: DashboardData["quotas"]["sourceState"], error?: string) =>
+const render = (
+  sourceState: DashboardData["quotas"]["sourceState"],
+  error?: string,
+  providers?: NonNullable<DashboardData["quotas"]["usage"]>["providers"],
+) =>
   renderToStaticMarkup(createElement(QuotaServiceWarning, {
-    quotas: { available: false, collectedAt: "", sourceState, ...(error ? { error } : {}) },
+    quotas: {
+      available: false,
+      collectedAt: "",
+      sourceState,
+      ...(error ? { error } : {}),
+      ...(providers ? { usage: { generatedAt: 1, providers } } : {}),
+    },
   }));
 
 test("optional disabled, connected and legacy snapshots show no outage warning", () => {
@@ -18,6 +28,13 @@ test("known service failures are actionable and distinguish history from live re
   expect(html).toContain('role="status"');
   expect(html).toContain("Run bun run serve");
   expect(html).toContain("Read-only local quota history is still available");
-  expect(render("unreachable")).toContain("Local usage analytics remain available");
+  expect(html).toContain("QUOTA_SERVICE_ENABLED=0");
+  const unreachable = render("unreachable");
+  expect(unreachable).toContain("Local usage analytics remain available");
+  expect(unreachable).not.toContain("last-known quota readings");
+  const unreachableWithCache = render("unreachable", "Could not reach quota-service.", [
+    { provider: "anthropic", status: "stale", source: "anthropic_api", snapshot: null },
+  ]);
+  expect(unreachableWithCache).toContain("last-known quota readings");
   expect(render("degraded", "Some requests to quota-service failed")).toContain("last-known quota readings");
 });

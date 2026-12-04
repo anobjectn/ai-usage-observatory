@@ -182,6 +182,31 @@ describe("failure, recovery, and retry", () => {
     await restarted.recover();
     expect(restarted.job).toMatchObject({ phase: "failed", failedPhase: "installing", gitState: "target", retryable: true, target });
     expect(restarted.job?.failure?.code).toBe("interrupted");
+
+    // Manual rollback to `from` must clear stale `target` / `retryable` state on the next startup.
+    git(h.repo.work, "reset", "--keep", restarted.job!.from);
+    const afterManualReset = new Updater(h.deps);
+    await afterManualReset.recover();
+    expect(afterManualReset.job).toMatchObject({ phase: "failed", gitState: "unchanged", retryable: false });
+  });
+
+  test("a non-retryable drift failure stays non-retryable after recover even when HEAD is back at target", async () => {
+    const h = harness({
+      runStep: async (step) => {
+        if (step === "install") write(h.repo.work, "src/one.ts", "drifted\n");
+        return { ok: true, message: "" };
+      },
+    });
+    h.repo.push({ "src/one.ts": "1\n" });
+    await h.applied((await h.checked()).id);
+    expect(h.updater.job).toMatchObject({ phase: "failed", retryable: false });
+    expect(h.updater.job?.failure?.code).toBe("drift");
+
+    // Clean the working tree at target and restart: `drift` must remain non-retryable.
+    git(h.repo.work, "checkout", "--", "src/one.ts");
+    const restarted = new Updater(h.deps);
+    await restarted.recover();
+    expect(restarted.job).toMatchObject({ phase: "failed", gitState: "target", retryable: false });
   });
 
   test("retry needs HEAD at the target and a clean tree, then resumes at the first unfinished step", async () => {

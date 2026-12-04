@@ -4,17 +4,109 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { QuotaObservation, QuotaPlan, QuotaProvider, QuotaReach } from "../src/types";
 
-const baseUrl = process.env.QUOTA_SERVICE_URL ?? "http://127.0.0.1:8787";
+const defaultBaseUrl = "http://127.0.0.1:8787";
 const defaultHistoryDbPath = join(homedir(), ".quota-service", "quota.db");
 let quotaServiceSeen = false;
 
+function quotaServiceBaseUrl() {
+  return process.env.QUOTA_SERVICE_URL?.trim() || defaultBaseUrl;
+}
+
+function isLoopbackHost(hostname: string) {
+  const host = hostname.toLowerCase();
+  return host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]"
+    || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host);
+}
+
 function quotaServiceLocation() {
   try {
-    const url = new URL(baseUrl);
-    return { display: `${url.origin}${url.pathname.replace(/\/$/, "")}`, local: ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname) };
+    const url = new URL(quotaServiceBaseUrl());
+    return { display: `${url.origin}${url.pathname.replace(/\/+$/, "")}`, local: isLoopbackHost(url.hostname) };
   } catch {
     return { display: "the configured URL", local: false };
   }
+}
+
+function quotaEndpointUrl(path: string, extraParams?: Record<string, string>) {
+  const url = new URL(quotaServiceBaseUrl());
+  url.hash = "";
+  const prefix = url.pathname.replace(/\/+$/, "");
+  url.pathname = `${prefix}${path.startsWith("/") ? path : `/${path}`}`;
+  if (extraParams) {
+    for (const [key, value] of Object.entries(extraParams)) url.searchParams.set(key, value);
+  }
+  return url.toString();
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return Boolean(value && typeof value === "object" && !Array.isArray(value));
+}
+
+function isValidQuotaWindow(value: unknown): boolean {
+  return isPlainObject(value) && typeof value.usedPercent === "number" && Number.isFinite(value.usedPercent);
+}
+
+function isValidQuotaSnapshot(value: unknown): boolean {
+  if (value === null || value === undefined) return true;
+  if (!isPlainObject(value)) return false;
+  if (value.kind === "window") {
+    // fiveHour and weekly must be explicit (object or null), never omitted/undefined, so
+    // downstream headroom filters cannot receive undefined entries.
+    if (value.fiveHour !== null && !isValidQuotaWindow(value.fiveHour)) return false;
+    if (value.weekly !== null && !isValidQuotaWindow(value.weekly)) return false;
+    if (value.modelWindows !== undefined && value.modelWindows !== null) {
+      if (!isPlainObject(value.modelWindows)) return false;
+      if (!Object.values(value.modelWindows).every(isValidQuotaWindow)) return false;
+    }
+    return true;
+  }
+  if (value.kind === "pool") {
+    if (!isPlainObject(value.pool)) return false;
+    if (typeof value.pool.used !== "number" || !Number.isFinite(value.pool.used)) return false;
+    if (typeof value.pool.limit !== "number" || !Number.isFinite(value.pool.limit)) return false;
+    if (typeof value.pool.usedPercent !== "number" || !Number.isFinite(value.pool.usedPercent)) return false;
+    return true;
+  }
+  return false;
+}
+
+function isValidUsagePayload(value: unknown): value is { generatedAt?: number; providers: QuotaProvider[] } {
+  if (!isPlainObject(value) || !Array.isArray(value.providers)) return false;
+  return value.providers.every(
+    (entry) => isPlainObject(entry) && typeof entry.provider === "string" && entry.provider.length > 0 && isValidQuotaSnapshot(entry.snapshot),
+  );
+}
+
+function isOptionalString(value: unknown): boolean {
+  return value === undefined || value === null || typeof value === "string";
+}
+
+function isValidResetsPayload(value: unknown): value is Record<string, unknown> {
+  if (!isPlainObject(value)) return false;
+  const banked = value.codexBankedResetCredits;
+  if (banked === undefined || banked === null) return true;
+  return isPlainObject(banked)
+    && Array.isArray(banked.credits)
+    && banked.credits.every((credit) =>
+      isPlainObject(credit)
+      && typeof credit.id === "string"
+      && isOptionalString(credit.title)
+      && isOptionalString(credit.status)
+      && isOptionalString(credit.expiresAt),
+    );
+}
+
+function classifyNetworkError(error: unknown): { label: string; timedOut: boolean } {
+  if (error instanceof Error) {
+    if (error.name === "TimeoutError" || error.name === "AbortError") {
+      return { label: "timed out", timedOut: true };
+    }
+    const code = (error as { code?: unknown }).code;
+    if (code === "ECONNREFUSED" || code === "ConnectionRefused") return { label: "connection refused", timedOut: false };
+    if (code === "ENOTFOUND" || code === "EAI_AGAIN") return { label: "host not found", timedOut: false };
+    if (code === "ECONNRESET") return { label: "connection reset", timedOut: false };
+  }
+  return { label: "request failed", timedOut: false };
 }
 
 type SnapshotHistoryRow = {
@@ -221,8 +313,9 @@ const historyAccumulator = {
 
 export function collectQuotaHistory() {
   try {
-    const host = new URL(baseUrl).hostname;
-    if (!process.env.QUOTA_DB_PATH && host !== "127.0.0.1" && host !== "localhost") return { available: false, trackingSince: null, windows: [], series: [], codexBankedResets: { usedCount: 0, used: [] } };
+    if (!process.env.QUOTA_DB_PATH && !isLoopbackHost(new URL(quotaServiceBaseUrl()).hostname)) {
+      return { available: false, trackingSince: null, windows: [], series: [], codexBankedResets: { usedCount: 0, used: [] } };
+    }
     const dbPath = process.env.QUOTA_DB_PATH ?? defaultHistoryDbPath;
     if (!existsSync(dbPath)) return { available: false, trackingSince: null, windows: [], series: [], codexBankedResets: { usedCount: 0, used: [] } };
     const db = new Database(dbPath, { readonly: true });
@@ -303,6 +396,18 @@ export type QuotaLifecycleMarker = {
 const lastRawHistory = new Map<RawHistoryResult["provider"], RawHistoryResult>();
 /** The last provider entry that carried a snapshot, and when this process received it. */
 const lastUsageProviders = new Map<QuotaProvider["provider"], { provider: QuotaProvider; receivedAt: number }>();
+
+/** Clears module-level quota caches so tests run deterministically in any order. */
+export function resetQuotaServiceStateForTests() {
+  quotaServiceSeen = false;
+  lastUsageProviders.clear();
+  lastRawHistory.clear();
+  historyAccumulator.dbPath = null;
+  historyAccumulator.planFingerprint = null;
+  historyAccumulator.state = emptyHistoryFoldState();
+  historyAccumulator.lastSnapshotId = 0;
+  historyAccumulator.lastResetId = 0;
+}
 
 /** The window-identity record from the current or last good `/usage` report. `/history`
  * observations do not carry it, so this is the only source of which models a window limits. */
@@ -450,8 +555,7 @@ function readLocalRawHistory(
     ...(error ? { error } : {}),
   });
   try {
-    const host = new URL(baseUrl).hostname;
-    if (!process.env.QUOTA_DB_PATH && host !== "127.0.0.1" && host !== "localhost") return unavailable();
+    if (!process.env.QUOTA_DB_PATH && !isLoopbackHost(new URL(quotaServiceBaseUrl()).hostname)) return unavailable();
     const dbPath = process.env.QUOTA_DB_PATH ?? defaultHistoryDbPath;
     if (!existsSync(dbPath)) return unavailable();
     const database = new Database(dbPath, { readonly: true });
@@ -514,14 +618,17 @@ export async function collectRawQuotaHistory(
   from: number,
   to: number,
 ): Promise<RawHistoryResult> {
+  if (process.env.QUOTA_SERVICE_ENABLED === "0") {
+    return readLocalRawHistory(provider, from, to);
+  }
   let cursor: string | null = null;
   const observations: QuotaObservation[] = [];
   try {
     let metadata: Omit<RawHistoryResult, "available" | "observations" | "sourceState"> | null = null;
     do {
-      const query = new URLSearchParams({ provider, from: String(from), to: String(to), limit: "5000" });
-      if (cursor) query.set("cursor", cursor);
-      const response = await fetch(`${baseUrl}/history?${query}`, { signal: AbortSignal.timeout(4000) });
+      const params: Record<string, string> = { provider, from: String(from), to: String(to), limit: "5000" };
+      if (cursor) params.cursor = cursor;
+      const response = await fetch(quotaEndpointUrl("/history", params), { signal: AbortSignal.timeout(4000) });
       if (!response.ok) throw new Error(`/history returned ${response.status}`);
       const page = await response.json() as {
         provider: string; observations: QuotaObservation[]; earliestObservationAt: number | null;
@@ -597,15 +704,11 @@ export async function collectQuotaLifecycleMarkers(from: number, to: number): Pr
   markers: QuotaLifecycleMarker[];
   sourceState: "connected" | "history_only" | "unreachable";
 }> {
-  try {
-    const response = await fetch(`${baseUrl}/markers?${new URLSearchParams({ from: String(from), to: String(to) })}`, {
-      signal: AbortSignal.timeout(2000),
-    });
-    if (!response.ok) throw new Error(`/markers returned ${response.status}`);
-    const data = await response.json() as { markers?: QuotaLifecycleMarker[] };
-    return { available: true, markers: Array.isArray(data.markers) ? data.markers : [], sourceState: "connected" };
-  } catch {
+  const readLocalMarkers = () => {
     try {
+      if (!process.env.QUOTA_DB_PATH && !isLoopbackHost(new URL(quotaServiceBaseUrl()).hostname)) {
+        return { available: false, markers: [] as QuotaLifecycleMarker[], sourceState: "unreachable" as const };
+      }
       const dbPath = process.env.QUOTA_DB_PATH ?? defaultHistoryDbPath;
       if (!existsSync(dbPath)) throw new Error("missing database");
       const database = new Database(dbPath, { readonly: true });
@@ -615,13 +718,24 @@ export async function collectQuotaLifecycleMarkers(from: number, to: number): Pr
           occurred_at AS occurredAt, source FROM lifecycle_markers
           WHERE provider = 'anthropic' AND occurred_at BETWEEN ? AND ? ORDER BY occurred_at, id`)
           .all(from, to) as QuotaLifecycleMarker[];
-        return { available: true, markers, sourceState: "history_only" };
+        return { available: true, markers, sourceState: "history_only" as const };
       } finally {
         database.close();
       }
     } catch {
-      return { available: false, markers: [], sourceState: "unreachable" };
+      return { available: false, markers: [] as QuotaLifecycleMarker[], sourceState: "unreachable" as const };
     }
+  };
+  if (process.env.QUOTA_SERVICE_ENABLED === "0") return readLocalMarkers();
+  try {
+    const response = await fetch(quotaEndpointUrl("/markers", { from: String(from), to: String(to) }), {
+      signal: AbortSignal.timeout(2000),
+    });
+    if (!response.ok) throw new Error(`/markers returned ${response.status}`);
+    const data = await response.json() as { markers?: QuotaLifecycleMarker[] };
+    return { available: true, markers: Array.isArray(data.markers) ? data.markers : [], sourceState: "connected" };
+  } catch {
+    return readLocalMarkers();
   }
 }
 
@@ -630,7 +744,10 @@ export async function collectQuotaLifecycleMarkers(from: number, to: number): Pr
  * all field validation and returns a field-specific 400 on bad input, so we do
  * not re-validate here. Never accepts or forwards browser cookies. */
 export async function importAnthropicWebCredits(body: unknown): Promise<{ status: number; data: unknown }> {
-  const response = await fetch(`${baseUrl}/anthropic-web-import`, {
+  if (process.env.QUOTA_SERVICE_ENABLED === "0") {
+    return { status: 503, data: { ok: false, error: "quota-service is disabled (QUOTA_SERVICE_ENABLED=0)" } };
+  }
+  const response = await fetch(quotaEndpointUrl("/anthropic-web-import"), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body ?? {}),
@@ -648,29 +765,45 @@ export async function collectQuota() {
   if (process.env.QUOTA_SERVICE_ENABLED === "0") {
     return { available: false, source: location.display, sourceState: "disabled" as const, history, collectedAt };
   }
-  const endpoint = async (path: string) => {
+  const endpoint = async (path: string, validate?: (value: unknown) => boolean) => {
     let reached = false;
+    let url: string;
     try {
-      const response = await fetch(`${baseUrl}${path}`, { signal: AbortSignal.timeout(4000) });
-      reached = true;
-      if (!response.ok) return { ok: false as const, reached, error: `${path} returned ${response.status}` };
-      return { ok: true as const, data: await response.json() };
+      url = quotaEndpointUrl(path);
     } catch {
-      return {
-        ok: false as const, reached,
-        error: `${path}: ${reached ? "invalid JSON response" : "request failed"}`,
-      };
+      return { ok: false as const, reached: false, timedOut: false, error: `${path}: invalid configured URL` };
+    }
+    try {
+      const response = await fetch(url, { signal: AbortSignal.timeout(4000) });
+      reached = true;
+      if (!response.ok) return { ok: false as const, reached, timedOut: false, error: `${path} returned ${response.status}` };
+      const data = await response.json();
+      if (validate && !validate(data)) {
+        return { ok: false as const, reached, timedOut: false, error: `${path}: invalid response shape` };
+      }
+      return { ok: true as const, data };
+    } catch (error) {
+      const { label, timedOut } = classifyNetworkError(error);
+      if (timedOut) {
+        return { ok: false as const, reached: false, timedOut: true, error: `${path}: ${label}` };
+      }
+      if (reached) {
+        return { ok: false as const, reached, timedOut: false, error: `${path}: invalid JSON response` };
+      }
+      return { ok: false as const, reached, timedOut: false, error: `${path}: ${label}` };
     }
   };
   const [usageResult, resetsResult, statusResult] = await Promise.all([
-    endpoint("/usage"), endpoint("/resets"), endpoint("/status"),
+    endpoint("/usage", isValidUsagePayload),
+    endpoint("/resets", isValidResetsPayload),
+    endpoint("/status"),
   ]);
   let usage = usageResult.ok ? usageResult.data : undefined;
   const now = Date.now();
-  if (usageResult.ok && usage && typeof usage === "object" && Array.isArray((usage as { providers?: unknown }).providers)) {
+  if (usageResult.ok && isValidUsagePayload(usage)) {
     // Only an entry with a snapshot replaces the cache. An entry without one is answered with the
     // previous reading, marked stale, so one failed provider read does not erase it.
-    const reported = (usage as { providers: QuotaProvider[] }).providers;
+    const reported = usage.providers;
     // A provider the service stopped reporting (disabled, or an older build) must not come back
     // from this cache during a later outage.
     for (const provider of [...lastUsageProviders.keys()]) {
@@ -690,32 +823,40 @@ export async function collectQuota() {
   }
   const failures = [usageResult, resetsResult, statusResult].flatMap((result) => result.ok ? [] : [result.error]);
   const successCount = 3 - failures.length;
-  if (successCount > 0) quotaServiceSeen = true;
-  const configured = process.env.QUOTA_SERVICE_ENABLED === "1" || Boolean(process.env.QUOTA_SERVICE_URL)
+  const recognized = usageResult.ok || (resetsResult.ok && "codexBankedResetCredits" in (resetsResult.data as Record<string, unknown>));
+  const configuredBefore = process.env.QUOTA_SERVICE_ENABLED === "1" || Boolean(process.env.QUOTA_SERVICE_URL)
     || history.available || quotaServiceSeen;
+  if (recognized || (configuredBefore && statusResult.ok)) quotaServiceSeen = true;
+  const configured = configuredBefore || recognized;
   const reachable = [usageResult, resetsResult, statusResult].some((result) => result.ok || result.reached);
+  const allTimedOut = !reachable && failures.length > 0
+    && [usageResult, resetsResult, statusResult].every((result) => result.ok || result.timedOut);
   const sourceState = successCount === 3
     ? "connected" as const
-    : reachable
-      ? "degraded" as const
-      : history.available
-        ? "history_only" as const
-        : configured
-          ? "unreachable" as const
-          : "disabled" as const;
+    : !configured
+      ? "disabled" as const
+      : reachable
+        ? "degraded" as const
+        : history.available
+          ? "history_only" as const
+          : "unreachable" as const;
   const error = sourceState === "disabled" || !failures.length ? undefined
-    : `${reachable ? "Some requests to" : "Could not reach"} quota-service at ${location.display}. ${
-      reachable ? "Check its service status and logs."
-        : location.local ? "It may be stopped. Run bun run serve in the quota-service folder, then refresh AIUO."
-          : "Check that the service is running and QUOTA_SERVICE_URL is reachable from the AIUO server."
+    : `${reachable
+      ? `${successCount > 0 ? "Some requests" : "Requests"} to quota-service at ${location.display} failed. Check its service status and logs.`
+      : allTimedOut
+        ? `Requests to quota-service at ${location.display} timed out. Check its service status and logs, then refresh AIUO.`
+        : `Could not reach quota-service at ${location.display}. ${
+          location.local ? "It may be stopped. Run bun run serve in the quota-service folder, then refresh AIUO."
+            : "Check that the service is running and QUOTA_SERVICE_URL is reachable from the AIUO server."
+        }`
     } Local usage analytics remain available. ${failures.join("; ")}`;
   return {
-    available: successCount > 0 || history.available,
+    available: (configured && successCount > 0) || history.available,
     source: location.display,
     sourceState,
     ...(usage ? { usage } : {}),
     ...(resetsResult.ok ? { resets: resetsResult.data } : {}),
-    ...(statusResult.ok ? { status: statusResult.data } : {}),
+    ...(statusResult.ok && configured ? { status: statusResult.data } : {}),
     history,
     ...(error ? { error } : {}),
     collectedAt,

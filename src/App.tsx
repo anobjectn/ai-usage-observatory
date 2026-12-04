@@ -807,7 +807,9 @@ export function App() {
                 ? ` at ${new Date(lastSuccessAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`
                 : ""}
               .
-              {" "}Check that AI Usage Observatory is running at this address; restart it from its project folder if needed.
+              {!error?.startsWith("Server returned ") && (
+                " Check that AI Usage Observatory is running at this address; restart it from its project folder if needed."
+              )}
             </span>
             <button type="button" onClick={() => load()} disabled={loading}>
               {loading ? "Retrying…" : "Retry"}

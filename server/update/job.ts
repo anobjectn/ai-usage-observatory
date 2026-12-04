@@ -6,6 +6,7 @@ import { execCommand } from "../subprocess";
 import { backupDatabase, newestBackup, pruneBackups } from "./backup";
 import { autoCheckDue, readJson, recordCheckAt, redactCredentials, writeFileAtomic } from "./files";
 import { gitBusyMarkers, gitTimeouts, inspectRepository, readHead, reconcileGitState, runGit, trackedChanges, updaterProtocol, type CheckRecord, type GitOptions } from "./git";
+import { clearUpdateWorker, recordUpdateWorker } from "./launcher-lock";
 
 export const jobDeadlineMs = 15 * 60_000;
 export const stepTimeouts = { install: 5 * 60_000, build: 5 * 60_000, readiness: 90_000 };
@@ -153,11 +154,20 @@ export class Updater {
     const job = saved.job;
     if (!terminal(job.phase)) {
       job.gitState = await reconcileGitState(this.deps.root, job.from, job.target, this.deps.git);
+      const busy = await gitBusyMarkers(this.deps.root, this.deps.git).catch(() => ["unknown"]);
       job.failedPhase = job.phase;
       job.phase = "failed";
-      job.retryable = job.gitState === "target";
+      job.retryable = job.gitState === "target" && busy.length === 0;
       job.failure = { code: "interrupted", message: "The launcher stopped while this update ran", logTail: [] };
       job.finishedAt = this.now().toISOString();
+    } else if (job.phase === "failed") {
+      // Re-check Git on restart so a manual rollback (e.g. `git reset --keep`) clears stale
+      // `target` / `retryable` state instead of trapping future starts in maintenance mode,
+      // without promoting non-retryable failures (such as `drift`) to retryable.
+      job.gitState = await reconcileGitState(this.deps.root, job.from, job.target, this.deps.git);
+      const busy = await gitBusyMarkers(this.deps.root, this.deps.git).catch(() => ["unknown"]);
+      const gitOk = job.gitState === "target" && busy.length === 0;
+      job.retryable = job.failure?.code === "interrupted" ? gitOk : job.retryable && gitOk;
     }
     // This launcher started after the update, so it already runs the updated launcher code.
     job.launcherRestartRequired = false;
@@ -240,7 +250,20 @@ export class Updater {
       const stale = record && record.check.id === job.checkId ? await this.revalidate(record) : "The check was replaced";
       if (stale) throw new JobFailure("stale", stale, { gitState: "unchanged", restartOld: true });
       await this.deps.hooks?.beforeMerge?.();
-      const merge = await runGit(this.deps.root, ["merge", "--ff-only", "--no-edit", "--no-autostash", "--no-overwrite-ignore", job.target], { ...this.deps.git, timeoutMs: gitTimeouts.merge });
+      let mergePid: number | undefined;
+      let merge;
+      try {
+        merge = await runGit(this.deps.root, ["merge", "--ff-only", "--no-edit", "--no-autostash", "--no-overwrite-ignore", job.target], {
+          ...this.deps.git,
+          timeoutMs: gitTimeouts.merge,
+          onSpawn: (pid) => {
+            mergePid = pid;
+            recordUpdateWorker(this.deps.stateDir, pid, "merge");
+          },
+        });
+      } finally {
+        if (mergePid !== undefined) clearUpdateWorker(this.deps.stateDir, mergePid);
+      }
       this.log(merge.stdout + merge.stderr);
       // Whatever the exit status, HEAD and the tree decide what happened.
       job.gitState = await reconcileGitState(this.deps.root, job.from, job.target, this.deps.git);
@@ -323,14 +346,30 @@ export class Updater {
 
 /** The real install and build. Both run in their own process group, so a deadline also stops
  * the tools they spawn. */
-export function defaultRunStep(root: string): UpdaterDeps["runStep"] {
+export function defaultRunStep(root: string, stateDir = join(root, ".usage-observatory")): UpdaterDeps["runStep"] {
   return async (step, log) => {
     const command = step === "install"
       ? [process.execPath, "install", "--frozen-lockfile"]
       : [process.execPath, join(root, "node_modules", "vite", "bin", "vite.js"), "build"];
     const timeoutMs = step === "install" ? stepTimeouts.install : stepTimeouts.build;
     log(`$ ${step === "install" ? "bun install --frozen-lockfile" : "vite build"}`);
-    const result = await execCommand(command, { cwd: root, timeoutMs, processGroup: true, maxOutput: 256 * 1024, onOutput: (text) => log(text) });
+    let workerPid: number | undefined;
+    let result;
+    try {
+      result = await execCommand(command, {
+        cwd: root,
+        timeoutMs,
+        processGroup: true,
+        maxOutput: 256 * 1024,
+        onOutput: (text) => log(text),
+        onSpawn: (pid) => {
+          workerPid = pid;
+          recordUpdateWorker(stateDir, pid, step);
+        },
+      });
+    } finally {
+      if (workerPid !== undefined) clearUpdateWorker(stateDir, workerPid);
+    }
     if (result.timedOut) return { ok: false, message: `${step} timed out after ${timeoutMs / 60_000} minutes` };
     if (result.code !== 0) return { ok: false, message: `${step} exited with ${result.code}` };
     return { ok: true, message: "" };

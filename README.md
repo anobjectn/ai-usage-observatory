@@ -138,19 +138,15 @@ If the app says the checkout is in an unexpected state, recover manually:
 7. `bun run start`
 
 On macOS and Linux, `bun run start` automatically recovers `.usage-observatory/launcher.lock`
-when its owner is definitely gone and the app's port is free. It reports the recovery in the
-terminal. A kernel-managed advisory lock prevents simultaneous starts from reclaiming each
-other's files and releases automatically after a crash. Do not delete `launcher.guard`, whose
-file remains between runs. A live or unverifiable owner, malformed lock, or occupied port still
-stops startup rather than risking a second instance. If ownership cannot be verified, confirm
-that nothing runs this checkout before manually removing `launcher.lock`.
-
-AIUO distinguishes its own connection failures from optional quota-service failures. When
-quota-service is configured, has local history, or was connected earlier in the current server
-run, a failed live connection shows a separate warning with recovery guidance. For the default
-local setup, run `bun run serve` in the quota-service folder, then refresh AIUO. Local usage
-analytics and retained quota history remain available. An absent, unconfigured integration
-does not show an outage warning; `QUOTA_SERVICE_ENABLED=0` explicitly disables live collection.
+when its owner is definitely gone, no update step is still running, and the app's port is free.
+It reports the recovery in the terminal. A kernel-managed advisory lock prevents simultaneous
+starts from reclaiming each other's files and releases automatically after a crash, including
+after PID reuse or a reboot. Do not delete `launcher.guard`, whose file remains between runs.
+A live legacy owner, active update worker, malformed lock, or occupied port still stops startup
+rather than risking a second instance. On platforms without OS advisory locking (such as Windows),
+`bun run start` falls back to exclusive lock creation without automatic recovery. If ownership
+cannot be verified, confirm that nothing runs this checkout before manually removing
+`launcher.lock`.
 
 If a newer version migrated the database and you go back to an older version, the older version
 keeps running and shows a warning with the backup path.
@@ -536,6 +532,8 @@ bun run serve
 ```
 
 At its default `http://127.0.0.1:8787` address the Observatory connects automatically. Set `QUOTA_SERVICE_URL` only for another address. Provider collection is read-only: it never spends credits, buys anything, or changes provider accounts.
+
+AIUO distinguishes its own connection failures from optional quota-service failures. When `quota-service` is configured, has local history, or was connected earlier in the current server run, a failed live connection shows a separate warning with recovery guidance. For the default local setup, run `bun run serve` in the `quota-service` folder, then refresh AIUO. Local usage analytics and retained quota history remain available. An absent, unconfigured integration does not show an outage warning; `QUOTA_SERVICE_ENABLED=0` explicitly disables live collection while preserving read-only local history.
 
 <details>
 <summary>Service behavior, history, and Claude Web credits</summary>

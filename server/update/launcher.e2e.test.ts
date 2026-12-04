@@ -60,7 +60,13 @@ function startLauncher() {
       QUOTA_SERVICE_ENABLED: "0", USAGE_OBSERVATORY_OFFLINE_PRICING: "1",
     },
   });
-  void new Response(launcher.stderr as ReadableStream<Uint8Array>).text().then((text) => { launcherError = text; });
+  void (async () => {
+    const decoder = new TextDecoder();
+    for await (const chunk of launcher!.stderr as ReadableStream<Uint8Array>) {
+      launcherError += decoder.decode(chunk, { stream: true });
+    }
+    launcherError += decoder.decode();
+  })();
 }
 
 async function stopLauncher() {

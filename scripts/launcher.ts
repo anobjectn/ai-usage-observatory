@@ -71,7 +71,12 @@ async function startServer(bootId: string): Promise<ServerHandle> {
   // Its own process group, so a stop also reaches anything the server spawned.
   const proc = Bun.spawn([process.execPath, "server/index.ts"], {
     cwd: root,
-    env: { ...process.env, USAGE_OBSERVATORY_MANAGED: "1", USAGE_OBSERVATORY_BOOT_ID: bootId },
+    env: {
+      ...process.env,
+      USAGE_OBSERVATORY_MANAGED: "1",
+      USAGE_OBSERVATORY_BOOT_ID: bootId,
+      USAGE_OBSERVATORY_LAUNCHER_PID: String(process.pid),
+    },
     stdin: "ignore", stdout: "inherit", stderr: "pipe", detached: true,
     ipc: (message, subprocess) => void handleIpc(message, subprocess),
   });
@@ -123,7 +128,7 @@ async function testHoldBeforeStart() {
 
 const updater = new Updater({
   root, stateDir, port, dbPath: resolveDbPath(process.env, root),
-  runStep: defaultRunStep(root),
+  runStep: defaultRunStep(root, stateDir),
   verify: defaultVerify(root, port),
   portFree: () => portIsFree(port),
   server: { start: startServer, stop: stopServer, running: () => child !== null },
@@ -171,5 +176,15 @@ await updater.recover();
 if (updater.job?.phase === "failed") {
   console.warn(`The last update ${updater.job.id} failed at ${updater.job.failedPhase} (${updater.job.failure?.code}). Details are in the app.`);
 }
-await startServer(randomUUID());
-console.log(`AI Usage Observatory launcher (pid ${process.pid}) supervises the server on port ${port}.`);
+const needsMaintenance = updater.job?.phase === "failed"
+  && updater.job.failure?.code === "interrupted"
+  && updater.job.retryable
+  && updater.job.gitState === "target"
+  && (!updater.job.installComplete || !updater.job.buildComplete);
+if (needsMaintenance) {
+  maintenance = startMaintenanceServer({ port, status: launcherStatus, retry: (jobId) => updater.retry(jobId) });
+  console.log(`AI Usage Observatory launcher (pid ${process.pid}) is serving update recovery on port ${port}.`);
+} else {
+  await startServer(randomUUID());
+  console.log(`AI Usage Observatory launcher (pid ${process.pid}) supervises the server on port ${port}.`);
+}

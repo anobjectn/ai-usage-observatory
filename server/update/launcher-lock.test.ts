@@ -1,9 +1,9 @@
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Subprocess } from "bun";
-import { acquireLauncherLock, pidIsGone } from "./launcher-lock";
+import { acquireLauncherLock, clearUpdateWorker, pidIsGone, processGroupIsGone, recordUpdateWorker } from "./launcher-lock";
 
 const directories: string[] = [];
 const releases: Array<() => void> = [];
@@ -42,7 +42,7 @@ afterEach(async () => {
 test("fresh acquisition writes private ownership and release is idempotent", async () => {
   const { root, stateDir, lockPath } = fixture();
   const lock = await acquire(root);
-  expect(JSON.parse(readFileSync(lockPath, "utf8"))).toMatchObject({ root, pid: process.pid });
+  expect(JSON.parse(readFileSync(lockPath, "utf8"))).toMatchObject({ root: realpathSync(root), pid: process.pid, lockVersion: 2 });
   lock.release();
   lock.release();
   expect(existsSync(lockPath)).toBe(false);
@@ -62,11 +62,69 @@ test("a dead legacy owner is recovered and reported after the port check", async
   expect(JSON.parse(readFileSync(lockPath, "utf8")).pid).toBe(process.pid);
 });
 
-test("a live legacy owner is never reclaimed", async () => {
+test("a live legacy owner is never reclaimed and names the lock path", async () => {
   const { root, lockPath, seed } = fixture();
   const original = seed(process.pid);
   await expect(acquire(root)).rejects.toThrow("may still run");
+  await expect(acquire(root)).rejects.toThrow(lockPath);
   expect(readFileSync(lockPath, "utf8")).toBe(original);
+});
+
+test("a flock-guarded v2 lock is recovered even if its old PID was reused by a live process", async () => {
+  const { root, lockPath } = fixture();
+  writeFileSync(lockPath, JSON.stringify({ pid: process.pid, nonce: "pre-reboot-owner", root: realpathSync(root), lockVersion: 2 }));
+  const recovered: number[] = [];
+  await acquire(root, { onRecovered: (pid) => recovered.push(pid) });
+  expect(recovered).toEqual([process.pid]);
+  expect(JSON.parse(readFileSync(lockPath, "utf8"))).toMatchObject({ pid: process.pid, lockVersion: 2 });
+});
+
+test("a symlinked root alias still matches the canonical checkout during recovery", async () => {
+  const { root, lockPath } = fixture();
+  const aliasParent = mkdtempSync(join(tmpdir(), "aiuo-alias-"));
+  directories.push(aliasParent);
+  const alias = join(aliasParent, "checkout-link");
+  symlinkSync(root, alias);
+  writeFileSync(lockPath, JSON.stringify({ pid: deadPid, nonce: "alias-owner", root: alias }));
+  const recovered: number[] = [];
+  await acquire(root, { onRecovered: (pid) => recovered.push(pid) });
+  expect(recovered).toEqual([deadPid]);
+});
+
+test("an active detached update worker process group blocks startup until it exits", async () => {
+  const { root, stateDir } = fixture();
+  const worker = Bun.spawn([process.execPath, "-e", "setInterval(() => {}, 1000)"], {
+    stdin: "ignore", stdout: "ignore", stderr: "ignore", detached: true,
+  });
+  children.push(worker);
+  recordUpdateWorker(stateDir, worker.pid, "install");
+  expect(processGroupIsGone(worker.pid)).toBe(false);
+  // Recording a later worker must retain earlier workers whose process groups are still live.
+  recordUpdateWorker(stateDir, deadPid, "build");
+  clearUpdateWorker(stateDir, deadPid);
+  // clearUpdateWorker must keep the marker while the process group is still live.
+  clearUpdateWorker(stateDir, worker.pid);
+  expect(existsSync(join(stateDir, "update-worker.json"))).toBe(true);
+  await expect(acquire(root)).rejects.toThrow("update-worker.json");
+  worker.kill("SIGKILL");
+  await worker.exited;
+  expect(processGroupIsGone(worker.pid)).toBe(true);
+  const lock = await acquire(root);
+  expect(existsSync(join(stateDir, "update-worker.json"))).toBe(false);
+  clearUpdateWorker(stateDir, worker.pid);
+  lock.release();
+});
+
+test("non-contention flock errors and platforms without flock fail closed with clear messages", async () => {
+  const { root, lockPath } = fixture();
+  await expect(acquire(root, {
+    nativeFlock: () => ({ flock: () => -1, errno: () => 77, wouldBlockErrno: 35, close: () => {} }),
+  })).rejects.toThrow("errno 77");
+
+  const fallback = await acquire(root, { nativeFlock: () => null });
+  await expect(acquire(root, { nativeFlock: () => null })).rejects.toThrow(lockPath);
+  fallback.release();
+  expect(existsSync(lockPath)).toBe(false);
 });
 
 test("an occupied port preserves the stale lock and releases the guard", async () => {

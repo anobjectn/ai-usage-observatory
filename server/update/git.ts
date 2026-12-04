@@ -54,10 +54,10 @@ export async function gitEnv(root: string, options: GitOptions = {}) {
   return env;
 }
 
-export async function runGit(root: string, args: string[], options: GitOptions & { timeoutMs?: number } = {}): Promise<CommandResult> {
+export async function runGit(root: string, args: string[], options: GitOptions & { timeoutMs?: number; onSpawn?: (pid: number) => void } = {}): Promise<CommandResult> {
   // A process group lets a deadline also stop hooks and transports that hold git's pipes open.
   return execCommand([options.git ?? "git", ...args], {
-    cwd: root, env: await gitEnv(root, options), timeoutMs: options.timeoutMs ?? gitTimeouts.local, processGroup: true,
+    cwd: root, env: await gitEnv(root, options), timeoutMs: options.timeoutMs ?? gitTimeouts.local, processGroup: true, onSpawn: options.onSpawn,
   });
 }
 
