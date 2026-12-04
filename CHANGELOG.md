@@ -5,6 +5,36 @@ All notable changes to AI Usage Observatory are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.40.2] - 2026-12-03
+
+### Fixed
+
+- Automatically recover stale `.usage-observatory/launcher.lock` files on macOS
+  and Linux using a permanent kernel-managed `flock` guard (`launcher.guard`)
+  that releases ownership on crashes (including SIGKILL) and survives PID reuse
+  or reboots, while still failing closed for live legacy owners, active update
+  worker process groups, malformed locks, and occupied ports.
+- Prevent managed server processes from becoming permanent orphans if the
+  launcher dies during async startup, and keep recovered failed updates from
+  re-enabling non-retryable failures or trapping manual rollbacks in maintenance
+  mode.
+- Distinguish AI Usage Observatory connection failures from optional
+  `quota-service` outages: show actionable recovery guidance only when
+  `quota-service` is configured, has local history, or was connected during the
+  current run; preserve retained readings and local history; avoid leaking URL
+  credentials or query parameters; and differentiate unreachable services,
+  timeouts, and HTTP endpoint errors.
+- Validate `/usage` and `/resets` JSON shapes before caching or rendering so
+  malformed `quota-service` responses degrade cleanly instead of breaking local
+  analytics, and honor `QUOTA_SERVICE_ENABLED=0` across history, marker, and
+  credit-import calls.
+
+### Changed
+
+- Document explicit operating system requirements and boundaries for macOS,
+  Linux, and Windows (WSL2) in `README.md`, along with launcher lock recovery
+  and `quota-service` outage guidance.
+
 ## [1.40.1] - 2026-11-27
 
 ### Fixed
@@ -469,6 +499,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   the local API cannot provide details, show the error and a Retry action instead
   of reporting the record as unavailable.
 
+[1.40.2]: https://github.com/anobjectn/ai-usage-observatory/compare/v1.40.1...v1.40.2
 [1.40.1]: https://github.com/anobjectn/ai-usage-observatory/compare/v1.40.0...v1.40.1
 [1.40.0]: https://github.com/anobjectn/ai-usage-observatory/compare/v1.39.0...v1.40.0
 [1.39.0]: https://github.com/anobjectn/ai-usage-observatory/compare/v1.38.0...v1.39.0
