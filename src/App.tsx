@@ -97,6 +97,7 @@ import { withoutCacheDashboardData, pathFilteredRows, sessionDate } from "./app/
 import { useDashboard } from "./hooks/use-dashboard";
 import { useUpdate } from "./hooks/use-update";
 import { UpdateControl } from "./components/update-control";
+import { QuotaServiceWarning } from "./components/quota-service-warning";
 import { type BenchmarkSiteId, BenchmarkSplitLauncher } from "./components/benchmark-launcher";
 const Overview = lazy(() => import("./views/overview").then((module) => ({ default: module.Overview })));
 const Explorer = lazy(() => import("./views/explorer").then((module) => ({ default: module.Explorer })));
@@ -806,12 +807,16 @@ export function App() {
                 ? ` at ${new Date(lastSuccessAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`
                 : ""}
               .
+              {!error?.startsWith("Server returned ") && (
+                " Check that AI Usage Observatory is running at this address; restart it from its project folder if needed."
+              )}
             </span>
             <button type="button" onClick={() => load()} disabled={loading}>
               {loading ? "Retrying…" : "Retry"}
             </button>
           </div>
         )}
+        {!disconnected && <QuotaServiceWarning quotas={data.quotas} />}
         {data.refresh.stale && (
           <div className="stale-banner">
             Showing the last successful collection. {data.refresh.lastError}

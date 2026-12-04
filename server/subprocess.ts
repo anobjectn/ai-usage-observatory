@@ -10,6 +10,8 @@ export type CommandOptions = {
   maxOutput?: number;
   /** Runs the child in its own process group, so a deadline also stops its descendants. */
   processGroup?: boolean;
+  /** Called synchronously right after the child process is spawned. */
+  onSpawn?: (pid: number) => void;
 };
 
 export type CommandResult = { code: number | null; stdout: string; stderr: string; timedOut: boolean; truncated: boolean };
@@ -42,15 +44,24 @@ export async function execCommand(command: string[], options: CommandOptions = {
     env: { ...(options.env ?? process.env), NO_COLOR: "1" },
     detached: options.processGroup === true,
   });
-  let timedOut = false;
-  const timer = setTimeout(() => {
-    timedOut = true;
+  const terminate = () => {
     try {
       if (options.processGroup) process.kill(-child.pid, "SIGKILL");
       else child.kill("SIGKILL");
     } catch {
       child.kill("SIGKILL");
     }
+  };
+  try {
+    options.onSpawn?.(child.pid);
+  } catch (error) {
+    terminate();
+    throw error;
+  }
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    terminate();
   }, timeoutMs);
   const state = { truncated: false };
   try {

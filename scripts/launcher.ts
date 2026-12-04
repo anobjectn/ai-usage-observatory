@@ -1,7 +1,7 @@
 /** `bun run start`: supervises the production server and runs in-app updates. This process is
  * never replaced by an update; it imports every updater module now and none later. */
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, openSync, readFileSync, rmSync, writeSync, closeSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Subprocess } from "bun";
 import type { UpdateRunning, UpdateStatus } from "../src/types";
@@ -10,40 +10,25 @@ import { readHead, repoRoot } from "../server/update/git";
 import { isIpcRequest, type IpcRequest } from "../server/update/ipc";
 import { defaultRunStep, defaultVerify, portIsFree, Updater, type ServerHandle } from "../server/update/job";
 import { startMaintenanceServer } from "../server/update/maintenance";
+import { acquireLauncherLock } from "../server/update/launcher-lock";
 
 const root = repoRoot;
 const port = Number(process.env.PORT ?? 4318);
 const stateDir = join(root, ".usage-observatory");
-const lockPath = join(stateDir, "launcher.lock");
-const nonce = randomUUID();
 const stopGraceMs = 10_000;
 
-function acquireLock() {
-  mkdirSync(stateDir, { recursive: true });
-  try {
-    const descriptor = openSync(lockPath, "wx", 0o600);
-    writeSync(descriptor, JSON.stringify({ pid: process.pid, nonce, root }));
-    closeSync(descriptor);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-    let owner: { pid?: number } = {};
-    try { owner = JSON.parse(readFileSync(lockPath, "utf8")); } catch { /* reported below */ }
-    let alive = false;
-    try { if (owner.pid) { process.kill(owner.pid, 0); alive = true; } } catch { alive = false; }
-    console.error(alive
-      ? `Another launcher (pid ${owner.pid}) already runs this checkout. Stop it first.`
-      : `A launcher lock from pid ${owner.pid ?? "unknown"} remains, but that process is gone. Confirm nothing runs this checkout, then delete ${lockPath}.`);
-    process.exit(1);
-  }
-}
-
-function releaseLock() {
-  try {
-    if (JSON.parse(readFileSync(lockPath, "utf8")).nonce === nonce) rmSync(lockPath, { force: true });
-  } catch { /* Not ours, or already gone. */ }
-}
-
-acquireLock();
+const { release: releaseLock } = await acquireLauncherLock({
+  root,
+  assertPortFree: async () => {
+    if (await portIsFree(port)) return;
+    const owner = portOwner();
+    throw new Error(`Port ${port} is already in use${owner ? ` by ${owner}` : ""}. Stop that process, or set PORT to another port, then run bun run start again.`);
+  },
+  onRecovered: (pid) => console.log(`Recovered stale launcher lock from pid ${pid}. Starting AI Usage Observatory.`),
+}).catch((error) => {
+  console.error(error instanceof Error ? error.message : String(error));
+  process.exit(1);
+});
 process.on("exit", releaseLock);
 
 let child: Subprocess | null = null;
@@ -86,7 +71,12 @@ async function startServer(bootId: string): Promise<ServerHandle> {
   // Its own process group, so a stop also reaches anything the server spawned.
   const proc = Bun.spawn([process.execPath, "server/index.ts"], {
     cwd: root,
-    env: { ...process.env, USAGE_OBSERVATORY_MANAGED: "1", USAGE_OBSERVATORY_BOOT_ID: bootId },
+    env: {
+      ...process.env,
+      USAGE_OBSERVATORY_MANAGED: "1",
+      USAGE_OBSERVATORY_BOOT_ID: bootId,
+      USAGE_OBSERVATORY_LAUNCHER_PID: String(process.pid),
+    },
     stdin: "ignore", stdout: "inherit", stderr: "pipe", detached: true,
     ipc: (message, subprocess) => void handleIpc(message, subprocess),
   });
@@ -138,7 +128,7 @@ async function testHoldBeforeStart() {
 
 const updater = new Updater({
   root, stateDir, port, dbPath: resolveDbPath(process.env, root),
-  runStep: defaultRunStep(root),
+  runStep: defaultRunStep(root, stateDir),
   verify: defaultVerify(root, port),
   portFree: () => portIsFree(port),
   server: { start: startServer, stop: stopServer, running: () => child !== null },
@@ -182,18 +172,19 @@ function portOwner() {
   }
 }
 
-// Fail with a clear message instead of the server's stack trace. The launcher never stops a
-// process it did not start.
-if (!(await portIsFree(port))) {
-  const owner = portOwner();
-  console.error(`Port ${port} is already in use${owner ? ` by ${owner}` : ""}. Stop that process, or set PORT to another port, then run bun run start again.`);
-  releaseLock();
-  process.exit(1);
-}
-
 await updater.recover();
 if (updater.job?.phase === "failed") {
   console.warn(`The last update ${updater.job.id} failed at ${updater.job.failedPhase} (${updater.job.failure?.code}). Details are in the app.`);
 }
-await startServer(randomUUID());
-console.log(`AI Usage Observatory launcher (pid ${process.pid}) supervises the server on port ${port}.`);
+const needsMaintenance = updater.job?.phase === "failed"
+  && updater.job.failure?.code === "interrupted"
+  && updater.job.retryable
+  && updater.job.gitState === "target"
+  && (!updater.job.installComplete || !updater.job.buildComplete);
+if (needsMaintenance) {
+  maintenance = startMaintenanceServer({ port, status: launcherStatus, retry: (jobId) => updater.retry(jobId) });
+  console.log(`AI Usage Observatory launcher (pid ${process.pid}) is serving update recovery on port ${port}.`);
+} else {
+  await startServer(randomUUID());
+  console.log(`AI Usage Observatory launcher (pid ${process.pid}) supervises the server on port ${port}.`);
+}

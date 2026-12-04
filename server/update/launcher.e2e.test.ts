@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -19,6 +19,7 @@ let upstream = "";
 let port = 0;
 let launcher: Subprocess | null = null;
 let sentinel: Subprocess | null = null;
+let launcherError = "";
 const failFlag = () => join(directory, "fail-start.flag");
 const holdFile = () => join(directory, "hold-start.flag");
 
@@ -50,14 +51,22 @@ const bumpVersion = (version: string) => (root: string) => {
 };
 
 function startLauncher() {
+  launcherError = "";
   launcher = Bun.spawn([process.execPath, "scripts/launcher.ts"], {
-    cwd: work, stdout: "ignore", stderr: "ignore",
+    cwd: work, stdout: "ignore", stderr: "pipe",
     env: {
       ...fixtureGitEnv, PORT: String(port), USAGE_OBSERVATORY_DB: join(directory, "fixture.db"),
       USAGE_OBSERVATORY_TEST_HOLD_FILE: holdFile(), E2E_FAIL_FLAG: failFlag(),
       QUOTA_SERVICE_ENABLED: "0", USAGE_OBSERVATORY_OFFLINE_PRICING: "1",
     },
   });
+  void (async () => {
+    const decoder = new TextDecoder();
+    for await (const chunk of launcher!.stderr as ReadableStream<Uint8Array>) {
+      launcherError += decoder.decode(chunk, { stream: true });
+    }
+    launcherError += decoder.decode();
+  })();
 }
 
 async function stopLauncher() {
@@ -83,7 +92,7 @@ async function until<T>(read: () => Promise<T | null | undefined>, message: stri
     if (value) return value;
     await Bun.sleep(250);
   }
-  throw new Error(message);
+  throw new Error(`${message}${launcherError ? `\nLauncher: ${launcherError}` : ""}`);
 }
 
 async function checkAndApply(target: string) {
@@ -143,9 +152,23 @@ afterAll(async () => {
 });
 
 test.skipIf(!enabled)("launcher check, apply, startup failure, port conflict, and install failure", async () => {
+  // A previous process died without cleanup. Normal startup must repair its legacy lock.
+  const lockPath = join(work, ".usage-observatory", "launcher.lock");
+  mkdirSync(dirname(lockPath), { recursive: true });
+  const deadPid = Bun.spawnSync([process.execPath, "-e", ""]).pid;
+  writeFileSync(lockPath, JSON.stringify({ pid: deadPid, nonce: "stale-e2e-owner", root: realpathSync(work) }));
   startLauncher();
   const first = await until(version, "The launcher did not start the server", 30_000);
   expect((await status()).managed).toBe(true);
+  expect(JSON.parse(readFileSync(lockPath, "utf8")).pid).toBe(launcher!.pid);
+
+  // A competing launcher must leave the first launcher and its server untouched.
+  const duplicate = Bun.spawn([process.execPath, "scripts/launcher.ts"], {
+    cwd: work, stdout: "ignore", stderr: "pipe", env: { ...fixtureGitEnv, PORT: String(port) },
+  });
+  expect(await duplicate.exited).toBe(1);
+  expect(await new Response(duplicate.stderr).text()).toContain("Another launcher");
+  expect((await version()).pid).toBe(first.pid);
 
   // 1. A clean update: maintenance answers while the server is down; a new PID serves the target.
   const target = push(bumpVersion("9.9.1"), "fixture: version 9.9.1");
