@@ -26,6 +26,12 @@ Higher or lower usage is not treated as better. The Observatory gives you a cons
 
 Requires Git and Bun 1.3 or newer.
 
+**Operating systems:**
+
+- **macOS (primary, fully supported):** macOS 13 or newer (required by Bun 1.3+). Supports local usage analytics, `bun run start` supervision and in-app updates, Reveal in Finder / default text editor actions, the Warp local ledger, and the optional local `quota-service`.
+- **Linux (supported for core app and launcher):** Supports local usage analytics, `bun run start` supervision and in-app updates (glibc and musl `flock` lock recovery), and opening files in VS Code. macOS-only integrations (Finder/default editor actions, the default macOS Warp ledger path, and local macOS `quota-service`) degrade gracefully or can be pointed elsewhere via `WARP_DB_PATH` and `QUOTA_SERVICE_URL`.
+- **Windows (not natively supported):** Native Windows is not supported for `bun run start` or in-app updates, which rely on POSIX process groups and advisory locking. Use WSL2 for the full app, or `bun run start:server` for standalone usage without the launcher.
+
 ### First-time setup
 
 Clone the repository, install dependencies, and build the app once:
@@ -99,6 +105,7 @@ automatically once a day.
 
 Requirements and limits:
 
+- Requires macOS or Linux. Native Windows is not supported for the launcher or in-app updates (use WSL2).
 - Run `bun run start`. The dev server (`bun run dev`) and `bun run start:server` can check, but
   they show the manual commands instead of updating.
 - The checkout must be on `main`, with `origin/main` (or no upstream) as its upstream. Other
@@ -143,10 +150,10 @@ It reports the recovery in the terminal. A kernel-managed advisory lock prevents
 starts from reclaiming each other's files and releases automatically after a crash, including
 after PID reuse or a reboot. Do not delete `launcher.guard`, whose file remains between runs.
 A live legacy owner, active update worker, malformed lock, or occupied port still stops startup
-rather than risking a second instance. On platforms without OS advisory locking (such as Windows),
-`bun run start` falls back to exclusive lock creation without automatic recovery. If ownership
-cannot be verified, confirm that nothing runs this checkout before manually removing
-`launcher.lock`.
+rather than risking a second instance. On systems where OS advisory locking is unavailable,
+`bun run start` falls back to exclusive lock creation without automatic recovery; native Windows is
+not supported for the managed launcher or in-app updates. If ownership cannot be verified, confirm
+that nothing runs this checkout before manually removing `launcher.lock`.
 
 If a newer version migrated the database and you go back to an older version, the older version
 keeps running and shows a warning with the backup path.
