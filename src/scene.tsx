@@ -626,9 +626,12 @@ export function HeadroomOrrery({ accent, effects, providerColors, headroom, inte
     };
     raf = requestAnimationFrame(frame);
 
-    let px = 0, py = 0, moveTime = 0;
+    let dragging = false, activePointerId: number | null = null, px = 0, py = 0, moveTime = 0;
     const down = (event: PointerEvent) => {
+      if (dragging || (event.pointerType === "mouse" && event.button !== 0)) return;
       canvas.setPointerCapture(event.pointerId);
+      dragging = true;
+      activePointerId = event.pointerId;
       camera.dragging = true;
       camera.vyaw = 0; camera.vpitch = 0;
       px = event.clientX; py = event.clientY;
@@ -636,7 +639,7 @@ export function HeadroomOrrery({ accent, effects, providerColors, headroom, inte
       camera.lastInput = moveTime;
     };
     const move = (event: PointerEvent) => {
-      if (!camera.dragging) return;
+      if (!dragging || event.pointerId !== activePointerId) return;
       const now = performance.now(), dt = Math.max(8, now - moveTime) / 1000;
       const dx = event.clientX - px, dy = event.clientY - py;
       px = event.clientX; py = event.clientY; moveTime = now;
@@ -647,15 +650,17 @@ export function HeadroomOrrery({ accent, effects, providerColors, headroom, inte
       camera.lastInput = now;
       camera.version++;
     };
-    const up = () => {
-      if (!camera.dragging) return;
+    const up = (event: PointerEvent) => {
+      if (!dragging || event.pointerId !== activePointerId) return;
+      dragging = false;
+      activePointerId = null;
       camera.dragging = false;
       const now = performance.now();
       if (now - moveTime > 120) { camera.vyaw = 0; camera.vpitch = 0; }
       camera.lastInput = now;
     };
-    // A second mounted orrery must not also feed the shared camera — window-level
-    // move handlers from every instance would each apply the same drag delta.
+    // Each interactive instance tracks its own drag ownership so two mounted
+    // orreries (hero + quick-overview modal) never double-apply the same delta.
     if (interactive) {
       canvas.addEventListener("pointerdown", down);
       window.addEventListener("pointermove", move);
@@ -665,15 +670,20 @@ export function HeadroomOrrery({ accent, effects, providerColors, headroom, inte
     return () => {
       cancelAnimationFrame(raf);
       observer.disconnect();
+      if (dragging) {
+        dragging = false;
+        activePointerId = null;
+        camera.dragging = false;
+      }
       canvas.removeEventListener("pointerdown", down);
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
       window.removeEventListener("pointercancel", up);
     };
-  }, []);
+  }, [interactive]);
   return <div className={interactive ? "headroom-orrery" : "headroom-orrery headroom-orrery--static"}>
     <div className="headroom-orrery__visual">
-      <canvas ref={canvasRef} aria-hidden="true" />
+      <canvas ref={canvasRef} aria-hidden="true" title={interactive ? "Drag to rotate" : undefined} />
       {!effects.tesseract && <div className="scene-icon" aria-hidden="true"><TelescopeIcon /></div>}
     </div>
     <div className="headroom-orrery__legend" aria-label="Provider quota headroom">

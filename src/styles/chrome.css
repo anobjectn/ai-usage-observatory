@@ -1275,6 +1275,10 @@ main {
   outline: 2px solid var(--color-accent);
   outline-offset: 2px;
 }
+.accent-icon-button:disabled {
+  opacity: .6;
+  cursor: progress;
+}
 .accent-icon-button svg {
   width: 13px;
 }
@@ -2183,7 +2187,7 @@ main {
   background-position: right bottom;
   background-repeat: no-repeat;
 }
-.quick-overview-modal .quick-overview__mode {
+.quick-overview-modal .quick-overview__footer {
   margin-right: var(--space-3);
 }
 
@@ -2194,14 +2198,10 @@ main {
 
 .quick-overview__orrery {
   grid-column: 1;
-  grid-row: 1;
+  grid-row: 1 / -1;
   display: grid;
   place-items: center;
   align-self: start;
-}
-
-.quick-overview-modal--gauges .quick-overview__orrery {
-  padding-top: var(--space-7);
 }
 
 .quick-overview__orrery .headroom-orrery {
@@ -2220,8 +2220,8 @@ main {
   position: relative;
   inset: auto;
   width: 126px;
-  height: 75px;
-  flex: 0 0 75px;
+  height: 126px;
+  flex: 0 0 126px;
 }
 
 .quick-overview__orrery .headroom-orrery canvas,.quick-overview__orrery .headroom-orrery .scene-icon {
@@ -2250,8 +2250,8 @@ main {
 }
 
 .quick-overview__orrery .scene-icon svg {
-  width: 20px;
-  height: 20px;
+  width: 22px;
+  height: 22px;
 }
 
 .quick-overview__providers,.quick-overview__groups {
@@ -2487,13 +2487,26 @@ main {
   font-size: var(--text-xs);
 }
 
-.quick-overview__mode {
-  grid-column: 1/-1;
+.quick-overview__footer {
+  grid-column: 2;
   grid-row: 2;
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
   gap: var(--space-2);
-  justify-content: flex-end;
   margin-top: var(--space-3);
+}
+
+.quick-overview__actions,
+.quick-overview__mode {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.quick-overview__mode {
+  margin-left: auto;
 }
 
 /* Below 900px the hero's orrery rules (side offsets, centring transforms) also reach this copy
@@ -2503,10 +2516,13 @@ main {
   .quick-overview__orrery {
     display: none;
   }
-  .quick-overview__providers,.quick-overview__groups {
+  .quick-overview__providers,.quick-overview__groups,.quick-overview__empty {
     grid-column: 1/-1;
     grid-row: 1;
     margin-top: 0;
+  }
+  .quick-overview__footer {
+    grid-column: 1/-1;
   }
 }
 

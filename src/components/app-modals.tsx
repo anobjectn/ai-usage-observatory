@@ -10,6 +10,7 @@ import {
   RefreshCw,
   RotateCcw,
   Tag,
+  Timer,
   Trash2,
   X,
 } from "lucide-react";
@@ -20,7 +21,6 @@ import {
   useModalFocusTrap,
   defaultFavoriteAccents,
   textScaleBounds,
-  usePrefersReducedMotion,
   type QuickOverviewMode,
   useVisibleViewportHeight,
   appearanceModalSizeBounds,
@@ -1198,14 +1198,14 @@ function ResetCountdown({
   verb,
   suspended,
   layout = "inline",
+  showSeconds = false,
 }: {
   resetAt: number | null;
   verb: "resets" | "renews";
   suspended: boolean;
   layout?: "inline" | "stacked";
+  showSeconds?: boolean;
 }) {
-  // Reduced motion drops the ticking seconds; the minute countdown still updates.
-  const reducedMotion = usePrefersReducedMotion();
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const interval = window.setInterval(() => setNow(Date.now()), 1000);
@@ -1215,7 +1215,7 @@ function ResetCountdown({
     return <small className="quick-overview__reset">suspended</small>;
   if (resetAt === null) return null;
   if (layout === "stacked") {
-    const parts = resetCountdownParts(resetAt, now, !reducedMotion);
+    const parts = resetCountdownParts(resetAt, now, showSeconds);
     return (
       <small className="quick-overview__reset quick-overview__reset--stacked">
         {parts === null ? (
@@ -1232,7 +1232,7 @@ function ResetCountdown({
   }
   return (
     <small className="quick-overview__reset">
-      {condensedResetCopy(resetAt, verb, now, !reducedMotion)}
+      {condensedResetCopy(resetAt, verb, now, showSeconds)}
     </small>
   );
 }
@@ -1251,6 +1251,10 @@ export function QuickOverviewModal({
   quotas,
   mode,
   onModeChange,
+  showSeconds = false,
+  onShowSecondsChange,
+  refreshing = false,
+  onRefresh,
   accent,
   providerColors,
   sceneEffects,
@@ -1261,6 +1265,10 @@ export function QuickOverviewModal({
   quotas: DashboardData["quotas"];
   mode: QuickOverviewMode;
   onModeChange: (mode: QuickOverviewMode) => void;
+  showSeconds?: boolean;
+  onShowSecondsChange?: (show: boolean) => void;
+  refreshing?: boolean;
+  onRefresh?: () => void;
   accent: string;
   providerColors: ProviderColors;
   sceneEffects: SceneEffects;
@@ -1308,7 +1316,6 @@ export function QuickOverviewModal({
             effects={sceneEffects}
             providerColors={providerColors}
             headroom={providerHeadroom(quotas)}
-            interactive={false}
           />
         </div>
         {cards.length === 0 ? (
@@ -1365,6 +1372,7 @@ export function QuickOverviewModal({
                           verb={bucket.resetVerb}
                           suspended={bucket.state === "suspended"}
                           layout="stacked"
+                          showSeconds={showSeconds}
                         />
                       </div>
                     );
@@ -1413,6 +1421,7 @@ export function QuickOverviewModal({
                         resetAt={bucket.resetAt}
                         verb={bucket.resetVerb}
                         suspended={bucket.state === "suspended"}
+                        showSeconds={showSeconds}
                       />
                     </div>
                   );
@@ -1421,27 +1430,49 @@ export function QuickOverviewModal({
             ))}
           </div>
         )}
-        <div
-          className="quick-overview__mode"
-          role="group"
-          aria-label="Overview layout"
-        >
-          <button
-            type="button"
-            className="accent-icon-button"
-            aria-pressed={mode === "gauges"}
-            onClick={() => onModeChange("gauges")}
+        <div className="quick-overview__footer">
+          <div className="quick-overview__actions">
+            <button
+              type="button"
+              className="accent-icon-button"
+              onClick={() => onRefresh?.()}
+              disabled={refreshing}
+              title="Refresh quota and usage data"
+            >
+              <RefreshCw className={refreshing ? "spin" : ""} />
+              {refreshing ? "Refreshing" : "Refresh"}
+            </button>
+            <button
+              type="button"
+              className="accent-icon-button"
+              aria-pressed={showSeconds}
+              onClick={() => onShowSecondsChange?.(!showSeconds)}
+            >
+              <Timer /> Show seconds
+            </button>
+          </div>
+          <div
+            className="quick-overview__mode"
+            role="group"
+            aria-label="Overview layout"
           >
-            <Gauge /> Gauges
-          </button>
-          <button
-            type="button"
-            className="accent-icon-button"
-            aria-pressed={mode === "grid"}
-            onClick={() => onModeChange("grid")}
-          >
-            <LayoutGrid /> Grid
-          </button>
+            <button
+              type="button"
+              className="accent-icon-button"
+              aria-pressed={mode === "gauges"}
+              onClick={() => onModeChange("gauges")}
+            >
+              <Gauge /> Gauges
+            </button>
+            <button
+              type="button"
+              className="accent-icon-button"
+              aria-pressed={mode === "grid"}
+              onClick={() => onModeChange("grid")}
+            >
+              <LayoutGrid /> Grid
+            </button>
+          </div>
         </div>
         </div>
         <ModalResizeHandle

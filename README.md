@@ -223,10 +223,10 @@ application; release changelogs preserve version-specific captures.
 <sub>Overview — provider allowance, headroom, reset timing, and usage trajectory</sub>
 
 <a href="docs/screenshots/8.quick-quota-status.png">
-  <img src="docs/screenshots/8.quick-quota-status.png" width="100%" alt="Quick Quota Status panel with provider allowance gauges and reset timing">
+  <img src="docs/screenshots/8.quick-quota-status.png" width="100%" alt="Quick Quota Overview with provider allowance gauges, reset timing, Refresh and Show seconds controls, and a draggable headroom orrery">
 </a>
 
-<sub>Quick Quota Status — provider allowance gauges and reset timing</sub>
+<sub>Quick Quota Overview — provider headroom, reset timing, manual refresh, and countdown display controls</sub>
 
 <table>
   <tr>

@@ -62,6 +62,8 @@ export const quotaDetailsOpenStorageKey = "usage-observatory:quota-details-open"
 
 export const quickOverviewModeStorageKey = "usage-observatory:quick-overview-mode";
 
+export const quickOverviewShowSecondsStorageKey = "usage-observatory:quick-overview-show-seconds";
+
 export const headroomLinesStorageKey = "usage-observatory:headroom-lines";
 
 export const benchmarkModalSizeStorageKey = "usage-observatory:benchmark-modal-size";
@@ -310,6 +312,21 @@ export function savedQuickOverviewMode(): QuickOverviewMode {
   } catch {
     return "gauges";
   }
+}
+
+export function savedQuickOverviewShowSeconds(): boolean {
+  try {
+    const stored = localStorage.getItem(quickOverviewShowSecondsStorageKey);
+    if (stored === "true") return true;
+    if (stored === "false") return false;
+  } catch {}
+  return false;
+}
+
+export function saveQuickOverviewShowSeconds(show: boolean) {
+  try {
+    localStorage.setItem(quickOverviewShowSecondsStorageKey, String(show));
+  } catch {}
 }
 
 export const sessionPageSizeStorageKey = "usage-observatory:session-page-size";

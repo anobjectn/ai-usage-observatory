@@ -3,7 +3,13 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { QuickOverviewModal, benchmarkLoadedAtLabel } from "./components/app-modals";
 import { condensedResetCopy, quickOverviewCards } from "./app/analytics";
-import { quickOverviewModeStorageKey, savedQuickOverviewMode } from "./app/preferences";
+import {
+  quickOverviewModeStorageKey,
+  quickOverviewShowSecondsStorageKey,
+  savedQuickOverviewMode,
+  savedQuickOverviewShowSeconds,
+  saveQuickOverviewShowSeconds,
+} from "./app/preferences";
 import type { SceneEffects, ProviderColors } from "./scene";
 import type { DashboardData } from "./types";
 
@@ -58,12 +64,15 @@ function renderModal(
   mode: "gauges" | "grid",
   effects: SceneEffects = sceneEffects,
   size: { width: number; height: number } | null = null,
+  options: { showSeconds?: boolean; refreshing?: boolean } = {},
 ) {
   return renderToStaticMarkup(
     createElement(QuickOverviewModal, {
       quotas: quotasFixture(),
       mode,
       onModeChange: () => {},
+      showSeconds: options.showSeconds,
+      refreshing: options.refreshing,
       accent: "#78a8ff",
       providerColors,
       sceneEffects: effects,
@@ -97,6 +106,30 @@ test("savedQuickOverviewMode restores grid and defaults everything else to gauge
   }
   // Without storage at all (private mode, or this runtime) it still answers.
   expect(savedQuickOverviewMode()).toBe("gauges");
+});
+
+test("savedQuickOverviewShowSeconds defaults to off and persists explicit choices", () => {
+  const stored = new Map<string, string>();
+  const realStorage = globalThis.localStorage;
+  globalThis.localStorage = {
+    getItem: (key: string) => stored.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      stored.set(key, value);
+    },
+  } as Storage;
+  try {
+    expect(savedQuickOverviewShowSeconds()).toBe(false);
+    saveQuickOverviewShowSeconds(false);
+    expect(stored.get(quickOverviewShowSecondsStorageKey)).toBe("false");
+    expect(savedQuickOverviewShowSeconds()).toBe(false);
+    saveQuickOverviewShowSeconds(true);
+    expect(savedQuickOverviewShowSeconds()).toBe(true);
+    stored.set(quickOverviewShowSecondsStorageKey, "bogus");
+    expect(savedQuickOverviewShowSeconds()).toBe(false);
+  } finally {
+    globalThis.localStorage = realStorage;
+  }
+  expect(savedQuickOverviewShowSeconds()).toBe(false);
 });
 
 test("benchmarkLoadedAtLabel includes a full local date and time", () => {
@@ -183,20 +216,48 @@ test("grid mode lists each window as a row with headroom and reset info", () => 
   expect(html).not.toContain('aria-label="Anthropic 5-hour: 58% left"');
 });
 
-test("the modal is named for assistive technology and keeps the layout toggle", () => {
+test("the modal is named for assistive technology and keeps the footer controls", () => {
   for (const mode of ["gauges", "grid"] as const) {
     const html = renderModal(mode);
     expect(html).toMatch(/role="dialog"[^>]*aria-label="Quick quota overview"/);
+    expect(html).toContain('class="quick-overview__footer"');
+    expect(html).toContain('class="quick-overview__actions"');
+    expect(html).toContain(">Refresh</button>");
+    expect(html).toContain("Show seconds");
     expect(html).toContain('role="group" aria-label="Overview layout"');
+    // Show seconds is off by default; only the active layout button is pressed.
     expect(html.match(/aria-pressed="true"/g)).toHaveLength(1);
-    expect(html.match(/aria-pressed="false"/g)).toHaveLength(1);
+    expect(html.match(/aria-pressed="false"/g)).toHaveLength(2);
   }
 });
 
-test("the orrery always shows; tesseract only swaps its core icon", () => {
+test("the show seconds toggle removes seconds from countdowns in both modes", () => {
+  for (const mode of ["gauges", "grid"] as const) {
+    const withSeconds = renderModal(mode, sceneEffects, null, { showSeconds: true });
+    const withoutSeconds = renderModal(mode, sceneEffects, null, { showSeconds: false });
+    expect(withSeconds).toMatch(/\d+m \d+s/);
+    expect(withoutSeconds).not.toMatch(/\d+m \d+s/);
+    expect(withoutSeconds).toMatch(/\d+m/);
+    expect(withoutSeconds.match(/aria-pressed="true"/g)).toHaveLength(1);
+    expect(withoutSeconds.match(/aria-pressed="false"/g)).toHaveLength(2);
+  }
+});
+
+test("the refresh button reflects in-flight refreshes", () => {
+  const idle = renderModal("gauges", sceneEffects, null, { refreshing: false });
+  expect(idle).toContain("Refresh</button>");
+  expect(idle).not.toContain("Refreshing</button>");
+  const busy = renderModal("gauges", sceneEffects, null, { refreshing: true });
+  expect(busy).toContain("Refreshing</button>");
+  expect(busy).toContain("disabled");
+  expect(busy).toContain("spin");
+});
+
+test("the orrery is interactive and tesseract only swaps its core icon", () => {
   const withoutTesseract = renderModal("gauges");
   expect(withoutTesseract).toContain("headroom-orrery");
-  expect(withoutTesseract).toContain("headroom-orrery--static");
+  expect(withoutTesseract).not.toContain("headroom-orrery--static");
+  expect(withoutTesseract).toContain('title="Drag to rotate"');
   expect(withoutTesseract).toContain("<canvas");
   expect(withoutTesseract).toContain("scene-icon");
   const withTesseract = renderModal("gauges", {

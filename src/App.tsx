@@ -57,6 +57,8 @@ import {
   savedSidebarCollapsed,
   type QuickOverviewMode,
   savedQuickOverviewMode,
+  savedQuickOverviewShowSeconds,
+  saveQuickOverviewShowSeconds,
   savedAccent,
   savedProviderColors,
   savedFavoriteAccents,
@@ -186,6 +188,13 @@ export function App() {
   const [quickOverviewMode, setQuickOverviewMode] = useState<QuickOverviewMode>(
     savedQuickOverviewMode,
   );
+  const [quickOverviewShowSeconds, setQuickOverviewShowSeconds] = useState(
+    savedQuickOverviewShowSeconds,
+  );
+  const handleQuickOverviewShowSecondsChange = useCallback((show: boolean) => {
+    setQuickOverviewShowSeconds(show);
+    saveQuickOverviewShowSeconds(show);
+  }, []);
   const [accent, setAccent] = useState(savedAccent);
   const [providerColors, setProviderColors] =
     useState<ProviderColors>(savedProviderColors);
@@ -993,6 +1002,12 @@ export function App() {
           quotas={data.quotas}
           mode={quickOverviewMode}
           onModeChange={setQuickOverviewMode}
+          showSeconds={quickOverviewShowSeconds}
+          onShowSecondsChange={handleQuickOverviewShowSecondsChange}
+          refreshing={loading}
+          onRefresh={() => {
+            void load(true);
+          }}
           accent={accent}
           providerColors={providerColors}
           sceneEffects={sceneEffects}
