@@ -5,6 +5,19 @@ All notable changes to AI Usage Observatory are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.41.0] - 2026-12-04
+
+### Added
+
+- Add a manual Refresh action and a persistent Show seconds control to the
+  Quick Quota Overview.
+- Make the headroom orrery draggable to rotate.
+
+### Changed
+
+- Hide countdown seconds by default and enlarge the desktop headroom orrery in
+  the Quick Quota Overview.
+
 ## [1.40.2] - 2026-12-03
 
 ### Fixed
@@ -499,6 +512,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   the local API cannot provide details, show the error and a Retry action instead
   of reporting the record as unavailable.
 
+[1.41.0]: https://github.com/anobjectn/ai-usage-observatory/compare/v1.40.2...v1.41.0
 [1.40.2]: https://github.com/anobjectn/ai-usage-observatory/compare/v1.40.1...v1.40.2
 [1.40.1]: https://github.com/anobjectn/ai-usage-observatory/compare/v1.40.0...v1.40.1
 [1.40.0]: https://github.com/anobjectn/ai-usage-observatory/compare/v1.39.0...v1.40.0
