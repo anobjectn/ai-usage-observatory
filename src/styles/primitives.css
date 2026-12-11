@@ -60,6 +60,11 @@ select {
   background: var(--color-surface-overlay);
 }
 
+.refresh-button:disabled {
+  cursor: progress;
+  opacity: 0.85;
+}
+
 .view-stack {
   display: flex;
   flex-direction: column;

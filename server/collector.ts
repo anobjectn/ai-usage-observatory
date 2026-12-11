@@ -1,11 +1,11 @@
 import { basename } from "node:path";
 import { dateKeyInTimeZone, systemTimeZone } from "../src/reporting-time";
 import { providerFromAgent, type ActivityProvider } from "../src/provider";
-import { addOneHourWrites, type AntigravityData, type AntigravityReconciliation, type MetricRow, type ModelBreakdown, type WarpDailyUsage } from "../src/types";
+import { addOneHourWrites, type AnthropicWebCredits, type AntigravityData, type AntigravityReconciliation, type MetricRow, type ModelBreakdown, type QuotaProvider, type WarpDailyUsage } from "../src/types";
 import { collectCcusage } from "./ccusage";
 import { serverPort } from "./server-port";
 import { ensureUpstream, upstreamHealth } from "./ccusage-upstream";
-import { collectQuota } from "./quota";
+import { collectQuota, rememberAnthropicWebCredits, type CollectQuotaOptions } from "./quota";
 import { getPathIndex, indexSessionPaths, pathTagsForCwd, type PathIndexResult } from "./path-indexer";
 import { collectWarp } from "./warp";
 import { antigravitySessionId, collectAntigravity, type AntigravityCollection, type AntigravityConversation } from "./antigravity";
@@ -19,10 +19,14 @@ import { ensureRateCard, rateCardHealth, summarizeRateCard } from "./rate-card";
 
 export { aggregateModels } from "../src/model-aggregation";
 
+type QuotaSnapshot = Awaited<ReturnType<typeof collectQuota>>;
 type Snapshot = Awaited<ReturnType<typeof buildSnapshot>>;
-let snapshot: Snapshot | null = null;
-let refreshPromise: Promise<Snapshot> | null = null;
-let lastError: string | null = null;
+export type RefreshOptions = {
+  forceQuotas?: boolean;
+  /** Reuse the cached snapshot's quotas while a parallel POST /api/quotas/refresh
+   * updates live quotas independently on a warm snapshot. Ignored on cold start. */
+  reuseCachedQuotas?: boolean;
+};
 /** The annotation revision each snapshot's session annotations reflect. Kept per object, so a
  * refresh that fails part-way cannot mark the previous snapshot as current. */
 const annotationVersions = new WeakMap<object, number>();
@@ -372,19 +376,78 @@ async function collectCcusageCached(timeZone: string, paths: PathIndexResult) {
   return result;
 }
 
-async function buildSnapshot() {
+function quotaServiceSource(quota: Awaited<ReturnType<typeof collectQuota>>) {
+  return {
+    name: "quota-service",
+    status: quota.sourceState === "connected" ? "healthy" as const
+      : quota.sourceState === "degraded" || quota.sourceState === "history_only" ? "degraded" as const
+        : quota.sourceState === "disabled" ? "disabled" as const : "unavailable" as const,
+    detail: quota.sourceState === "connected" ? "Provider-reported limits connected"
+      : quota.sourceState === "history_only" ? `Read-only local history available; live quota-service is unreachable${quota.error ? ` · ${quota.error}` : ""}`
+        : quota.sourceState === "degraded" ? `Some quota endpoints failed; available readings were preserved${quota.error ? ` · ${quota.error}` : ""}`
+          : quota.sourceState === "disabled" ? "Optional quota collection is off"
+            : quota.error ?? "Configured quota-service could not be reached",
+    kind: "provider quota",
+  };
+}
+
+export type RefreshQuotasOptions = CollectQuotaOptions & {
+  /** Producer-acknowledged Claude Web credits from a successful `POST /anthropic-web-import`,
+   * overlaid if the follow-up `GET /usage` read fails, times out, or returns older credits. */
+  acknowledgedAnthropicWebCredits?: AnthropicWebCredits | null;
+};
+
+type BuildSnapshotDeps = {
+  indexSessionPaths: typeof indexSessionPaths;
+  collectCcusageCached: typeof collectCcusageCached;
+  collectQuota: typeof collectQuota;
+  collectWarp: typeof collectWarp;
+  ensureRateCard: typeof ensureRateCard;
+  collectAntigravity: typeof collectAntigravity;
+};
+
+export async function buildSnapshot(
+  options: RefreshOptions = {},
+  cachedQuotas: QuotaSnapshot | null = null,
+  deps: Partial<BuildSnapshotDeps> = {},
+) {
+  const runIndexSessionPaths = deps.indexSessionPaths ?? indexSessionPaths;
+  const runCollectCcusageCached = deps.collectCcusageCached ?? collectCcusageCached;
+  const runCollectQuota = deps.collectQuota ?? collectQuota;
+  const runCollectWarp = deps.collectWarp ?? collectWarp;
+  const runEnsureRateCard = deps.ensureRateCard ?? ensureRateCard;
+  const runCollectAntigravity = deps.collectAntigravity ?? collectAntigravity;
   const timeZone = systemTimeZone();
-  const pathsPromise = indexSessionPaths();
+  let siblingFailed = false;
+  const track = <T>(promise: Promise<T>) => promise.catch((error) => {
+    siblingFailed = true;
+    throw error;
+  });
+  const pathsPromise = track(runIndexSessionPaths());
+  const quotaPromise = track(options.reuseCachedQuotas && cachedQuotas
+    ? Promise.resolve(cachedQuotas)
+    : runCollectQuota({ force: options.forceQuotas === true }));
   // The rate card resolves from cache or the bundled fallback; a stale table refreshes in the
   // background, so this never waits on the network.
-  const [paths, ccusage, quota, warpCollection, rateCardState, antigravityCollection] = await Promise.all([
+  // Await all sibling tasks with Promise.allSettled so a failure in another branch (e.g., rate
+  // card or Warp) never releases the single-flight analytics build lock while `indexSessionPaths`
+  // is still writing or pruning `session_paths`.
+  const settled = await Promise.allSettled([
     pathsPromise,
-    pathsPromise.then((result) => collectCcusageCached(timeZone, result)),
-    collectQuota(),
-    collectWarp(timeZone),
-    ensureRateCard(),
-    Promise.resolve().then(() => collectAntigravity(timeZone)),
+    pathsPromise.then((result) => (siblingFailed ? null : runCollectCcusageCached(timeZone, result))),
+    quotaPromise,
+    track(runCollectWarp(timeZone)),
+    track(runEnsureRateCard()),
+    track(Promise.resolve().then(() => runCollectAntigravity(timeZone))),
   ]);
+  const firstFailure = settled.find((result): result is PromiseRejectedResult => result.status === "rejected");
+  if (firstFailure) throw firstFailure.reason;
+  const paths = (settled[0] as PromiseFulfilledResult<Awaited<typeof pathsPromise>>).value;
+  const ccusage = (settled[1] as PromiseFulfilledResult<Awaited<ReturnType<typeof collectCcusageCached>> | null>).value!;
+  const quota = (settled[2] as PromiseFulfilledResult<Awaited<typeof quotaPromise>>).value;
+  const warpCollection = (settled[3] as PromiseFulfilledResult<Awaited<ReturnType<typeof collectWarp>>>).value;
+  const rateCardState = (settled[4] as PromiseFulfilledResult<Awaited<ReturnType<typeof ensureRateCard>>>).value;
+  const antigravityCollection = (settled[5] as PromiseFulfilledResult<Awaited<ReturnType<typeof collectAntigravity>>>).value;
   setEffortCatalog(paths.catalog);
   const pathIndex = getPathIndex();
   // Read the revision before the rows: a write in between only causes one harmless re-overlay,
@@ -412,7 +475,7 @@ async function buildSnapshot() {
   // Like the rate card, the release list resolves from cache and refreshes in the background.
   const upstream = upstreamHealth(ensureUpstream(), ccusage.version);
   const upstreamDetail = upstream.detail ? ` · ${upstream.detail}` : "";
-  return withAnnotationVersion({
+  const built = withAnnotationVersion({
     collectedAt: new Date().toISOString(),
     timeZone,
     ccusageVersion: ccusage.version,
@@ -456,25 +519,269 @@ async function buildSnapshot() {
         kind: "local metadata",
       },
       antigravityHealth(antigravity),
-      {
-        name: "quota-service",
-        status: quota.sourceState === "connected" ? "healthy"
-          : quota.sourceState === "degraded" || quota.sourceState === "history_only" ? "degraded"
-            : quota.sourceState === "disabled" ? "disabled" : "unavailable",
-        detail: quota.sourceState === "connected" ? "Provider-reported limits connected"
-          : quota.sourceState === "history_only" ? `Read-only local history available; live quota-service is unreachable${quota.error ? ` · ${quota.error}` : ""}`
-            : quota.sourceState === "degraded" ? `Some quota endpoints failed; available readings were preserved${quota.error ? ` · ${quota.error}` : ""}`
-              : quota.sourceState === "disabled" ? "Optional quota collection is off"
-                : quota.error ?? "Configured quota-service could not be reached",
-        kind: "provider quota",
-      },
+      quotaServiceSource(quota),
     ],
   }, annotationVersion);
+  return built;
 }
 
-export async function refresh() {
-  if (refreshPromise) return refreshPromise;
-  refreshPromise = buildSnapshot().then((next) => { snapshot = next; lastError = null;
+function replaceQuotaSource(sources: Snapshot["sources"], quota: Snapshot["quotas"]) {
+  const quotaSource = quotaServiceSource(quota);
+  return sources.some((source) => source.name === "quota-service")
+    ? sources.map((source) => (source.name === "quota-service" ? quotaSource : source))
+    : [...sources, quotaSource];
+}
+
+function quotaTimestamp(quota: Snapshot["quotas"]): number {
+  const parsed = Date.parse(quota.collectedAt);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+type QuotaUsagePayload = { generatedAt?: number; providers?: QuotaProvider[] };
+
+function applyAcknowledgedAnthropicWebCredits(
+  nextQuota: QuotaSnapshot,
+  acknowledged: AnthropicWebCredits | null | undefined,
+  fallbackQuota: QuotaSnapshot | null,
+): QuotaSnapshot {
+  if (!acknowledged) return nextQuota;
+  const baseUsage = (nextQuota.usage ?? fallbackQuota?.usage) as QuotaUsagePayload | undefined;
+  const existingProviders = Array.isArray(baseUsage?.providers) ? baseUsage.providers : [];
+  const existingAnthropic = existingProviders.find((entry) => entry.provider === "anthropic");
+  const currentCredits = existingAnthropic?.anthropicWebCredits;
+  if (
+    nextQuota.usage
+    && existingAnthropic
+    && !existingAnthropic.servingLastGood
+    && currentCredits
+    && currentCredits.updatedAt >= acknowledged.updatedAt
+  ) {
+    return nextQuota;
+  }
+  const providers: QuotaProvider[] = existingAnthropic
+    ? existingProviders.map((entry) =>
+        entry.provider === "anthropic" ? { ...entry, anthropicWebCredits: acknowledged } : entry)
+    : [
+        ...existingProviders,
+        {
+          provider: "anthropic" as const,
+          status: "unavailable" as const,
+          source: null,
+          snapshot: null,
+          anthropicWebCredits: acknowledged,
+        },
+      ];
+  return {
+    ...nextQuota,
+    available: true,
+    usage: {
+      ...(baseUsage ?? {}),
+      generatedAt: typeof baseUsage?.generatedAt === "number" ? baseUsage.generatedAt : Date.now(),
+      providers,
+    },
+  };
+}
+
+type CoordinatorSnapshot = {
+  collectedAt: string;
+  quotas: Snapshot["quotas"];
+  sources: Snapshot["sources"];
+  sessions: Array<{ sessionId: string; annotation: ReturnType<typeof emptyAnnotation> }>;
+};
+
+export function createSnapshotCoordinator<S extends CoordinatorSnapshot>(deps: {
+  buildSnapshot: (options: RefreshOptions, cachedQuotas: Snapshot["quotas"] | null) => Promise<S>;
+  collectQuota: (options: CollectQuotaOptions) => Promise<Snapshot["quotas"]>;
+  onSnapshot?: (merged: S) => void;
+  onQuotaSnapshot?: (updated: S) => void;
+  now?: () => number;
+}) {
+  let snapshot: S | null = null;
+  // Strictly single-flight analytics build: at most one `buildSnapshot` (and its writable
+  // `indexSessionPaths()` scan) runs at a time, eliminating concurrent path-pruning races
+  // and out-of-order analytics commits. On a warm snapshot, `buildSnapshot` always reuses
+  // cached quotas so analytics never block behind slow quota I/O.
+  let analyticsBuild: { forcedQuotas: boolean; promise: Promise<S> } | null = null;
+  let inFlightForcedQuota: Promise<Snapshot["quotas"]> | null = null;
+  let latestQuota: Snapshot["quotas"] | null = null;
+  let latestQuotaSeq = 0;
+  let lastError: string | null = null;
+  const now = deps.now ?? Date.now;
+
+  /** A verdict or tag edit must be visible without a full ccusage recollection. Re-overlaying the
+   * annotations onto the cached snapshot does that without redefining what `collectedAt` means.
+   * It also applies when a refresh fails and the previous snapshot is served. */
+  function withCurrentAnnotations(current: S): S {
+    const version = getAnnotationVersion();
+    if (version === annotationVersions.get(current)) return current;
+    const annotations = getAnnotations();
+    const overlaid: S = withAnnotationVersion({
+      ...current,
+      sessions: current.sessions.map((session) => ({
+        ...session,
+        annotation: annotations[session.sessionId] ?? emptyAnnotation(),
+      })),
+    }, version);
+    if (snapshot === current) snapshot = overlaid;
+    return overlaid;
+  }
+
+  function getRefreshState() {
+    return { inProgress: Boolean(analyticsBuild), lastError, stale: Boolean(lastError) };
+  }
+
+  function getQuotaRevision() {
+    return latestQuotaSeq;
+  }
+
+  function startAnalyticsBuild(buildOptions: RefreshOptions): Promise<S> {
+    const quotaSeqAtStart = latestQuotaSeq;
+    const forcedQuotas = buildOptions.forceQuotas === true && !buildOptions.reuseCachedQuotas;
+    const entry: { forcedQuotas: boolean; promise: Promise<S> } = {
+      forcedQuotas,
+      promise: Promise.resolve() as unknown as Promise<S>,
+    };
+    entry.promise = deps.buildSnapshot(buildOptions, latestQuota ?? snapshot?.quotas ?? null).then((next) => {
+      // Preserve any newer quota reading committed while this build ran. Warm builds reuse
+      // cached quotas so any sequence bump wins; cold builds fetched live quotas, so keep
+      // `next.quotas` if its timestamp is strictly newer than `latestQuota`.
+      const latestIsNewer = Boolean(latestQuota && (
+        quotaTimestamp(latestQuota) > quotaTimestamp(next.quotas)
+        || (latestQuotaSeq > quotaSeqAtStart && (
+          buildOptions.reuseCachedQuotas === true || quotaTimestamp(latestQuota) >= quotaTimestamp(next.quotas)
+        ))
+      ));
+      const newestQuota = latestIsNewer
+        ? latestQuota
+        : snapshot && quotaTimestamp(snapshot.quotas) > quotaTimestamp(next.quotas)
+          ? snapshot.quotas
+          : null;
+      const merged: S = newestQuota
+        ? { ...next, quotas: newestQuota, sources: replaceQuotaSource(next.sources, newestQuota) }
+        : next;
+      const nextVersion = annotationVersions.get(next);
+      if (merged !== next && nextVersion !== undefined) annotationVersions.set(merged, nextVersion);
+      if (!newestQuota && (!latestQuota || quotaTimestamp(next.quotas) >= quotaTimestamp(latestQuota))) {
+        if (latestQuota !== next.quotas) {
+          latestQuota = next.quotas;
+          latestQuotaSeq += 1;
+        }
+      }
+      snapshot = merged;
+      lastError = null;
+      deps.onSnapshot?.(merged);
+      return merged;
+    }).catch((error) => {
+      lastError = error instanceof Error ? error.message : String(error);
+      if (snapshot) return snapshot;
+      throw error;
+    }).finally(() => {
+      if (analyticsBuild === entry) analyticsBuild = null;
+    });
+    analyticsBuild = entry;
+    return entry.promise;
+  }
+
+  /** Quota-only refresh: commits `nextQuota` into `latestQuota` and `snapshot.quotas`
+   * independently of analytics (including on cold start or after an analytics failure). */
+  async function refreshQuotas(options: RefreshQuotasOptions = { force: true }): Promise<Snapshot["quotas"]> {
+    const force = options.force !== false;
+    const fresh = options.fresh === true;
+    const acknowledged = options.acknowledgedAnthropicWebCredits ?? null;
+    if (acknowledged) rememberAnthropicWebCredits(acknowledged);
+    if (force && !fresh && !acknowledged && inFlightForcedQuota) return inFlightForcedQuota;
+    const run = deps.collectQuota({ force, fresh }).then((rawQuota) => {
+      const nextQuota = applyAcknowledgedAnthropicWebCredits(rawQuota, acknowledged, latestQuota ?? snapshot?.quotas ?? null);
+      const accept = fresh || Boolean(acknowledged) || !latestQuota || quotaTimestamp(nextQuota) >= quotaTimestamp(latestQuota);
+      if (accept) {
+        latestQuota = nextQuota;
+        latestQuotaSeq += 1;
+      }
+      if (snapshot && (fresh || Boolean(acknowledged) || quotaTimestamp(nextQuota) >= quotaTimestamp(snapshot.quotas))) {
+        const version = annotationVersions.get(snapshot);
+        const updated: S = { ...snapshot, quotas: nextQuota, sources: replaceQuotaSource(snapshot.sources, nextQuota) };
+        if (version !== undefined) annotationVersions.set(updated, version);
+        snapshot = updated;
+        deps.onQuotaSnapshot?.(updated);
+      }
+      return nextQuota;
+    }).finally(() => {
+      if (inFlightForcedQuota === run) inFlightForcedQuota = null;
+    });
+    if (force && !fresh && !acknowledged) inFlightForcedQuota = run;
+    return run;
+  }
+
+  async function refresh(options: RefreshOptions = {}): Promise<S> {
+    // Cold start: run a single-flight full build (analytics + initial quotas together).
+    if (!snapshot) {
+      if (analyticsBuild) {
+        const inFlight = analyticsBuild;
+        const joined = await inFlight.promise;
+        if (options.forceQuotas && !inFlight.forcedQuotas) {
+          await refreshQuotas({ force: true });
+          return snapshot ?? joined;
+        }
+        return joined;
+      }
+      return startAnalyticsBuild({ ...options, reuseCachedQuotas: false });
+    }
+
+    // Warm snapshot: analytics builds always reuse cached quotas so `analyticsBuild`
+    // never blocks on `quota-service`, and callers needing fresh quotas await
+    // `refreshQuotas()` independently in parallel.
+    if (options.reuseCachedQuotas === true) {
+      return analyticsBuild ? analyticsBuild.promise : startAnalyticsBuild({ ...options, reuseCachedQuotas: true });
+    }
+
+    // Mutation-triggered polite refresh (?forceQuotas=0 after saving a path rule):
+    // wait for any active analytics build to settle before running one fresh build
+    // that reads SQLite after the write, while refreshing polite quotas in parallel.
+    if (options.forceQuotas === false) {
+      const quotaRun = refreshQuotas({ force: false });
+      while (analyticsBuild) {
+        await analyticsBuild.promise.catch(() => undefined);
+      }
+      const [built] = await Promise.all([
+        startAnalyticsBuild({ ...options, reuseCachedQuotas: true }),
+        quotaRun,
+      ]);
+      return snapshot ?? built;
+    }
+
+    const analyticsRun = analyticsBuild
+      ? analyticsBuild.promise
+      : startAnalyticsBuild({ ...options, reuseCachedQuotas: true });
+    const [built] = await Promise.all([
+      analyticsRun,
+      refreshQuotas({ force: options.forceQuotas === true }),
+    ]);
+    return snapshot ?? built;
+  }
+
+  async function getSnapshot(options: { allowCached?: boolean; allowCachedDuringRefresh?: boolean } = {}) {
+    // Callers with `allowCached` (quick quota-phase reads, post-POST /api/refresh reads,
+    // and post-credit-import reads) immediately serve the cached snapshot whenever one
+    // exists. Callers with `allowCachedDuringRefresh` (/api/insights) take the cached
+    // snapshot while an analytics build is in flight. Ordinary GET /api/dashboard joins
+    // refresh() on a stale cache so it never overtakes newer data.
+    const current = options.allowCached && snapshot
+      ? snapshot
+      : options.allowCachedDuringRefresh && snapshot && analyticsBuild
+        ? snapshot
+        : (!snapshot || now() - Date.parse(snapshot.collectedAt) >= 60_000)
+          ? await refresh()
+          : snapshot;
+    return { ...withCurrentAnnotations(current), refresh: getRefreshState() };
+  }
+
+  return { refresh, refreshQuotas, getSnapshot, getRefreshState, getQuotaRevision };
+}
+
+const defaultCoordinator = createSnapshotCoordinator({
+  buildSnapshot,
+  collectQuota,
+  onSnapshot: (merged) => {
     // Transcript indexing is scheduled only after the snapshot and path catalog succeeded, and
     // is never awaited by a request handler.
     queueMicrotask(() => { try { syncLatestAntigravityEffort(); } catch { /* effort rows must never break collection */ } });
@@ -482,38 +789,20 @@ export async function refresh() {
     queueMicrotask(() => {
       // Advice is evaluated against the default, unfaceted scope so it cannot depend on what a
       // browser happens to be looking at.
-      try { reconcileAdvice(buildInsights(next as unknown as import("../src/types").DashboardData, resolveScope(new URLSearchParams()))); }
+      try { reconcileAdvice(buildInsights(merged as unknown as import("../src/types").DashboardData, resolveScope(new URLSearchParams()))); }
       catch { /* Advice is best-effort; a failed rule must never invalidate a collection. */ }
     });
-    return next;
-  }).catch((error) => {
-    lastError = error instanceof Error ? error.message : String(error);
-    if (snapshot) return snapshot;
-    throw error;
-  }).finally(() => { refreshPromise = null; });
-  return refreshPromise;
-}
+  },
+  onQuotaSnapshot: (updated) => {
+    queueMicrotask(() => {
+      try { reconcileAdvice(buildInsights(updated as unknown as import("../src/types").DashboardData, resolveScope(new URLSearchParams()))); }
+      catch { /* Advice is best-effort; a failed rule must never invalidate a quota refresh. */ }
+    });
+  },
+});
 
-/** A verdict or tag edit must be visible without a full ccusage recollection. Re-overlaying the
- * annotations onto the cached snapshot does that without redefining what `collectedAt` means.
- * It also applies when a refresh fails and the previous snapshot is served. */
-function withCurrentAnnotations(current: Snapshot): Snapshot {
-  const version = getAnnotationVersion();
-  if (version === annotationVersions.get(current)) return current;
-  const annotations = getAnnotations();
-  const overlaid = withAnnotationVersion({
-    ...current,
-    sessions: current.sessions.map((session) => ({
-      ...session,
-      annotation: annotations[session.sessionId] ?? emptyAnnotation(),
-    })),
-  }, version);
-  if (snapshot === current) snapshot = overlaid;
-  return overlaid;
-}
-
-export async function getSnapshot() {
-  const isStale = !snapshot || Date.now() - Date.parse(snapshot.collectedAt) >= 60_000;
-  const result = withCurrentAnnotations(isStale ? await refresh() : snapshot!);
-  return { ...result, refresh: { inProgress: Boolean(refreshPromise), lastError, stale: Boolean(lastError) } };
-}
+export const refresh = defaultCoordinator.refresh;
+export const refreshQuotas = defaultCoordinator.refreshQuotas;
+export const getSnapshot = defaultCoordinator.getSnapshot;
+export const getRefreshState = defaultCoordinator.getRefreshState;
+export const getQuotaRevision = defaultCoordinator.getQuotaRevision;

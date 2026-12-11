@@ -704,6 +704,7 @@ export function QuotaDials({
                 </span>
                 <i>{stateLabel}</i>
               </div>
+              {card.notice?.kind === "act" && <QuotaNoticeCallout notice={card.notice} />}
               <div className="quota-buckets">
                 {card.buckets.map((bucket) => {
                   const left =
@@ -772,7 +773,7 @@ export function QuotaDials({
                   );
                 })}
               </div>
-              {card.notice && <QuotaNoticeCallout notice={card.notice} />}
+              {card.notice?.kind === "wait" && <QuotaNoticeCallout notice={card.notice} />}
               {card.provider === "warp" && <WarpQuotaDetails report={warpReport} />}
               {card.provider === "anthropic" && (
                 <AnthropicCredits
@@ -854,6 +855,7 @@ export function QuotaNoticeCallout({
   return (
     <details
       className={`quota-notice ${notice.kind}${compact ? " compact" : ""}`}
+      open={notice.kind === "act" && !compact ? true : undefined}
     >
       <summary title={compact ? notice.headline : undefined}><span className="quota-notice__mark" aria-hidden="true">
         {notice.kind === "act" ? "!" : "…"}

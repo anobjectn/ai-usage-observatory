@@ -57,6 +57,27 @@ function enter(selector: string, value: string) {
   input.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
+// Capture active 60 s background poll callbacks without changing timer behavior so
+// overlap tests can trigger a real background GET /api/dashboard deterministically.
+const pollCallbacks = new Map<number, () => void>();
+const originalSetInterval = window.setInterval.bind(window);
+const originalClearInterval = window.clearInterval.bind(window);
+window.setInterval = ((handler: TimerHandler, timeout?: number, ...args: unknown[]) => {
+  const id = originalSetInterval(handler, timeout, ...args);
+  if (timeout === 60_000 && typeof handler === "function") {
+    pollCallbacks.set(id, () => (handler as () => void)());
+  }
+  return id;
+}) as typeof window.setInterval;
+window.clearInterval = ((id?: number) => {
+  if (typeof id === "number") pollCallbacks.delete(id);
+  return originalClearInterval(id);
+}) as typeof window.clearInterval;
+const triggerBackgroundPoll = () => {
+  assert(pollCallbacks.size > 0, "Background poll timer was not registered");
+  for (const run of pollCallbacks.values()) run();
+};
+
 root.render(<App />);
 await test("all six views load without a runtime error", async () => {
   await waitFor(() => Boolean(document.querySelector("aside nav")), "App did not load");
@@ -87,8 +108,8 @@ await test("a failed dashboard request keeps the view and recovers on retry", as
   click(".connection-banner button");
   await waitFor(() => !document.querySelector(".connection-banner"), "Retry did not recover");
 });
-// Two refreshes overlap: the first one's dashboard read is held, and the second finishes first.
-// The banner must follow the newer request whichever way the two turn out.
+// Two dashboard reads overlap: an older background poll is held while a newer manual
+// refresh finishes first. The banner must follow the newer request whichever way they turn out.
 async function overlappingRefreshes(first: "fail" | "pass", second: "fail" | "pass") {
   const originalFetch = window.fetch;
   let releaseFirst!: () => void;
@@ -96,7 +117,9 @@ async function overlappingRefreshes(first: "fail" | "pass", second: "fail" | "pa
   let reads = 0;
   let finished = 0;
   window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-    if (input !== "/api/dashboard") return originalFetch(input, init);
+    const url = String(input);
+    if (url === "/api/quotas/refresh") return new Response(null, { status: 503 });
+    if (!url.startsWith("/api/dashboard")) return originalFetch(input, init);
     const read = ++reads;
     // No ETag, so a passing read returns a body rather than a 304.
     const response = await originalFetch(input, { ...init, headers: {} });
@@ -105,14 +128,13 @@ async function overlappingRefreshes(first: "fail" | "pass", second: "fail" | "pa
     return (read === 1 ? first : second) === "fail" ? Response.json({ error: "Fixture read failed" }, { status: 503 }) : response;
   }) as typeof window.fetch;
   try {
+    triggerBackgroundPoll();
+    await waitFor(() => reads === 1, "The first background read did not start");
     click(".refresh-button");
-    await waitFor(() => reads === 1, "The first refresh did not read the dashboard");
-    click(".refresh-button");
-    await waitFor(() => finished === 1, "The second refresh did not finish");
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    await waitFor(() => finished === 1 && document.querySelector(".refresh-button span")?.textContent === "Refresh", "The second refresh did not finish");
     releaseFirst();
-    await waitFor(() => finished === 2, "The first refresh did not finish");
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    await waitFor(() => finished === 2, "The first read did not finish");
+    await new Promise((resolve) => setTimeout(resolve, 100));
   } finally {
     window.fetch = originalFetch;
     releaseFirst();
@@ -127,37 +149,39 @@ await test("a slow older dashboard request does not decide the connection banner
   click(".connection-banner button");
   await waitFor(() => !document.querySelector(".connection-banner"), "Retry did not recover");
 });
-// The first refresh's collection POST is held while a second refresh runs to the end, then
-// released with `firstCollection`.
+// A refresh's collection POST is held while a background poll reads the dashboard to the end,
+// then released with `firstCollection`.
 async function heldCollection(firstCollection: "fail" | "pass", secondRead: "fail" | "pass") {
   const originalFetch = window.fetch;
   let releaseFirst!: () => void;
   const firstHeld = new Promise<void>((resolve) => { releaseFirst = resolve; });
   let collections = 0;
   let reads = 0;
+  let readsFinished = 0;
   window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-    if (input === "/api/refresh") {
-      const collection = ++collections;
-      if (collection > 1) return originalFetch(input, init);
+    const url = String(input);
+    if (url === "/api/quotas/refresh") return new Response(null, { status: 503 });
+    if (url.startsWith("/api/refresh")) {
+      collections += 1;
       await firstHeld;
       return firstCollection === "fail" ? Response.json({ error: "Fixture collection failed" }, { status: 500 }) : originalFetch(input, init);
     }
-    if (input !== "/api/dashboard") return originalFetch(input, init);
+    if (!url.startsWith("/api/dashboard")) return originalFetch(input, init);
     const read = ++reads;
     const response = await originalFetch(input, { ...init, headers: {} });
+    readsFinished += 1;
     return read === 1 && secondRead === "fail" ? Response.json({ error: "Fixture read failed" }, { status: 503 }) : response;
   }) as typeof window.fetch;
   const label = () => document.querySelector(".refresh-button span")?.textContent;
   try {
     click(".refresh-button");
-    await waitFor(() => collections === 1, "The first refresh did not start collecting");
-    click(".refresh-button");
-    await waitFor(() => reads === 1, "The second refresh did not read the dashboard");
-    await new Promise((resolve) => setTimeout(resolve, 200));
-    assert(label() === "Collecting", "The second refresh finishing cleared Collecting while the first was still running");
+    await waitFor(() => collections === 1, "The refresh did not start collecting");
+    triggerBackgroundPoll();
+    await waitFor(() => readsFinished === 1, "The overlapping poll did not finish reading the dashboard");
+    assert(label() !== "Refresh", "The overlapping poll finishing cleared loading while the refresh was still running");
     releaseFirst();
-    await waitFor(() => label() === "Refresh", "Collecting did not clear after both refreshes ended");
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    await waitFor(() => label() === "Refresh", "Loading did not clear after the refresh ended");
+    await new Promise((resolve) => setTimeout(resolve, 100));
   } finally {
     window.fetch = originalFetch;
     releaseFirst();
@@ -171,6 +195,222 @@ await test("a refresh that was collecting is newer than a read sent meanwhile", 
   assert(document.querySelector(".connection-banner"), "A failed collection was hidden by a read that finished while it ran");
   click(".connection-banner button");
   await waitFor(() => !document.querySelector(".connection-banner"), "Retry did not recover");
+});
+await test("manual refresh coalesces clicks, does not block on a slow quota refresh, and shows a late 204 quota commit", async () => {
+  const originalFetch = window.fetch;
+  let releaseQuotaPost!: () => void;
+  const quotaPostHeld = new Promise<void>((resolve) => { releaseQuotaPost = resolve; });
+  let releaseFullPost!: () => void;
+  const fullPostHeld = new Promise<void>((resolve) => { releaseFullPost = resolve; });
+  let refreshCalls = 0;
+  let quotaCalls = 0;
+  let quotaCommitted = false;
+  let dashReadsAfterQuota = 0;
+  window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url === "/api/quotas/refresh") {
+      quotaCalls += 1;
+      await quotaPostHeld;
+      quotaCommitted = true;
+      return new Response(null, { status: 204 });
+    }
+    if (url.startsWith("/api/refresh")) {
+      refreshCalls += 1;
+      await fullPostHeld;
+      return new Response(null, { status: 204 });
+    }
+    if (url.startsWith("/api/dashboard")) {
+      const response = await originalFetch(input, { ...init, headers: {} });
+      const body = await response.json();
+      if (quotaCommitted) {
+        assert(url === "/api/dashboard?cached=1", `Expected quota-phase GET to opt into cached reads, got ${url}`);
+        dashReadsAfterQuota += 1;
+        return Response.json({
+          ...body,
+          quotas: { ...body.quotas, collectedAt: "2026-12-08T19:09:00.000Z", sourceState: "degraded", error: "Late quota commit visible" },
+        });
+      }
+      return Response.json(body);
+    }
+    return originalFetch(input, init);
+  }) as typeof window.fetch;
+  try {
+    click(".refresh-button");
+    await waitFor(() => refreshCalls === 1 && quotaCalls === 1, "Refresh did not start both endpoints");
+    const button = document.querySelector<HTMLButtonElement>(".refresh-button");
+    assert(button?.disabled === true, "Refresh button was not disabled while collecting");
+    click(".refresh-button");
+    assert(refreshCalls === 1, "Second click started a duplicate refresh");
+    // Full refresh finishes while POST /api/quotas/refresh is still pending; button must re-enable promptly.
+    releaseFullPost();
+    await waitFor(() => document.querySelector(".refresh-button span")?.textContent === "Refresh" && !button?.disabled, "Refresh button stayed disabled waiting on quota refresh");
+    // Now the late 204 arrives and must trigger a dashboard GET that renders the newer quota state.
+    releaseQuotaPost();
+    await waitFor(() => dashReadsAfterQuota === 1 && document.body.textContent?.includes("Late quota commit visible") === true, "Late 204 quota commit did not refresh the dashboard");
+  } finally {
+    window.fetch = originalFetch;
+    releaseFullPost();
+    releaseQuotaPost();
+  }
+  // Restore clean healthy state for subsequent tests.
+  click(".refresh-button");
+  await waitFor(() => !document.body.textContent?.includes("Late quota commit visible") && document.querySelector(".refresh-button span")?.textContent === "Refresh", "Could not restore healthy state");
+});
+await test("an older quota-phase dashboard read finishing after full refresh does not roll back newer state", async () => {
+  const originalFetch = window.fetch;
+  let releaseQuotaDash!: () => void;
+  const quotaDashHeld = new Promise<void>((resolve) => { releaseQuotaDash = resolve; });
+  let releaseRefresh!: () => void;
+  const refreshHeld = new Promise<void>((resolve) => { releaseRefresh = resolve; });
+  let dashReads = 0;
+  let quotaJsonDecoded = false;
+  window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url === "/api/quotas/refresh") return new Response(null, { status: 204 });
+    if (url.startsWith("/api/refresh")) {
+      await refreshHeld;
+      return new Response(null, { status: 204 });
+    }
+    if (url.startsWith("/api/dashboard")) {
+      const read = ++dashReads;
+      const response = await originalFetch(input, { ...init, headers: {} });
+      const body = await response.json();
+      if (read === 1) {
+        await quotaDashHeld;
+        const staleResponse = Response.json({
+          ...body,
+          quotas: { ...body.quotas, sourceState: "degraded", error: "Delayed stale quota read" },
+        });
+        const originalJson = staleResponse.json.bind(staleResponse);
+        staleResponse.json = async () => {
+          const decoded = await originalJson();
+          quotaJsonDecoded = true;
+          return decoded;
+        };
+        return staleResponse;
+      }
+      return Response.json({
+        ...body,
+        refresh: { inProgress: false, stale: true, lastError: "Full refresh newer marker" },
+      });
+    }
+    return originalFetch(input, init);
+  }) as typeof window.fetch;
+  try {
+    click(".refresh-button");
+    await waitFor(() => dashReads === 1, "Quota-phase dashboard read did not start");
+    // Let full refresh finish and wait deterministically for its visible marker to render before releasing read #1.
+    releaseRefresh();
+    await waitFor(() => document.querySelector(".stale-banner")?.textContent?.includes("Full refresh newer marker") === true, "Full refresh marker did not render");
+    releaseQuotaDash();
+    await waitFor(() => quotaJsonDecoded, "Delayed quota-phase read did not decode");
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    assert(document.querySelector(".stale-banner")?.textContent?.includes("Full refresh newer marker") === true, "Delayed quota-phase read overwrote newer full refresh state");
+    assert(!document.body.textContent?.includes("Delayed stale quota read"), "Delayed quota-phase read rolled back quotas");
+  } finally {
+    window.fetch = originalFetch;
+    releaseRefresh();
+    releaseQuotaDash();
+  }
+  click(".refresh-button");
+  await waitFor(() => !document.querySelector(".stale-banner") && document.querySelector(".refresh-button span")?.textContent === "Refresh", "Could not clear marker state");
+});
+await test("a late quota commit updates quotas without clearing a failed full refresh banner", async () => {
+  click('aside nav button[aria-label="Overview"]');
+  await waitFor(() => document.querySelector("main .content")?.textContent?.includes("Activity") === true, "Overview did not load");
+  const originalFetch = window.fetch;
+  let releaseQuotaPost!: () => void;
+  const quotaPostHeld = new Promise<void>((resolve) => { releaseQuotaPost = resolve; });
+  let quotaReads = 0;
+  window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.startsWith("/api/refresh")) return Response.json({ error: "Analytics failed" }, { status: 503 });
+    if (url === "/api/quotas/refresh") {
+      await quotaPostHeld;
+      return new Response(null, { status: 204 });
+    }
+    if (url.startsWith("/api/dashboard")) {
+      quotaReads += 1;
+      const response = await originalFetch(input, { ...init, headers: {} });
+      const body = await response.json();
+      return Response.json({
+        ...body,
+        quotas: antigravityQuotaFixture(),
+      });
+    }
+    return originalFetch(input, init);
+  }) as typeof window.fetch;
+  try {
+    click(".refresh-button");
+    await waitFor(() => document.querySelector(".connection-banner")?.textContent?.includes("Server returned 503") === true, "Failed full refresh did not raise connection banner");
+    releaseQuotaPost();
+    await waitFor(() => quotaReads === 1 && Boolean(document.querySelector(".quota-glance__provider.antigravity")), "Late quota commit did not update quotas");
+    assert(document.querySelector(".connection-banner")?.textContent?.includes("Server returned 503") === true, "Late quota commit cleared failed full refresh banner");
+  } finally {
+    window.fetch = originalFetch;
+    releaseQuotaPost();
+  }
+  click(".connection-banner button");
+  await waitFor(() => !document.querySelector(".connection-banner") && !document.querySelector(".quota-glance__provider.antigravity"), "Retry did not recover");
+});
+await test("saving a path rule during an active manual refresh queues a follow-up refresh", async () => {
+  const originalFetch = window.fetch;
+  let releaseFirstRefresh!: () => void;
+  const firstRefreshHeld = new Promise<void>((resolve) => { releaseFirstRefresh = resolve; });
+  let refreshCalls = 0;
+  let quotaCalls = 0;
+  const refreshUrls: string[] = [];
+  let ruleSaved = false;
+  window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url === "/api/quotas/refresh") {
+      quotaCalls += 1;
+      return new Response(null, { status: 503 });
+    }
+    if (url.startsWith("/api/refresh")) {
+      refreshCalls += 1;
+      refreshUrls.push(url);
+      if (refreshCalls === 1) await firstRefreshHeld;
+      return new Response(null, { status: 204 });
+    }
+    if (url === "/api/rules" && init?.method === "POST") {
+      ruleSaved = true;
+      return originalFetch(input, init);
+    }
+    return originalFetch(input, init);
+  }) as typeof window.fetch;
+  try {
+    click('aside nav button[aria-label="Projects"]');
+    await waitFor(() => Boolean(document.querySelector('button[aria-label="Manage path rules"], .path-rules-button')) || document.body.textContent?.includes("Path rules") === true, "Projects view did not load");
+    const openRules = [...document.querySelectorAll<HTMLButtonElement>("button")].find((btn) => /path rules/i.test(btn.textContent ?? ""));
+    assert(openRules, "Path rules button not found");
+    click(".refresh-button");
+    await waitFor(() => refreshCalls === 1, "Initial refresh did not start");
+    openRules.click();
+    await waitFor(() => Boolean(document.querySelector(".modal-backdrop input")), "Rules modal did not open");
+    const inputs = [...document.querySelectorAll<HTMLInputElement>(".modal-backdrop input")];
+    assert(inputs.length >= 2, "Rules modal inputs not found");
+    const proto = HTMLInputElement.prototype;
+    Object.getOwnPropertyDescriptor(proto, "value")!.set!.call(inputs[0]!, "**/mid-refresh-rule");
+    inputs[0]!.dispatchEvent(new Event("input", { bubbles: true }));
+    Object.getOwnPropertyDescriptor(proto, "value")!.set!.call(inputs[1]!, "mid-refresh-tag");
+    inputs[1]!.dispatchEvent(new Event("input", { bubbles: true }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const addBtn = [...document.querySelectorAll<HTMLButtonElement>(".modal-backdrop button")].find((btn) => /add rule/i.test(btn.textContent ?? ""));
+    assert(addBtn, "Add rule button not found");
+    addBtn.click();
+    await waitFor(() => ruleSaved, "Rule POST did not complete");
+    releaseFirstRefresh();
+    await waitFor(() => refreshCalls === 2 && document.querySelector(".refresh-button span")?.textContent === "Refresh", "Queued follow-up refresh did not run after saving rule mid-refresh");
+    assert(refreshUrls[0] === "/api/refresh?skipQuotas=1", `Expected initial warm refresh to use skipQuotas=1, got ${refreshUrls[0]}`);
+    assert(refreshUrls[1] === "/api/refresh?forceQuotas=0", `Expected queued mutation refresh to keep quotas polite (?forceQuotas=0), got ${refreshUrls[1]}`);
+    assert(quotaCalls === 1, `Expected mutation save not to trigger an extra /api/quotas/refresh, got ${quotaCalls}`);
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await waitFor(() => !document.querySelector(".modal-backdrop"), "Rules modal did not close");
+  } finally {
+    window.fetch = originalFetch;
+    releaseFirstRefresh();
+  }
 });
 await test("annotations survive save, remount, and keyboard dismissal", async () => {
   click('aside nav button[aria-label="Sessions"]');

@@ -1,8 +1,8 @@
 import { existsSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
-import { getSnapshot, refresh, syncLatestAntigravityEffort } from "./collector";
+import { getQuotaRevision, getSnapshot, refresh, refreshQuotas, syncLatestAntigravityEffort } from "./collector";
 import { buildInsights, resolveScope } from "./insights";
-import { dailyHeadroomQuotaSeries, importAnthropicWebCredits } from "./quota";
+import { dailyHeadroomQuotaSeries, extractAcknowledgedAnthropicWebCredits, importAnthropicWebCredits } from "./quota";
 import { getSessionDetail } from "./session-detail";
 import { getSessionQuotaContext } from "./session-quota-context";
 import { collectAllowanceComparisonReport } from "./quota-comparisons";
@@ -19,22 +19,30 @@ import { createUpdateRoutes } from "./update/routes";
 
 import { annotationBody, effortSettingsBody, externalOpenBody, objectBody, pageNumber, quotaContextsBody, readBody, RequestInputError, ruleBody, settingsBody, snoozeBody, verdictBody } from "./request-body";
 
-type Services = { getSnapshot: typeof getSnapshot; refresh: typeof refresh };
+type Services = {
+  getSnapshot: typeof getSnapshot;
+  refresh: typeof refresh;
+  refreshQuotas: typeof refreshQuotas;
+  getQuotaRevision?: typeof getQuotaRevision;
+};
 const json = (value: unknown, status = 200) => Response.json(value, { status, headers: { "Cache-Control": "no-store" } });
-const dashboard = (request: Request, value: Awaited<ReturnType<typeof getSnapshot>>) => {
-  // Both annotation edits and refresh failures change the body without changing collectedAt.
-  const etag = effortEtag(["dashboard", value.collectedAt, getAnnotationVersion(), JSON.stringify(value.refresh)]);
+const slimQuotas = <T extends { history?: { series?: Parameters<typeof dailyHeadroomQuotaSeries>[0] } }>(quotas: T, timeZone: string): T => {
+  if (!quotas.history?.series) return quotas;
+  const { series, ...history } = quotas.history;
+  return { ...quotas, history: { ...history, series: dailyHeadroomQuotaSeries(series, timeZone) } };
+};
+const dashboardEtagFor = (value: Awaited<ReturnType<typeof getSnapshot>>, quotaRevision: number) =>
+  // Annotation edits, quota-only refreshes (including same-ms commits), and refresh failures can
+  // change the body without changing snapshot.collectedAt.
+  effortEtag(["dashboard", value.collectedAt, value.quotas?.collectedAt ?? "", quotaRevision, getAnnotationVersion(), JSON.stringify(value.refresh)]);
+const dashboard = (request: Request, value: Awaited<ReturnType<typeof getSnapshot>>, quotaRevision: number) => {
+  const etag = dashboardEtagFor(value, quotaRevision);
   const headers = { "Cache-Control": "private, no-cache", ETag: etag };
   if (request.headers.get("if-none-match") === etag) return new Response(null, { status: 304, headers });
   // The full quota series stays server-side for insights; the browser gets a day-grained
   // weekly and five-hour down-sample for the headroom overlay — the raw series is by far
   // the largest part of the payload.
-  const { series, ...history } = value.quotas.history;
-  const slimSeries = dailyHeadroomQuotaSeries(series, value.timeZone);
-  return Response.json(
-    { ...value, quotas: { ...value.quotas, history: { ...history, series: slimSeries } } },
-    { headers },
-  );
+  return Response.json({ ...value, quotas: slimQuotas(value.quotas, value.timeZone) }, { headers });
 };
 
 const effortHeaders = (etag: string) => ({ "Cache-Control": "private, no-cache", ETag: etag });
@@ -73,11 +81,15 @@ async function api(request: Request, url: URL, services: Services) {
   const path = url.pathname;
   // Answered before any snapshot work: it touches only the benchmark pages, never usage data.
   if (request.method === "GET" && path === "/api/benchmarks/status") return json(await benchmarkStatus());
-  if (request.method === "GET" && path === "/api/dashboard") return dashboard(request, await services.getSnapshot());
+  if (request.method === "GET" && path === "/api/dashboard") {
+    const allowCached = url.searchParams.get("cached") === "1";
+    const snapshot = await services.getSnapshot(allowCached ? { allowCached: true } : undefined);
+    return dashboard(request, snapshot, services.getQuotaRevision?.() ?? 0);
+  }
   if (request.method === "GET" && path === "/api/insights") {
-    const snapshot = await services.getSnapshot();
+    const snapshot = await services.getSnapshot({ allowCachedDuringRefresh: true });
     const scope = resolveScope(url.searchParams);
-    const key = effortEtag(["/api/insights", snapshot.collectedAt, buildEffortStatus().indexVersion, JSON.stringify(scope)]);
+    const key = effortEtag(["/api/insights", snapshot.collectedAt, snapshot.quotas?.collectedAt ?? "", services.getQuotaRevision?.() ?? 0, buildEffortStatus().indexVersion, JSON.stringify(scope)]);
     if (request.headers.get("if-none-match") === key) return new Response(null, { status: 304, headers: { "Cache-Control": "private, no-cache", ETag: key } });
     return Response.json(buildInsights(snapshot as unknown as import("../src/types").DashboardData, scope), { headers: { "Cache-Control": "private, no-cache", ETag: key } });
   }
@@ -142,7 +154,16 @@ async function api(request: Request, url: URL, services: Services) {
     const advice = updateAdviceState(Number(adviceMatch[1]), action === "snooze" ? "snoozed" : "dismissed", until);
     return advice ? json(advice) : errorResponse("Advice not found", 404);
   }
-  if (request.method === "POST" && path === "/api/refresh") return json(await services.refresh());
+  if (request.method === "POST" && path === "/api/refresh") {
+    const forceQuotas = url.searchParams.get("forceQuotas") !== "0";
+    const reuseCachedQuotas = url.searchParams.get("skipQuotas") === "1";
+    await services.refresh({ forceQuotas, reuseCachedQuotas });
+    return new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } });
+  }
+  if (request.method === "POST" && path === "/api/quotas/refresh") {
+    await services.refreshQuotas();
+    return new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } });
+  }
   if (request.method === "POST" && path === "/api/quotas/anthropic-web-import") {
     const payload = await readBody(request, objectBody);
     let result: Awaited<ReturnType<typeof importAnthropicWebCredits>>;
@@ -151,8 +172,17 @@ async function api(request: Request, url: URL, services: Services) {
     // Forward the producer's rejection verbatim; a failed import must leave the
     // prior imported observation (and the whole dashboard) untouched.
     if (result.status < 200 || result.status >= 300) return json(result.data ?? { error: "Import rejected" }, result.status);
-    const snapshot = await services.refresh();
-    return json({ ok: true, import: result.data, quotas: snapshot.quotas });
+    // Commit a fresh polite quota read directly without coupling to a full analytics build,
+    // so imported balances publish even on cold start or during an analytics outage. Pass the
+    // producer-acknowledged credit snapshot so even a follow-up GET /usage timeout publishes
+    // the accepted balance immediately.
+    const acknowledgedAnthropicWebCredits = extractAcknowledgedAnthropicWebCredits(result.data);
+    const quotas = await services.refreshQuotas({
+      force: false,
+      fresh: true,
+      ...(acknowledgedAnthropicWebCredits ? { acknowledgedAnthropicWebCredits } : {}),
+    });
+    return json({ ok: true, import: result.data, quotas });
   }
   if (request.method === "GET" && path === "/api/rules") return json(listRules());
   if (request.method === "POST" && path === "/api/rules") {
@@ -235,7 +265,7 @@ async function api(request: Request, url: URL, services: Services) {
 type UpdateRoutes = ReturnType<typeof createUpdateRoutes>;
 const defaultUpdateRoutes = () => createUpdateRoutes({ port: serverPort, dbPath, schemaAhead: () => migrationState.schemaAhead });
 
-export function createRequestHandler(services: Services = { getSnapshot, refresh }, updateRoutes: UpdateRoutes = defaultUpdateRoutes()) {
+export function createRequestHandler(services: Services = { getSnapshot, refresh, refreshQuotas, getQuotaRevision }, updateRoutes: UpdateRoutes = defaultUpdateRoutes()) {
   return secureHandler(async (request: Request): Promise<Response> => {
     const url = new URL(request.url);
     try {

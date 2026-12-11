@@ -169,6 +169,32 @@ test("the plan falls back to the plan id, and a last-good reading says it is sta
   expect(card.notice).toMatchObject({ kind: "wait" });
 });
 
+test("action-required notices open above the quota buckets while wait notices stay folded below", () => {
+  const actQuotas = antigravityQuotas({
+    status: "stale",
+    servingLastGood: true,
+    dataAgeMs: 60 * 60_000,
+    error: "local server failed (RetrieveUserQuotaSummary HTTP 500: error getting token source: You are not logged into Antigravity.)",
+  });
+  const actHtml = renderToStaticMarkup(createElement(QuotaDials, { quotas: actQuotas, timeZone: "UTC" }));
+  const actCardStart = actHtml.indexOf('class="quota-card antigravity stale"');
+  const actCardHtml = actHtml.slice(actCardStart, actHtml.indexOf("</article>", actCardStart));
+  expect(actCardHtml).toContain('<details class="quota-notice act" open="">');
+  expect(actCardHtml.indexOf('class="quota-notice act"')).toBeLessThan(actCardHtml.indexOf('class="quota-buckets"'));
+
+  const waitQuotas = antigravityQuotas({
+    status: "stale",
+    servingLastGood: true,
+    dataAgeMs: 18 * 60_000,
+    error: "local probe budget exhausted",
+  });
+  const waitHtml = renderToStaticMarkup(createElement(QuotaDials, { quotas: waitQuotas, timeZone: "UTC" }));
+  const waitCardStart = waitHtml.indexOf('class="quota-card antigravity stale"');
+  const waitCardHtml = waitHtml.slice(waitCardStart, waitHtml.indexOf("</article>", waitCardStart));
+  expect(waitCardHtml).toContain('<details class="quota-notice wait">');
+  expect(waitCardHtml.indexOf('class="quota-buckets"')).toBeLessThan(waitCardHtml.indexOf('class="quota-notice wait"'));
+});
+
 test("the glance strip shows Antigravity's windows with readable short names", () => {
   const html = renderToStaticMarkup(createElement(QuotaDials, { quotas: antigravityQuotas({}), timeZone: "UTC" }));
   const glance = html.slice(html.indexOf('<dl class="quota-glance">'), html.indexOf("</dl>"));

@@ -6,7 +6,8 @@ import { dashboardFixture } from "../tests/fixtures/dashboard";
 
 let snapshot = dashboardFixture();
 const read = async () => ({ ...snapshot, sessions: snapshot.sessions.map((session) => ({ ...session, annotation: getAnnotation(session.sessionId) })) }) as unknown as Awaited<ReturnType<typeof getSnapshot>>;
-const handle = createRequestHandler({ getSnapshot: read, refresh: read });
+const readQuotas = async () => snapshot.quotas as unknown as Awaited<ReturnType<typeof import("./quota").collectQuota>>;
+const handle = createRequestHandler({ getSnapshot: read, refresh: read, refreshQuotas: readQuotas });
 const originalHosts = process.env.USAGE_OBSERVATORY_ALLOWED_HOSTS;
 beforeEach(() => { snapshot = dashboardFixture(); delete process.env.USAGE_OBSERVATORY_ALLOWED_HOSTS; });
 afterEach(() => {
@@ -24,7 +25,7 @@ function request(path: string, method = "GET", payload?: unknown, headers: Recor
 describe("API mutation boundary", () => {
   for (const [path, method] of [
     ["/api/rules", "POST"], ["/api/rules/1", "PUT"], ["/api/rules/1", "DELETE"],
-    ["/api/refresh", "POST"], ["/api/settings", "PUT"], ["/api/effort/settings", "PUT"],
+    ["/api/refresh", "POST"], ["/api/quotas/refresh", "POST"], ["/api/settings", "PUT"], ["/api/effort/settings", "PUT"],
     ["/api/effort/derived", "DELETE"], ["/api/sessions/fixture/annotations", "PUT"],
     ["/api/sessions/fixture/verdict", "PUT"], ["/api/sessions/fixture/external-open", "POST"],
     ["/api/quotas/anthropic-web-import", "POST"], ["/api/advice/1/dismiss", "POST"],
@@ -44,10 +45,10 @@ describe("API mutation boundary", () => {
   });
 
   test("permits local CLI, Vite browser, and configured remote browser requests", async () => {
-    expect((await request("/api/refresh", "POST")).status).toBe(200);
-    expect((await request("/api/refresh", "POST", undefined, { origin: "http://127.0.0.1:5173", "sec-fetch-site": "same-origin" })).status).toBe(200);
+    expect((await request("/api/refresh", "POST")).status).toBe(204);
+    expect((await request("/api/refresh", "POST", undefined, { origin: "http://127.0.0.1:5173", "sec-fetch-site": "same-origin" })).status).toBe(204);
     process.env.USAGE_OBSERVATORY_ALLOWED_HOSTS = "fixture.tailnet.ts.net";
-    expect((await request("/api/refresh", "POST", undefined, { host: "fixture.tailnet.ts.net", origin: "https://fixture.tailnet.ts.net" })).status).toBe(200);
+    expect((await request("/api/refresh", "POST", undefined, { host: "fixture.tailnet.ts.net", origin: "https://fixture.tailnet.ts.net" })).status).toBe(204);
     expect((await request("/api/refresh", "POST", undefined, { host: "fixture.tailnet.ts.net" })).status).toBe(403);
   });
 });
@@ -137,4 +138,105 @@ describe("advice lifecycle", () => {
 test("a malformed percent-encoded session id is a 400", async () => {
   expect((await request("/api/sessions/%E0%A4%A/annotations", "PUT", { tags: [], note: "" })).status).toBe(400);
   expect((await request("/api/sessions/%/detail")).status).toBe(400);
+});
+
+test("POST /api/refresh and POST /api/quotas/refresh return 204 and invalidate dashboard & insights ETags", async () => {
+  let refreshCalls = 0;
+  let quotaCalls = 0;
+  // Two five-hour observations on the same day must be down-sampled to the single peak point on GET /api/dashboard.
+  const day = Date.UTC(2026, 11, 8, 12, 0, 0);
+  snapshot = {
+    ...snapshot,
+    timeZone: "UTC",
+    quotas: {
+      ...snapshot.quotas,
+      history: {
+        ...snapshot.quotas.history!,
+        series: [
+          { provider: "anthropic", window: "fiveHour", capturedAt: day, usedPercent: 10, resetsAt: day + 3_600_000, cycleId: "1" },
+          { provider: "anthropic", window: "fiveHour", capturedAt: day + 600_000, usedPercent: 45, resetsAt: day + 3_600_000, cycleId: "1" },
+        ],
+      },
+    },
+  };
+  const customHandle = createRequestHandler({
+    getSnapshot: read,
+    refresh: async () => {
+      refreshCalls += 1;
+      return read();
+    },
+    refreshQuotas: async () => {
+      quotaCalls += 1;
+      snapshot = { ...snapshot, quotas: { ...snapshot.quotas, collectedAt: "2026-12-08T19:05:00.000Z" } };
+      return snapshot.quotas as unknown as Awaited<ReturnType<typeof import("./quota").collectQuota>>;
+    },
+  });
+  const refreshResponse = await customHandle(new Request("http://127.0.0.1:4318/api/refresh", {
+    method: "POST",
+    headers: { host: "127.0.0.1:4318" },
+  }));
+  expect(refreshResponse.status).toBe(204);
+  expect(refreshResponse.headers.get("cache-control")).toBe("no-store");
+  expect(await refreshResponse.text()).toBe("");
+  expect(refreshCalls).toBe(1);
+
+  const dashBefore = await customHandle(new Request("http://127.0.0.1:4318/api/dashboard", {
+    headers: { host: "127.0.0.1:4318" },
+  }));
+  expect(dashBefore.status).toBe(200);
+  const dashEtagBefore = dashBefore.headers.get("etag")!;
+  const dashBody = await dashBefore.json() as {
+    quotas: { history: { series: Array<{ usedPercent: number }> } };
+  };
+  expect(dashBody.quotas.history.series).toHaveLength(1);
+  expect(dashBody.quotas.history.series[0]?.usedPercent).toBe(45);
+  expect((await customHandle(new Request("http://127.0.0.1:4318/api/dashboard", {
+    headers: { host: "127.0.0.1:4318", "if-none-match": dashEtagBefore },
+  }))).status).toBe(304);
+
+  const insightsBefore = await customHandle(new Request("http://127.0.0.1:4318/api/insights", {
+    headers: { host: "127.0.0.1:4318" },
+  }));
+  const insightsEtagBefore = insightsBefore.headers.get("etag")!;
+
+  const quotaResponse = await customHandle(new Request("http://127.0.0.1:4318/api/quotas/refresh", {
+    method: "POST",
+    headers: { host: "127.0.0.1:4318" },
+  }));
+  expect(quotaResponse.status).toBe(204);
+  expect(quotaCalls).toBe(1);
+
+  // Updating quotas.collectedAt must invalidate both /api/dashboard and /api/insights ETags.
+  expect((await customHandle(new Request("http://127.0.0.1:4318/api/dashboard", {
+    headers: { host: "127.0.0.1:4318", "if-none-match": dashEtagBefore },
+  }))).status).toBe(200);
+  expect((await customHandle(new Request("http://127.0.0.1:4318/api/insights", {
+    headers: { host: "127.0.0.1:4318", "if-none-match": insightsEtagBefore },
+  }))).status).toBe(200);
+
+  // Query flags map cleanly to coordinator refresh and dashboard read options.
+  const observedRefreshOptions: Array<{ forceQuotas?: boolean; reuseCachedQuotas?: boolean }> = [];
+  const observedSnapshotOptions: Array<{ allowCached?: boolean; allowCachedDuringRefresh?: boolean } | undefined> = [];
+  const optsHandle = createRequestHandler({
+    getSnapshot: async (opts) => { observedSnapshotOptions.push(opts); return read(); },
+    refresh: async (opts) => { observedRefreshOptions.push(opts ?? {}); return read(); },
+    refreshQuotas: readQuotas,
+  });
+  expect((await optsHandle(new Request("http://127.0.0.1:4318/api/dashboard", {
+    headers: { host: "127.0.0.1:4318" },
+  }))).status).toBe(200);
+  expect((await optsHandle(new Request("http://127.0.0.1:4318/api/dashboard?cached=1", {
+    headers: { host: "127.0.0.1:4318" },
+  }))).status).toBe(200);
+  expect(observedSnapshotOptions).toEqual([undefined, { allowCached: true }]);
+  expect((await optsHandle(new Request("http://127.0.0.1:4318/api/refresh?forceQuotas=0", {
+    method: "POST", headers: { host: "127.0.0.1:4318" },
+  }))).status).toBe(204);
+  expect((await optsHandle(new Request("http://127.0.0.1:4318/api/refresh?skipQuotas=1", {
+    method: "POST", headers: { host: "127.0.0.1:4318" },
+  }))).status).toBe(204);
+  expect(observedRefreshOptions).toEqual([
+    { forceQuotas: false, reuseCachedQuotas: false },
+    { forceQuotas: true, reuseCachedQuotas: true },
+  ]);
 });

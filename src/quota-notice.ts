@@ -150,24 +150,7 @@ function warpNotice(error: string): Pick<QuotaNotice, "kind" | "headline" | "nex
   };
 }
 
-/** quota-service reads Antigravity from its running language server first, then from its stored
- * Cloud Code sign-in. Its messages name which of the two failed. */
-function antigravityNotice(error: string): Pick<QuotaNotice, "kind" | "headline" | "nextStep"> {
-  const text = error.toLowerCase();
-  if (/token expired|access token stale|\b401\b/.test(text)) {
-    return {
-      kind: "act",
-      headline: "The Antigravity sign-in the quota service reads has expired.",
-      nextStep: "Open Antigravity, or run a prompt through it. The quota service never refreshes the token itself, so the next sign-in or use restores the reading.",
-    };
-  }
-  if (/no antigravity oauth credentials|no access_token|not valid json|must be a json object|quota_antigravity_auth_path/.test(text)) {
-    return {
-      kind: "act",
-      headline: "No usable Antigravity sign-in was found on this machine.",
-      nextStep: "Sign in to Antigravity once, or point QUOTA_ANTIGRAVITY_AUTH_PATH at its credentials file.",
-    };
-  }
+function antigravityTransientNotice(text: string): Pick<QuotaNotice, "kind" | "headline" | "nextStep"> | null {
   if (/budget exhausted|exceeded its \d+ms budget/.test(text)) {
     return {
       kind: "wait",
@@ -203,6 +186,45 @@ function antigravityNotice(error: string): Pick<QuotaNotice, "kind" | "headline"
       nextStep: "Check your network connection. Retries are automatic.",
     };
   }
+  return null;
+}
+
+/** quota-service reads Antigravity from its running language server first, then from `agy`,
+ * then from its optional stored Cloud Code sign-in. Its messages name which tactics failed. */
+function antigravityNotice(error: string): Pick<QuotaNotice, "kind" | "headline" | "nextStep"> {
+  const text = error.toLowerCase();
+  if (/not logged in(?:to antigravity)?|signed out|not signed in/.test(text)) {
+    return {
+      kind: "act",
+      headline: "Antigravity is not signed in.",
+      nextStep: "Open Antigravity and sign in, then click Refresh. The quota service reads your live Antigravity session; it never signs in on its own.",
+    };
+  }
+  // If a primary tactic (local language server or `agy` CLI) already ran and hit a
+  // transient outage (5xx, 429, timeout, budget), report that wait notice rather than
+  // letting missing or stale optional Cloud Code OAuth fallback credentials tell a
+  // signed-in user to re-authenticate.
+  const fallbackSplit = text.indexOf("; oauth fallback ");
+  if (fallbackSplit > 0) {
+    const primaryTransient = antigravityTransientNotice(text.slice(0, fallbackSplit));
+    if (primaryTransient) return primaryTransient;
+  }
+  if (/token expired|access token stale|\b401\b/.test(text)) {
+    return {
+      kind: "act",
+      headline: "The Antigravity sign-in the quota service reads has expired.",
+      nextStep: "Open Antigravity, or run a prompt through it. The quota service never refreshes the token itself, so the next sign-in or use restores the reading.",
+    };
+  }
+  if (/no antigravity oauth credentials|no access_token|not valid json|must be a json object|quota_antigravity_auth_path/.test(text)) {
+    return {
+      kind: "act",
+      headline: "No usable Antigravity sign-in was found on this machine.",
+      nextStep: "Sign in to Antigravity once, or point QUOTA_ANTIGRAVITY_AUTH_PATH at its credentials file.",
+    };
+  }
+  const transient = antigravityTransientNotice(text);
+  if (transient) return transient;
   return {
     kind: "act",
     headline: "Antigravity quota is not being reported.",

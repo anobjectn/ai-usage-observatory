@@ -31,7 +31,8 @@ const updateRoutes = createUpdateRoutes({
   port: 0, stateDir: directory, managed: false, mode: "unmanaged",
   inspect: async () => { throw new Error("Browser fixtures do not run Git checks"); },
 });
-const handler = createRequestHandler({ getSnapshot: read, refresh: read }, updateRoutes);
+const readQuotas = async () => snapshot.quotas as unknown as Awaited<ReturnType<typeof import("../server/quota").collectQuota>>;
+const handler = createRequestHandler({ getSnapshot: read, refresh: read, refreshQuotas: readQuotas }, updateRoutes);
 type Result = { passed: string[]; failed: string[] };
 let finish!: (value: Result) => void;
 const completed = new Promise<Result>((resolve) => { finish = resolve; });
@@ -56,7 +57,9 @@ const api = Bun.serve({
       }
       return new Response(null, { status: 404 });
     }
-    if (offline && path === "/api/dashboard") return Response.json({ error: "Fixture server unavailable" }, { status: 503 });
+    if (offline && (path === "/api/dashboard" || path === "/api/refresh" || path === "/api/quotas/refresh")) {
+      return Response.json({ error: "Fixture server unavailable" }, { status: 503 });
+    }
     return handler(request);
   },
 });

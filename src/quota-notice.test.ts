@@ -120,6 +120,20 @@ test("Antigravity failures get their own guidance, and an unknown provider never
   const antigravity = (error: string) => quotaProviderNotice(report({ provider: "antigravity", status: "unavailable", error }));
   expect(antigravity("Antigravity OAuth access token expired — will self-heal on next Antigravity sign-in or use (no self-refresh by design)"))
     .toMatchObject({ kind: "act", headline: "The Antigravity sign-in the quota service reads has expired." });
+  expect(antigravity("HTTP 401 UNAUTHENTICATED: access token expired"))
+    .toMatchObject({ kind: "act", headline: "The Antigravity sign-in the quota service reads has expired." });
+  expect(antigravity("local server failed (RetrieveUserQuotaSummary HTTP 500: internal: failed to get load code assist response: error getting token source: You are not logged into Antigravity.); OAuth fallback unavailable (no Antigravity OAuth credentials found in env or local credential paths)"))
+    .toMatchObject({ kind: "act", headline: "Antigravity is not signed in." });
+  expect(antigravity("local server failed (You are not logged into Antigravity.); OAuth fallback failed (401 from Cloud Code loadCodeAssist)"))
+    .toMatchObject({ kind: "act", headline: "Antigravity is not signed in." });
+  expect(antigravity("RetrieveUserQuotaSummary HTTP 500: error getting token source: network timeout contacting the token server"))
+    .toMatchObject({ kind: "wait" });
+  expect(antigravity("local server failed (HTTP 503: upstream unavailable); agy usage failed (HTTP 503); OAuth fallback unavailable (no Antigravity OAuth credentials found in env or local credential paths)"))
+    .toMatchObject({ kind: "wait", headline: "Google’s quota endpoint returned a server error." });
+  expect(antigravity("agy usage failed (HTTP 503); OAuth fallback failed (401 from Cloud Code loadCodeAssist — access token stale)"))
+    .toMatchObject({ kind: "wait", headline: "Google’s quota endpoint returned a server error." });
+  expect(antigravity("local server failed (HTTP 503: upstream down); OAuth fallback failed (401 from Cloud Code loadCodeAssist — access token stale)"))
+    .toMatchObject({ kind: "wait", headline: "Google’s quota endpoint returned a server error." });
   expect(antigravity("no running Antigravity language_server or agy process found; no Antigravity OAuth credentials found in env or local credential paths"))
     .toMatchObject({ kind: "act", headline: "No usable Antigravity sign-in was found on this machine." });
   expect(antigravity("RetrieveUserQuotaSummary: local probe budget exhausted")).toMatchObject({ kind: "wait" });

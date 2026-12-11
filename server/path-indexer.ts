@@ -180,15 +180,28 @@ async function indexGlob<A extends IndexedAgent>(agent: A, pattern: string, root
   return { catalog, changed, duplicates };
 }
 
-export async function indexSessionPaths(root = homedir()): Promise<PathIndexResult & { indexed: number }> {
+let activePathScan: Promise<void> = Promise.resolve();
+
+async function indexSessionPathsOnce(root: string): Promise<PathIndexResult & { indexed: number }> {
   // A partial or failed scan must never look like "these transcripts disappeared", so all globs
-  // are awaited to completion before anything is pruned.
-  const [claude, codex, codexArchived, copilot] = await Promise.all([
+  // are awaited to completion before anything is pruned — including on failure, so no sibling
+  // glob continues writing to `session_paths` after `indexSessionPaths` rejects.
+  const settled = await Promise.allSettled([
     indexGlob("claude", ".claude/projects/**/*.jsonl", root),
     indexGlob("codex", ".codex/sessions/**/*.{jsonl,jsonl.zst}", root),
     indexGlob("codex", ".codex/archived_sessions/**/*.{jsonl,jsonl.zst}", root),
     indexGlob("copilot", ".copilot/session-state/*/events.jsonl", root),
   ]);
+  if (settled[0].status === "rejected") throw settled[0].reason;
+  if (settled[1].status === "rejected") throw settled[1].reason;
+  if (settled[2].status === "rejected") throw settled[2].reason;
+  if (settled[3].status === "rejected") throw settled[3].reason;
+  const [claude, codex, codexArchived, copilot] = [
+    settled[0].value,
+    settled[1].value,
+    settled[2].value,
+    settled[3].value,
+  ];
   const catalog = [...claude.catalog, ...codex.catalog, ...codexArchived.catalog];
   const changed = [...claude.changed, ...codex.changed, ...codexArchived.changed];
   const seen = new Set([...catalog, ...copilot.catalog].map((source) => source.sessionId));
@@ -206,6 +219,13 @@ export async function indexSessionPaths(root = homedir()): Promise<PathIndexResu
   };
   const attributionOnly = [...copilot.catalog, ...antigravityDatabaseFiles(root)];
   return { catalog, changed, removedSessionIds, attributionOnly, duplicateTranscripts, indexed: changed.length + copilot.changed.length };
+}
+
+export function indexSessionPaths(root = homedir()): Promise<PathIndexResult & { indexed: number }> {
+  // Serialize writable scans so a retry or direct caller can never overlap an in-flight scan.
+  const run = activePathScan.then(() => indexSessionPathsOnce(root));
+  activePathScan = run.then(() => undefined, () => undefined);
+  return run;
 }
 
 function globRegex(pattern: string) {

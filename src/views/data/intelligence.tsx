@@ -40,7 +40,7 @@ export function UsageIntelligence({
 }) {
   const { providers, modelFamilies } = useMemo(() => agentSelectionParams(agent), [agent]);
   const { insights, error } = useInsights(
-    { days, dateRange, providers, modelFamilies, pathTag, showCache, collectedAt: data.collectedAt },
+    { days, dateRange, providers, modelFamilies, pathTag, showCache, collectedAt: data.collectedAt, quotasCollectedAt: data.quotas.collectedAt },
     facets,
   );
   const effort = useReasoningEffort({

@@ -115,7 +115,7 @@ const BenchmarkModal = lazy(() => import("./components/app-modals").then((module
 const QuickOverviewModal = lazy(() => import("./components/app-modals").then((module) => ({ default: module.QuickOverviewModal })));
 
 export function App() {
-  const { data: collectedData, error, loading, load, lastSuccessAt } = useDashboard();
+  const { data: collectedData, error, loading, refreshPhase, load, lastSuccessAt } = useDashboard();
   // Before the loading and error returns below: update recovery must work without a dashboard.
   const update = useUpdate();
   const [initialFilters] = useState(() => parseUrlFilters(window.location.search));
@@ -800,10 +800,20 @@ export function App() {
             <button
               className="refresh-button"
               onClick={() => load(true)}
-              title="Refresh local sources"
+              disabled={loading}
+              aria-busy={loading}
+              title={loading ? "Refreshing quotas and local usage sources…" : "Refresh quotas and local sources"}
             >
               <RefreshCw className={loading ? "spin" : ""} />
-              <span>{loading ? "Collecting" : "Refresh"}</span>
+              <span>
+                {!loading
+                  ? "Refresh"
+                  : refreshPhase === "quotas"
+                    ? "Checking quotas"
+                    : refreshPhase === "analytics"
+                      ? "Syncing usage"
+                      : "Collecting"}
+              </span>
             </button>
           </div>
         </header>
@@ -953,7 +963,7 @@ export function App() {
         <RulesModal
           data={data}
           onClose={() => setRules(false)}
-          onSaved={() => load(true)}
+          onSaved={() => load(true, false, { queueIfBusy: true, forceQuotas: false })}
         />
       )}
       {webImport && (
@@ -964,7 +974,7 @@ export function App() {
             )?.anthropicWebCredits ?? null
           }
           onClose={() => setWebImport(false)}
-          onSaved={() => load(true)}
+          onSaved={() => load(false, false, { allowCached: true })}
         />
       )}
       {appearance && (

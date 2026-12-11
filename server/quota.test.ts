@@ -727,3 +727,255 @@ describe("Antigravity quota", () => {
     });
   });
 });
+
+describe("forced quota refresh and serialized collection", () => {
+  test("collectQuota({ force: true }) uses POST /refresh on local loopback and falls back to polite GETs on 404", async () => {
+    process.env.QUOTA_SERVICE_ENABLED = "1";
+    const calls: string[] = [];
+    stubFetch((url, init) => {
+      calls.push(`${init?.method ?? "GET"} ${url}`);
+      if (url.endsWith("/refresh") && init?.method === "POST") {
+        const headers = new Headers(init.headers);
+        expect(headers.get("x-quota-refresh")).toBe("1");
+        expect(init.redirect).toBe("error");
+        return {
+          body: {
+            ok: true,
+            usage: { generatedAt: 10, providers: [] },
+            resets: {},
+            status: { ok: true, pid: 100 },
+          },
+        };
+      }
+      return validQuotaStub(url);
+    });
+    const forced = await collectQuota({ force: true });
+    expect(forced.sourceState).toBe("connected");
+    expect(calls).toEqual(["POST http://127.0.0.1:8787/refresh"]);
+
+    // Older quota-service builds without POST /refresh fall back cleanly to GETs.
+    resetQuotaServiceStateForTests();
+    const fallbackCalls: string[] = [];
+    stubFetch((url, init) => {
+      fallbackCalls.push(`${init?.method ?? "GET"} ${url}`);
+      if (url.endsWith("/refresh")) return { status: 404, body: { error: "not found" } };
+      return validQuotaStub(url);
+    });
+    const fallback = await collectQuota({ force: true });
+    expect(fallback.sourceState).toBe("connected");
+    expect(fallbackCalls.some((c) => c === "GET http://127.0.0.1:8787/usage")).toBe(true);
+
+    // Malformed JSON explicitly advertised as application/json must not spend a second round of GET requests.
+    resetQuotaServiceStateForTests();
+    const badJsonCalls: string[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      badJsonCalls.push(`${init?.method ?? "GET"} ${String(input)}`);
+      return new Response("not-json", { status: 200, headers: { "content-type": "application/json" } });
+    }) as typeof fetch;
+    const badJson = await collectQuota({ force: true });
+    expect(badJson.sourceState).toBe("degraded");
+    expect(badJsonCalls).toEqual(["POST http://127.0.0.1:8787/refresh"]);
+    expect(badJson.error?.match(/\/refresh: invalid JSON response/g)).toHaveLength(1);
+
+    // A body-read timeout on POST /refresh reports timeout guidance (not reachable/degraded)
+    // and deduplicates the error message.
+    resetQuotaServiceStateForTests();
+    globalThis.fetch = (async () => ({
+      ok: true,
+      status: 200,
+      json: async () => { throw new DOMException("The operation timed out.", "TimeoutError"); },
+    })) as unknown as typeof fetch;
+    const bodyTimeout = await collectQuota({ force: true });
+    expect(bodyTimeout.sourceState).toBe("unreachable");
+    expect(bodyTimeout.error).toContain("timed out");
+    expect(bodyTimeout.error?.match(/\/refresh: timed out/g)).toHaveLength(1);
+
+    // Custom local adapters returning a non-JSON HTML 200 (with or without Content-Type)
+    // or 403/501 on POST /refresh fall back cleanly to polite GETs (without redirect: "error"),
+    // while malformed responses explicitly advertising application/json stay on the error path.
+    for (const stubReply of [
+      () => new Response("<html>not supported</html>", { status: 200, headers: { "content-type": "text/html" } }),
+      () => new Response(new TextEncoder().encode("<html>headerless fallback</html>"), { status: 200 }),
+      () => new Response("forbidden", { status: 403 }),
+      () => new Response("not implemented", { status: 501 }),
+    ]) {
+      resetQuotaServiceStateForTests();
+      const seenCalls: Array<{ method: string; url: string; redirect: RequestRedirect | undefined }> = [];
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        seenCalls.push({ method: init?.method ?? "GET", url, redirect: init?.redirect });
+        if (url.endsWith("/refresh") && init?.method === "POST") return stubReply();
+        return new Response(JSON.stringify(validQuotaStub(url).body), { status: 200, headers: { "content-type": "application/json" } });
+      }) as typeof fetch;
+      const fallback = await collectQuota({ force: true });
+      expect(fallback.sourceState).toBe("connected");
+      const usageGet = seenCalls.find((c) => c.method === "GET" && c.url === "http://127.0.0.1:8787/usage");
+      expect(usageGet).toBeDefined();
+      expect(usageGet?.redirect).toBeUndefined();
+    }
+
+    resetQuotaServiceStateForTests();
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith("/refresh") && init?.method === "POST") {
+        return new Response("{bad-json", { status: 200, headers: { "content-type": "application/json" } });
+      }
+      throw new Error("should not fall back when application/json is malformed");
+    }) as typeof fetch;
+    const malformedJson = await collectQuota({ force: true });
+    expect(malformedJson.sourceState).toBe("degraded");
+    expect(malformedJson.error).toContain("/refresh: invalid JSON response");
+  });
+
+  test("collectQuota reads local SQLite history after POST /refresh commits new observations", async () => {
+    const dbPath = join(tmpdir(), `quota-post-refresh-${crypto.randomUUID()}.sqlite`);
+    const database = new Database(dbPath);
+    database.run(`CREATE TABLE snapshots (id INTEGER PRIMARY KEY, provider TEXT, status TEXT, source TEXT,
+      data_as_of INTEGER, captured_at INTEGER, snapshot_json TEXT)`);
+    database.run(`CREATE TABLE reset_credits (id INTEGER PRIMARY KEY, status TEXT, captured_at INTEGER, credits_json TEXT)`);
+    database.close();
+    const previous = process.env.QUOTA_DB_PATH;
+    process.env.QUOTA_DB_PATH = dbPath;
+    process.env.QUOTA_SERVICE_ENABLED = "1";
+    try {
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.endsWith("/refresh") && init?.method === "POST") {
+          // Simulate quota-service persisting a brand-new 100%-used reading during POST /refresh.
+          const writer = new Database(dbPath);
+          writer.run(
+            "INSERT INTO snapshots (provider, status, source, data_as_of, captured_at, snapshot_json) VALUES ('codex', 'ok', 'codex_api', 5000, 5000, ?)",
+            [JSON.stringify({ kind: "window", fiveHour: { usedPercent: 100, resetsAt: 90_000 }, weekly: null })],
+          );
+          writer.close();
+          return new Response(JSON.stringify({
+            ok: true,
+            usage: { generatedAt: 5000, providers: [] },
+            resets: {},
+            status: { ok: true },
+          }), { status: 200, headers: { "content-type": "application/json" } });
+        }
+        return new Response("{}", { status: 200 });
+      }) as typeof fetch;
+
+      const result = await collectQuota({ force: true });
+      expect(result.sourceState).toBe("connected");
+      expect(result.history.available).toBe(true);
+      expect(result.history.windows.find((w) => w.provider === "codex" && w.window === "fiveHour")?.reachedCount).toBe(1);
+    } finally {
+      if (previous === undefined) delete process.env.QUOTA_DB_PATH;
+      else process.env.QUOTA_DB_PATH = previous;
+      rmSync(dbPath, { force: true });
+    }
+  });
+
+  test("a forced refresh chains behind an active polite collection so lastUsageProviders never rolls back", async () => {
+    process.env.QUOTA_SERVICE_ENABLED = "1";
+    let releasePolite!: () => void;
+    const politeGate = new Promise<void>((resolve) => { releasePolite = resolve; });
+    const order: string[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.endsWith("/usage")) {
+        order.push("polite-start");
+        await politeGate;
+        order.push("polite-end");
+        return new Response(JSON.stringify({
+          generatedAt: 1,
+          providers: [{
+            provider: "anthropic",
+            status: "ok",
+            source: "anthropic_api",
+            snapshot: { kind: "window", fiveHour: { usedPercent: 10, resetsAt: null }, weekly: null },
+          }],
+        }), { status: 200 });
+      }
+      if (url.endsWith("/refresh") && init?.method === "POST") {
+        order.push("forced-run");
+        return new Response(JSON.stringify({
+          ok: true,
+          usage: {
+            generatedAt: 2,
+            providers: [{
+              provider: "anthropic",
+              status: "ok",
+              source: "anthropic_api",
+              snapshot: { kind: "window", fiveHour: { usedPercent: 80, resetsAt: null }, weekly: null },
+            }],
+          },
+          resets: {},
+          status: { ok: true },
+        }), { status: 200 });
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    }) as typeof fetch;
+
+    const polite = collectQuota({ force: false });
+    const forced = collectQuota({ force: true });
+    await Promise.resolve();
+    // Forced collection must wait for the in-flight polite run rather than racing it.
+    expect(order).toEqual(["polite-start"]);
+    releasePolite();
+    const [politeRes, forcedRes] = await Promise.all([polite, forced]);
+    expect(order).toEqual(["polite-start", "polite-end", "forced-run"]);
+    const fiveHourUsed = (res: Awaited<ReturnType<typeof collectQuota>>) => {
+      const usage = res.usage as { providers?: Array<{ snapshot?: { fiveHour?: { usedPercent?: number } } }> } | undefined;
+      return usage?.providers?.[0]?.snapshot?.fiveHour?.usedPercent;
+    };
+    expect(fiveHourUsed(politeRes)).toBe(10);
+    expect(fiveHourUsed(forcedRes)).toBe(80);
+
+    // Subsequent outage must retain the forced 80% reading, never the older 10% polite reading.
+    globalThis.fetch = (async () => new Response("{}", { status: 503 })) as unknown as typeof fetch;
+    const retained = await collectQuota({ force: false });
+    expect(fiveHourUsed(retained)).toBe(80);
+  });
+
+  test("collectQuota({ force: true }) never sends POST /refresh to a non-loopback quota-service", async () => {
+    process.env.QUOTA_SERVICE_URL = "https://quota.example.ts.net";
+    let mutationCalls = 0;
+    stubFetch((url, init) => {
+      if (init?.method === "POST") {
+        mutationCalls += 1;
+        return { status: 200, body: { ok: true } };
+      }
+      return validQuotaStub(url);
+    });
+    const result = await collectQuota({ force: true });
+    expect(mutationCalls).toBe(0);
+    expect(result.sourceState).toBe("connected");
+  });
+
+  test("collectQuota({ force: false, fresh: true }) chains behind an in-flight polite read to observe post-mutation state", async () => {
+    process.env.QUOTA_SERVICE_ENABLED = "1";
+    let releaseFirst!: () => void;
+    const firstGate = new Promise<void>((resolve) => { releaseFirst = resolve; });
+    let balance = 1;
+    let usageCalls = 0;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/usage")) {
+        usageCalls += 1;
+        const captured = balance;
+        if (usageCalls === 1) await firstGate;
+        return new Response(JSON.stringify({
+          generatedAt: usageCalls * 1000,
+          providers: [{ provider: "anthropic", status: "ok", anthropicWebCredits: { balance: captured } }],
+        }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      return new Response(JSON.stringify({}), { status: 200, headers: { "content-type": "application/json" } });
+    }) as unknown as typeof fetch;
+
+    const firstPolite = collectQuota({ force: false });
+    const joinedPolite = collectQuota({ force: false });
+    balance = 2; // mutation occurred while firstPolite was in flight
+    const freshAfterMutation = collectQuota({ force: false, fresh: true });
+    releaseFirst();
+    const [firstRes, joinedRes, freshRes] = await Promise.all([firstPolite, joinedPolite, freshAfterMutation]);
+    const readBalance = (res: Awaited<ReturnType<typeof collectQuota>>) =>
+      (res.usage as { providers?: Array<{ anthropicWebCredits?: { balance?: number } }> } | undefined)?.providers?.[0]?.anthropicWebCredits?.balance;
+    expect(usageCalls).toBe(2);
+    expect(readBalance(firstRes)).toBe(1);
+    expect(readBalance(joinedRes)).toBe(1);
+    expect(readBalance(freshRes)).toBe(2);
+  });
+});

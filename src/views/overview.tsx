@@ -133,6 +133,7 @@ export function Overview({
       pathTag,
       showCache: true,
       collectedAt: data.collectedAt,
+      quotasCollectedAt: data.quotas.collectedAt,
     },
     { outliers: "all", finding: "all", effort: "all", findingPage: 1, policy: "capture" },
   );

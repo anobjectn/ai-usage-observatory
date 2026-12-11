@@ -2,11 +2,29 @@ import { Database } from "bun:sqlite";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import type { QuotaObservation, QuotaPlan, QuotaProvider, QuotaReach } from "../src/types";
+import type { AnthropicWebCredits, QuotaObservation, QuotaPlan, QuotaProvider, QuotaReach } from "../src/types";
 
 const defaultBaseUrl = "http://127.0.0.1:8787";
 const defaultHistoryDbPath = join(homedir(), ".quota-service", "quota.db");
+const defaultQuotaTimeoutMs = 4_000;
+/** Must exceed quota-service's 12 s per-provider collector ceiling so a slow but
+ * healthy upstream completes cleanly. */
+const forcedQuotaTimeoutMs = 14_000;
 let quotaServiceSeen = false;
+let inFlightQuotaCollection: {
+  force: boolean;
+  promise: Promise<Awaited<ReturnType<typeof collectQuotaOnce>>>;
+} | null = null;
+
+export type CollectQuotaOptions = {
+  /** Ask local quota-service to bypass per-provider poll floors via POST /refresh
+   * (still respecting active Anthropic 429 backoff and per-provider forced-poll floors:
+   * 60 s for Anthropic, 10 s for Codex and Antigravity). */
+  force?: boolean;
+  /** Chain behind any in-flight collection instead of joining it, so a post-mutation
+   * read (such as after importing Claude Web credits) always observes the written state. */
+  fresh?: boolean;
+};
 
 function quotaServiceBaseUrl() {
   return process.env.QUOTA_SERVICE_URL?.trim() || defaultBaseUrl;
@@ -396,6 +414,7 @@ const lastUsageProviders = new Map<QuotaProvider["provider"], { provider: QuotaP
 /** Clears module-level quota caches so tests run deterministically in any order. */
 export function resetQuotaServiceStateForTests() {
   quotaServiceSeen = false;
+  inFlightQuotaCollection = null;
   lastUsageProviders.clear();
   lastRawHistory.clear();
   historyAccumulator.dbPath = null;
@@ -735,6 +754,142 @@ export async function collectQuotaLifecycleMarkers(from: number, to: number): Pr
   }
 }
 
+function finiteNumberOrNull(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function utcDateStringOrNull(epochMs: number | null): string | null {
+  return epochMs === null ? null : new Date(epochMs).toISOString().slice(0, 10);
+}
+
+/** Extracts normalized `AnthropicWebCredits` from a successful `POST /anthropic-web-import`
+ * producer response (`anthropicWebCredits` from current quota-service, or normalized from
+ * `snapshot` for older producers), so the Observatory can publish the acknowledged balance
+ * immediately even if the follow-up `GET /usage` read times out. */
+export function extractAcknowledgedAnthropicWebCredits(importData: unknown, now = Date.now()): AnthropicWebCredits | null {
+  if (!isPlainObject(importData)) return null;
+  const direct = importData.anthropicWebCredits;
+  if (isPlainObject(direct) && direct.source === "claude_web_manual") {
+    const updatedAt = instantOrNull(direct.updatedAt) ?? instantOrNull(direct.capturedAt) ?? now;
+    const capturedAt = instantOrNull(direct.capturedAt) ?? updatedAt;
+    const nextExpiresAt = instantOrNull(direct.nextExpiresAt);
+    const promotionalTranches = Array.isArray(direct.promotionalTranches)
+      ? direct.promotionalTranches.flatMap((item) => {
+          if (!isPlainObject(item)) return [];
+          const remainingAmount = finiteNumberOrNull(item.remainingAmount);
+          if (remainingAmount === null) return [];
+          const expiresAt = instantOrNull(item.expiresAt);
+          return [{
+            remainingAmount,
+            grantedAmount: finiteNumberOrNull(item.grantedAmount),
+            expiresAt,
+            expiresOn: typeof item.expiresOn === "string" ? item.expiresOn : utcDateStringOrNull(expiresAt),
+          }];
+        })
+      : [];
+    const rawCampaign = isPlainObject(direct.campaign) && typeof direct.campaign.id === "string" ? direct.campaign : null;
+    const campaignExpiresAt = rawCampaign ? instantOrNull(rawCampaign.expiresAt) : null;
+    const rawPurchases = isPlainObject(direct.purchases) ? direct.purchases : null;
+    return {
+      source: "claude_web_manual",
+      capturedAt,
+      updatedAt,
+      currentBalance: finiteNumberOrNull(direct.currentBalance),
+      balanceCredits: finiteNumberOrNull(direct.balanceCredits),
+      currency: typeof direct.currency === "string" && direct.currency.trim() ? direct.currency.trim().toUpperCase() : "USD",
+      autoReloadEnabled: typeof direct.autoReloadEnabled === "boolean" ? direct.autoReloadEnabled : null,
+      nextExpiresAt,
+      nextExpiresOn: typeof direct.nextExpiresOn === "string" ? direct.nextExpiresOn : utcDateStringOrNull(nextExpiresAt),
+      promotionalTranches,
+      campaign: rawCampaign
+        ? {
+            id: String(rawCampaign.id),
+            granted: typeof rawCampaign.granted === "boolean" ? rawCampaign.granted : null,
+            amount: finiteNumberOrNull(rawCampaign.amount),
+            expiresAt: campaignExpiresAt,
+            expiresOn: typeof rawCampaign.expiresOn === "string" ? rawCampaign.expiresOn : utcDateStringOrNull(campaignExpiresAt),
+          }
+        : null,
+      purchases: rawPurchases
+        ? {
+            purchasedThisMonthAmount: finiteNumberOrNull(rawPurchases.purchasedThisMonthAmount),
+            monthlyCapAmount: finiteNumberOrNull(rawPurchases.monthlyCapAmount),
+            resetsAt: instantOrNull(rawPurchases.resetsAt),
+            maxDiscountPercent: finiteNumberOrNull(rawPurchases.maxDiscountPercent),
+          }
+        : null,
+    };
+  }
+  const raw = importData.snapshot;
+  if (!isPlainObject(raw)) return null;
+  const hasKnownField = "currentBalance" in raw || "balanceCredits" in raw || "capturedAt" in raw
+    || "promotionalTranches" in raw || "campaign" in raw || "purchases" in raw;
+  if (!hasKnownField) return null;
+  const capturedAt = instantOrNull(raw.capturedAt) ?? now;
+  const updatedAt = instantOrNull(raw.updatedAt) ?? Math.max(capturedAt, now);
+  const promotionalTranches = Array.isArray(raw.promotionalTranches)
+    ? raw.promotionalTranches.flatMap((item) => {
+        if (!isPlainObject(item)) return [];
+        const remainingAmount = finiteNumberOrNull(item.remainingAmount);
+        if (remainingAmount === null) return [];
+        const expiresAt = instantOrNull(item.expiresAt);
+        return [{
+          remainingAmount,
+          grantedAmount: finiteNumberOrNull(item.grantedAmount),
+          expiresAt,
+          expiresOn: utcDateStringOrNull(expiresAt),
+        }];
+      })
+    : [];
+  const rawCampaign = isPlainObject(raw.campaign) && typeof raw.campaign.id === "string" ? raw.campaign : null;
+  const campaignExpiresAt = rawCampaign ? instantOrNull(rawCampaign.expiresAt) : null;
+  const rawPurchases = isPlainObject(raw.purchases) ? raw.purchases : null;
+  const nextExpiresAt = instantOrNull(raw.nextExpiresAt);
+  return {
+    source: "claude_web_manual",
+    capturedAt,
+    updatedAt,
+    currentBalance: finiteNumberOrNull(raw.currentBalance),
+    balanceCredits: finiteNumberOrNull(raw.balanceCredits),
+    currency: typeof raw.currency === "string" && raw.currency.trim() ? raw.currency.trim().toUpperCase() : "USD",
+    autoReloadEnabled: typeof raw.autoReloadEnabled === "boolean" ? raw.autoReloadEnabled : null,
+    nextExpiresAt,
+    nextExpiresOn: utcDateStringOrNull(nextExpiresAt),
+    promotionalTranches,
+    campaign: rawCampaign
+      ? {
+          id: String(rawCampaign.id),
+          granted: typeof rawCampaign.granted === "boolean" ? rawCampaign.granted : null,
+          amount: finiteNumberOrNull(rawCampaign.amount),
+          expiresAt: campaignExpiresAt,
+          expiresOn: utcDateStringOrNull(campaignExpiresAt),
+        }
+      : null,
+    purchases: rawPurchases
+      ? {
+          purchasedThisMonthAmount: finiteNumberOrNull(rawPurchases.purchasedThisMonthAmount),
+          monthlyCapAmount: finiteNumberOrNull(rawPurchases.monthlyCapAmount),
+          resetsAt: instantOrNull(rawPurchases.resetsAt),
+          maxDiscountPercent: finiteNumberOrNull(rawPurchases.maxDiscountPercent),
+        }
+      : null,
+  };
+}
+
+/** Keeps the cached last-good Anthropic provider reading in sync with a producer-acknowledged
+ * Claude Web credit import so a subsequent failed `/usage` poll never reverts to the pre-import
+ * balance. */
+export function rememberAnthropicWebCredits(credits: AnthropicWebCredits) {
+  const cached = lastUsageProviders.get("anthropic");
+  if (!cached) return;
+  const existing = cached.provider.anthropicWebCredits;
+  if (existing && existing.updatedAt > credits.updatedAt) return;
+  lastUsageProviders.set("anthropic", {
+    ...cached,
+    provider: { ...cached.provider, anthropicWebCredits: credits },
+  });
+}
+
 /** Thin proxy to quota-service's user-imported Claude Web credit endpoint.
  * Forwards the producer's status and parsed body verbatim; the producer owns
  * all field validation and returns a field-specific 400 on bad input, so we do
@@ -754,48 +909,135 @@ export async function importAnthropicWebCredits(body: unknown): Promise<{ status
   return { status: response.status, data };
 }
 
-export async function collectQuota() {
-  const collectedAt = new Date().toISOString();
-  const history = collectQuotaHistory();
+type EndpointResult<T = unknown> =
+  | { ok: true; data: T }
+  | { ok: false; reached: boolean; timedOut: boolean; error: string };
+
+async function collectQuotaOnce(options: CollectQuotaOptions = {}) {
   const location = quotaServiceLocation();
   if (process.env.QUOTA_SERVICE_ENABLED === "0") {
-    return { available: false, source: location.display, sourceState: "disabled" as const, history, collectedAt };
+    return { available: false, source: location.display, sourceState: "disabled" as const, history: collectQuotaHistory(), collectedAt: new Date().toISOString() };
   }
-  const endpoint = async (path: string, validate?: (value: unknown) => boolean) => {
+  const force = options.force === true;
+  const endpoint = async (
+    path: string,
+    validate?: (value: unknown) => boolean,
+  ): Promise<EndpointResult> => {
     let reached = false;
     let url: string;
     try {
       url = quotaEndpointUrl(path);
     } catch {
-      return { ok: false as const, reached: false, timedOut: false, error: `${path}: invalid configured URL` };
+      return { ok: false, reached: false, timedOut: false, error: `${path}: invalid configured URL` };
     }
     try {
-      const response = await fetch(url, { signal: AbortSignal.timeout(4000) });
+      const response = await fetch(url, {
+        signal: AbortSignal.timeout(defaultQuotaTimeoutMs),
+      });
       reached = true;
-      if (!response.ok) return { ok: false as const, reached, timedOut: false, error: `${path} returned ${response.status}` };
+      if (!response.ok) return { ok: false, reached, timedOut: false, error: `${path} returned ${response.status}` };
       const data = await response.json();
       if (validate && !validate(data)) {
-        return { ok: false as const, reached, timedOut: false, error: `${path}: invalid response shape` };
+        return { ok: false, reached, timedOut: false, error: `${path}: invalid response shape` };
       }
-      return { ok: true as const, data };
+      return { ok: true, data };
     } catch (error) {
       const { label, timedOut } = classifyNetworkError(error);
       if (timedOut) {
-        return { ok: false as const, reached: false, timedOut: true, error: `${path}: ${label}` };
+        return { ok: false, reached: false, timedOut: true, error: `${path}: ${label}` };
       }
       if (reached) {
-        return { ok: false as const, reached, timedOut: false, error: `${path}: invalid JSON response` };
+        return { ok: false, reached, timedOut: false, error: `${path}: invalid JSON response` };
       }
-      return { ok: false as const, reached, timedOut: false, error: `${path}: ${label}` };
+      return { ok: false, reached, timedOut: false, error: `${path}: ${label}` };
     }
   };
-  const [usageResult, resetsResult, statusResult] = await Promise.all([
-    endpoint("/usage", isValidUsagePayload),
-    endpoint("/resets", isValidResetsPayload),
-    endpoint("/status"),
-  ]);
+
+  /** Forced refreshes on local loopback use the authorized POST /refresh endpoint
+   * (1 round-trip, never exposing force flags on unauthenticated GETs), falling
+   * back cleanly to polite 4 s GETs if an older or custom local adapter does not
+   * implement POST /refresh (400/401/403/404/405/501 or a non-JSON 200). */
+  const politeGets = () =>
+    Promise.all([
+      endpoint("/usage", isValidUsagePayload),
+      endpoint("/resets", isValidResetsPayload),
+      endpoint("/status"),
+    ]);
+
+  const fetchAll = async (): Promise<[EndpointResult, EndpointResult, EndpointResult]> => {
+    if (force && location.local) {
+      let url: string | null = null;
+      try { url = quotaEndpointUrl("/refresh"); } catch { url = null; }
+      if (url) {
+        let reached = false;
+        let declaresJson = false;
+        try {
+          const response = await fetch(url, {
+            method: "POST",
+            headers: { "x-quota-refresh": "1" },
+            redirect: "error",
+            signal: AbortSignal.timeout(forcedQuotaTimeoutMs),
+          });
+          reached = true;
+          if (response.ok) {
+            const contentType = response.headers?.get("content-type")?.toLowerCase() ?? "";
+            declaresJson = contentType.includes("json");
+            // Custom local adapters without POST /refresh may return an HTML fallback page;
+            // fall through to the documented polite GET endpoints when the reply is non-JSON.
+            if (contentType && !declaresJson) {
+              return politeGets();
+            }
+            const payload = await response.json();
+            if (isPlainObject(payload) && "usage" in payload) {
+              const usageRes: EndpointResult = isValidUsagePayload(payload.usage)
+                ? { ok: true, data: payload.usage }
+                : { ok: false, reached: true, timedOut: false, error: "/usage: invalid response shape" };
+              const resetsRes: EndpointResult = isValidResetsPayload(payload.resets)
+                ? { ok: true, data: payload.resets }
+                : { ok: false, reached: true, timedOut: false, error: "/resets: invalid response shape" };
+              const statusRes: EndpointResult = isPlainObject(payload.status)
+                ? { ok: true, data: payload.status }
+                : { ok: false, reached: true, timedOut: false, error: "/status: invalid response shape" };
+              return [usageRes, resetsRes, statusRes];
+            }
+            const err: EndpointResult = { ok: false, reached: true, timedOut: false, error: "/refresh: invalid response shape" };
+            return [err, err, err];
+          }
+          const unsupportedStatus =
+            response.status === 400 || response.status === 401 || response.status === 403
+            || response.status === 404 || response.status === 405 || response.status === 501;
+          if (!unsupportedStatus) {
+            const err: EndpointResult = { ok: false, reached: true, timedOut: false, error: `/refresh returned ${response.status}` };
+            return [err, err, err];
+          }
+        } catch (error) {
+          const { label, timedOut } = classifyNetworkError(error);
+          // A 200 reply without an explicit JSON Content-Type that fails JSON parsing
+          // (e.g. headerless HTML from a custom local adapter) falls back to polite GETs;
+          // malformed replies advertised as JSON and timeouts stay on the error path.
+          if (reached && !timedOut && !declaresJson) {
+            return politeGets();
+          }
+          const err: EndpointResult = {
+            ok: false,
+            reached: timedOut ? false : reached,
+            timedOut,
+            error: reached && !timedOut ? "/refresh: invalid JSON response" : `/refresh: ${label}`,
+          };
+          return [err, err, err];
+        }
+      }
+    }
+    return politeGets();
+  };
+
+  const [usageResult, resetsResult, statusResult] = await fetchAll();
+  // Read local SQLite history after the producer answers so observations and
+  // reaches written during POST /refresh appear in the same dashboard snapshot.
+  const history = collectQuotaHistory();
   let usage = usageResult.ok ? usageResult.data : undefined;
   const now = Date.now();
+  const collectedAt = new Date(now).toISOString();
   if (usageResult.ok && isValidUsagePayload(usage)) {
     // Only an entry with a snapshot replaces the cache. An entry without one is answered with the
     // previous reading, marked stale, so one failed provider read does not erase it.
@@ -818,6 +1060,7 @@ export async function collectQuota() {
     usage = { generatedAt: now, providers: [...lastUsageProviders.values()].map((cached) => lastGoodProvider(cached, now)) };
   }
   const failures = [usageResult, resetsResult, statusResult].flatMap((result) => result.ok ? [] : [result.error]);
+  const uniqueFailures = [...new Set(failures)];
   const successCount = 3 - failures.length;
   const recognized = usageResult.ok || (resetsResult.ok && "codexBankedResetCredits" in (resetsResult.data as Record<string, unknown>));
   const configuredBefore = process.env.QUOTA_SERVICE_ENABLED === "1" || Boolean(process.env.QUOTA_SERVICE_URL)
@@ -845,7 +1088,7 @@ export async function collectQuota() {
           location.local ? "It may be stopped. Run bun run serve in the quota-service folder, then refresh AIUO."
             : "Check that the service is running and QUOTA_SERVICE_URL is reachable from the AIUO server."
         }`
-    } Local usage analytics remain available. ${failures.join("; ")}`;
+    } Local usage analytics remain available. ${uniqueFailures.join("; ")}`;
   return {
     available: (configured && successCount > 0) || history.available,
     source: location.display,
@@ -857,4 +1100,24 @@ export async function collectQuota() {
     ...(error ? { error } : {}),
     collectedAt,
   };
+}
+
+/** Serializes `collectQuota` calls: a caller joins the in-flight run when that run
+ * already satisfies its `force` requirement; otherwise a forced call chains behind the
+ * active polite run so completion order always matches start order and `lastUsageProviders`
+ * can never be rolled back by an older polite response. */
+export async function collectQuota(options: CollectQuotaOptions = {}) {
+  const force = options.force === true;
+  const active = inFlightQuotaCollection;
+  if (active && !options.fresh && (!force || active.force)) {
+    return active.promise;
+  }
+  const promise = (active ? active.promise.catch(() => undefined).then(() => collectQuotaOnce(options)) : collectQuotaOnce(options))
+    .finally(() => {
+      if (inFlightQuotaCollection?.promise === promise) {
+        inFlightQuotaCollection = null;
+      }
+    });
+  inFlightQuotaCollection = { force, promise };
+  return promise;
 }

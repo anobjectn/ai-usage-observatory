@@ -16,7 +16,9 @@ if (managed && (expectedLauncherPid <= 1 || process.ppid !== expectedLauncherPid
 await initBootIdentity();
 if (managed && (expectedLauncherPid <= 1 || process.ppid !== expectedLauncherPid)) process.exit(0);
 
-const server = Bun.serve({ hostname: "127.0.0.1", port: serverPort, fetch: createRequestHandler() });
+// Exceed the 60 s ccusage subprocess ceiling and 14 s forced quota timeout so
+// Bun's 10 s default idle timeout never closes a healthy slow refresh early.
+const server = Bun.serve({ hostname: "127.0.0.1", port: serverPort, idleTimeout: 70, fetch: createRequestHandler() });
 console.log(`AI Usage Observatory listening on http://${server.hostname}:${server.port}`);
 
 // The launcher runs this server in its own process group. If the launcher dies without stopping
