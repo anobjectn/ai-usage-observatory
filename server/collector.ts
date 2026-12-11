@@ -5,7 +5,7 @@ import { addOneHourWrites, type AnthropicWebCredits, type AntigravityData, type 
 import { collectCcusage } from "./ccusage";
 import { serverPort } from "./server-port";
 import { ensureUpstream, upstreamHealth } from "./ccusage-upstream";
-import { collectQuota, newestAnthropicCredits, rememberAnthropicWebCredits, type CollectQuotaOptions } from "./quota";
+import { collectQuota, newestAnthropicCredits, rememberAnthropicWebCredits, wasCreditReconciled, type CollectQuotaOptions } from "./quota";
 import { getPathIndex, indexSessionPaths, pathTagsForCwd, type PathIndexResult } from "./path-indexer";
 import { collectWarp } from "./warp";
 import { antigravitySessionId, collectAntigravity, type AntigravityCollection, type AntigravityConversation } from "./antigravity";
@@ -699,14 +699,18 @@ export function createSnapshotCoordinator<S extends CoordinatorSnapshot>(deps: {
       : null;
     if (force && !fresh && !acknowledged && inFlightForcedQuota) return inFlightForcedQuota;
     const run = deps.collectQuota({ force, fresh }).then((rawQuota) => {
-      const effectiveAcknowledged = acknowledged ? rememberAnthropicWebCredits(acknowledged) : null;
-      const nextQuota = applyAcknowledgedAnthropicWebCredits(rawQuota, effectiveAcknowledged, latestQuota ?? snapshot?.quotas ?? null);
-      const accept = fresh || Boolean(effectiveAcknowledged) || !latestQuota || quotaTimestamp(nextQuota) >= quotaTimestamp(latestQuota);
+      // `collectQuota()` already reconciled acknowledged credits against live `/usage` (honoring
+      // provider removal, explicit null, and provisional legacy supersession). Only fall back to
+      // coordinator-level overlay for custom test doubles that did not run `collectQuota()`.
+      const nextQuota = wasCreditReconciled(rawQuota)
+        ? rawQuota
+        : applyAcknowledgedAnthropicWebCredits(rawQuota, acknowledged, latestQuota ?? snapshot?.quotas ?? null);
+      const accept = fresh || Boolean(acknowledged) || !latestQuota || quotaTimestamp(nextQuota) >= quotaTimestamp(latestQuota);
       if (accept) {
         latestQuota = nextQuota;
         latestQuotaSeq += 1;
       }
-      if (snapshot && (fresh || Boolean(effectiveAcknowledged) || quotaTimestamp(nextQuota) >= quotaTimestamp(snapshot.quotas))) {
+      if (snapshot && (fresh || Boolean(acknowledged) || quotaTimestamp(nextQuota) >= quotaTimestamp(snapshot.quotas))) {
         const version = annotationVersions.get(snapshot);
         const updated: S = { ...snapshot, quotas: nextQuota, sources: replaceQuotaSource(snapshot.sources, nextQuota) };
         if (version !== undefined) annotationVersions.set(updated, version);

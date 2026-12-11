@@ -1026,12 +1026,17 @@ describe("forced quota refresh and serialized collection", () => {
       promotionalTranches: [{ remainingAmount: 3, grantedAmount: null, expiresAt: Date.UTC(2026, 8, 19), expiresOn: "2026-09-19" }],
     });
 
-    // Out-of-range expiry from an older producer degrades cleanly to null instead of throwing.
+    // Out-of-range expiry from an older producer degrades cleanly to null; extended-year dates keep full day.
     const outOfRange = extractAcknowledgedAnthropicWebCredits({
       ok: true,
       snapshot: { capturedAt: 1796959000000, currentBalance: 5, nextExpiresAt: 1e16 },
     });
     expect(outOfRange).toMatchObject({ currentBalance: 5, nextExpiresAt: null, nextExpiresOn: null });
+    const extendedYear = extractAcknowledgedAnthropicWebCredits({
+      ok: true,
+      snapshot: { capturedAt: 1796959000000, currentBalance: 5, nextExpiresAt: 253402300800000 },
+    });
+    expect(extendedYear).toMatchObject({ nextExpiresAt: 253402300800000, nextExpiresOn: "+010000-01-01" });
 
     expect(extractAcknowledgedAnthropicWebCredits({ ok: true, snapshot: { balance: 2 } })).toBeNull();
   });
@@ -1184,5 +1189,100 @@ describe("forced quota refresh and serialized collection", () => {
     }) as unknown as typeof fetch;
     const liveAfterLegacy = await collectQuota();
     expect(readAnthropicBal(liveAfterLegacy)).toBe(20);
+
+    // Case 5: Healthy producer explicitly returning anthropicWebCredits: null clears cached credits
+    // while retaining the provider's quota windows.
+    resetQuotaServiceStateForTests();
+    let returnNullCredits = false;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/usage")) {
+        return new Response(JSON.stringify({
+          generatedAt: 2000,
+          providers: [{
+            provider: "anthropic",
+            status: "ok",
+            snapshot: { kind: "window", fiveHour: { usedPercent: 12, resetsAt: null }, weekly: null },
+            anthropicWebCredits: returnNullCredits ? null : mkCredits(12, 1200),
+          }],
+        }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      return new Response(JSON.stringify({}), { status: 200, headers: { "content-type": "application/json" } });
+    }) as unknown as typeof fetch;
+    expect(readAnthropicBal(await collectQuota())).toBe(12);
+    returnNullCredits = true;
+    const cleared = await collectQuota();
+    const clearedProvider = (cleared.usage as { providers?: Array<{ provider: string; snapshot: unknown; anthropicWebCredits?: unknown }> })
+      ?.providers?.find((p) => p.provider === "anthropic");
+    expect(clearedProvider?.anthropicWebCredits).toBeNull();
+    expect(clearedProvider?.snapshot).toBeTruthy();
+
+    // Case 6: Cached anthropic snapshot + provisional legacy ack (capturedAt 2000, bal 20), then
+    // live /usage with snapshot: null + authoritative bal 15 @ 1500 -> returns 15 (not 20).
+    resetQuotaServiceStateForTests();
+    let nullSnapshotPhase = false;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/usage")) {
+        return new Response(JSON.stringify({
+          generatedAt: 1500,
+          providers: [{
+            provider: "anthropic",
+            status: "ok",
+            snapshot: nullSnapshotPhase ? null : { kind: "window", fiveHour: { usedPercent: 10, resetsAt: null }, weekly: null },
+            anthropicWebCredits: nullSnapshotPhase ? mkCredits(15, 1500) : mkCredits(10, 1000),
+          }],
+        }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      return new Response(JSON.stringify({}), { status: 200, headers: { "content-type": "application/json" } });
+    }) as unknown as typeof fetch;
+    await collectQuota(); // seed lastUsageProviders with snapshot + bal 10 @ 1000
+    rememberAnthropicWebCredits(extractAcknowledgedAnthropicWebCredits({ ok: true, snapshot: { capturedAt: 2000, currentBalance: 20 } }, 2000)!);
+    nullSnapshotPhase = true;
+    expect(readAnthropicBal(await collectQuota())).toBe(15);
+
+    // Case 7: Same-ms legacy import (capturedAt 1000, bal 20) after pre-import live (updatedAt 1000, bal 10)
+    // survives a follow-up /usage timeout; and an overlapping pre-import poll does not transiently revert
+    // a newer provisional ack.
+    resetQuotaServiceStateForTests();
+    let timeoutPhase = false;
+    let releaseSlowResets!: () => void;
+    const slowResetsGate = new Promise<void>((resolve) => { releaseSlowResets = resolve; });
+    let holdSlowResets = false;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (timeoutPhase) {
+        const err = new Error("timed out");
+        err.name = "TimeoutError";
+        throw err;
+      }
+      if (url.endsWith("/usage")) {
+        return new Response(JSON.stringify({
+          generatedAt: 1000,
+          providers: [{
+            provider: "anthropic",
+            status: "ok",
+            snapshot: { kind: "window", fiveHour: { usedPercent: 10, resetsAt: null }, weekly: null },
+            anthropicWebCredits: mkCredits(10, 1000),
+          }],
+        }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      if (url.endsWith("/resets") && holdSlowResets) await slowResetsGate;
+      return new Response(JSON.stringify({}), { status: 200, headers: { "content-type": "application/json" } });
+    }) as unknown as typeof fetch;
+    await collectQuota(); // bal 10 @ 1000
+    rememberAnthropicWebCredits(extractAcknowledgedAnthropicWebCredits({ ok: true, snapshot: { capturedAt: 1000, currentBalance: 20 } }, 1000)!);
+    timeoutPhase = true;
+    expect(readAnthropicBal(await collectQuota({ fresh: true }))).toBe(20);
+
+    // Overlapping pre-import poll returning bal 10 @ 1000 while provisional bal 25 @ 2000 arrives mid-flight.
+    resetQuotaServiceStateForTests();
+    timeoutPhase = false;
+    holdSlowResets = true;
+    const inFlight = collectQuota();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    rememberAnthropicWebCredits(extractAcknowledgedAnthropicWebCredits({ ok: true, snapshot: { capturedAt: 2000, currentBalance: 25 } }, 2000)!);
+    releaseSlowResets();
+    expect(readAnthropicBal(await inFlight)).toBe(25);
   });
 });

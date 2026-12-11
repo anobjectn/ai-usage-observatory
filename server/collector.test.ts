@@ -877,6 +877,125 @@ describe("snapshot coordinator quota precedence and non-blocking reads", () => {
       const coldResult = await coldRun;
       expect(coldResult.quotas.collectedAt).toBe("2026-12-08T22:00:05.000Z");
       expect(coldResult.quotas.sourceState).toBe("connected");
+
+      // Import route reconciliation regressions (using unwrapped realCollectQuota):
+      // (a) Post-import live /usage omitting anthropic removes anthropic on both the import
+      //     response and the next outage;
+      // (b) Post-import live /usage returning authoritative bal 20 @ 1050 supersedes a legacy
+      //     provisional ack with higher capturedAt 2000 @ bal 10 on both the import response
+      //     and the next outage.
+      resetQuotaServiceStateForTests();
+      let routeMode: "remove-anthropic" | "legacy-superseded" | "outage" = "remove-anthropic";
+      globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+        if (url.endsWith("/anthropic-web-import") && init?.method === "POST") {
+          const parsed = JSON.parse(String(init.body ?? "{}")) as { currentBalance: number; legacy?: boolean };
+          if (parsed.legacy) {
+            return new Response(JSON.stringify({ ok: true, snapshot: { capturedAt: 2000, currentBalance: parsed.currentBalance } }), {
+              status: 200,
+              headers: { "content-type": "application/json" },
+            });
+          }
+          const credits = {
+            source: "claude_web_manual",
+            capturedAt: 1000,
+            updatedAt: 1000,
+            currentBalance: parsed.currentBalance,
+            balanceCredits: null,
+            currency: "USD",
+            autoReloadEnabled: false,
+            nextExpiresAt: null,
+            nextExpiresOn: null,
+            promotionalTranches: [],
+            campaign: null,
+            purchases: null,
+          };
+          return new Response(JSON.stringify({ ok: true, snapshot: credits, anthropicWebCredits: credits }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          });
+        }
+        if (routeMode === "outage") {
+          const err = new Error("timed out");
+          err.name = "TimeoutError";
+          throw err;
+        }
+        if (url.endsWith("/usage")) {
+          if (routeMode === "remove-anthropic") {
+            return new Response(JSON.stringify({
+              generatedAt: 1050,
+              providers: [{ provider: "codex", status: "ok", snapshot: { kind: "window", fiveHour: { usedPercent: 5, resetsAt: null }, weekly: null } }],
+            }), { status: 200, headers: { "content-type": "application/json" } });
+          }
+          return new Response(JSON.stringify({
+            generatedAt: 1050,
+            providers: [{
+              provider: "anthropic",
+              status: "ok",
+              snapshot: { kind: "window", fiveHour: { usedPercent: 10, resetsAt: null }, weekly: null },
+              anthropicWebCredits: {
+                source: "claude_web_manual",
+                capturedAt: 1050,
+                updatedAt: 1050,
+                currentBalance: 20,
+                balanceCredits: null,
+                currency: "USD",
+                autoReloadEnabled: false,
+                nextExpiresAt: null,
+                nextExpiresOn: null,
+                promotionalTranches: [],
+                campaign: null,
+                purchases: null,
+              },
+            }],
+          }), { status: 200, headers: { "content-type": "application/json" } });
+        }
+        return new Response(JSON.stringify({}), { status: 200, headers: { "content-type": "application/json" } });
+      }) as unknown as typeof fetch;
+
+      const routeCoord = createSnapshotCoordinator({
+        buildSnapshot: async (options) => makeSnapshot("2026-12-08T23:00:00.000Z", await realCollectQuota({ force: options.forceQuotas === true })),
+        collectQuota: realCollectQuota,
+      });
+      const routeHandler = createRequestHandler({
+        getSnapshot: routeCoord.getSnapshot as unknown as typeof import("./collector").getSnapshot,
+        refresh: routeCoord.refresh as unknown as typeof import("./collector").refresh,
+        refreshQuotas: routeCoord.refreshQuotas,
+      });
+
+      // (a) Post-import /usage omits anthropic -> removed on both import response and next outage.
+      routeMode = "remove-anthropic";
+      const removedImportRes = await routeHandler(new Request("http://127.0.0.1:4318/api/quotas/anthropic-web-import", {
+        method: "POST",
+        headers: { host: "127.0.0.1:4318", "content-type": "application/json" },
+        body: JSON.stringify({ currentBalance: 10 }),
+      }));
+      expect(removedImportRes.status).toBe(200);
+      const removedImportBody = await removedImportRes.json() as { quotas: { usage?: { providers?: Array<{ provider: string }> } } };
+      expect(removedImportBody.quotas.usage?.providers?.map((p) => p.provider)).toEqual(["codex"]);
+      routeMode = "outage";
+      const outageAfterRemove = await routeCoord.refreshQuotas({ force: false });
+      expect((outageAfterRemove.usage as { providers?: Array<{ provider: string }> })?.providers?.map((p) => p.provider)).toEqual(["codex"]);
+
+      // (b) Legacy provisional ack (capturedAt 2000, bal 10) superseded by live /usage (updatedAt 1050, bal 20)
+      //     on both the import response and the next outage.
+      resetQuotaServiceStateForTests();
+      routeMode = "legacy-superseded";
+      const legacyImportRes = await routeHandler(new Request("http://127.0.0.1:4318/api/quotas/anthropic-web-import", {
+        method: "POST",
+        headers: { host: "127.0.0.1:4318", "content-type": "application/json" },
+        body: JSON.stringify({ currentBalance: 10, legacy: true }),
+      }));
+      expect(legacyImportRes.status).toBe(200);
+      const legacyImportBody = await legacyImportRes.json() as {
+        quotas: { usage?: { providers?: Array<{ provider: string; anthropicWebCredits?: { currentBalance: number | null } }> } };
+      };
+      expect(legacyImportBody.quotas.usage?.providers?.find((p) => p.provider === "anthropic")?.anthropicWebCredits?.currentBalance).toBe(20);
+      routeMode = "outage";
+      const outageAfterLegacy = await routeCoord.refreshQuotas({ force: false });
+      const outageLegacyBal = (outageAfterLegacy.usage as { providers?: Array<{ provider: string; anthropicWebCredits?: { currentBalance: number | null } }> })
+        ?.providers?.find((p) => p.provider === "anthropic")?.anthropicWebCredits?.currentBalance;
+      expect(outageLegacyBal).toBe(20);
     } finally {
       globalThis.fetch = originalFetch;
       resetQuotaServiceStateForTests();
