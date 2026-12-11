@@ -3,7 +3,7 @@ import { Database } from "bun:sqlite";
 import { rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { collectQuota, collectQuotaLifecycleMarkers, collectRawQuotaHistory, currentModelWindowIdentity, dailyHeadroomQuotaSeries, importAnthropicWebCredits, resetQuotaServiceStateForTests, resolveQuotaPlan, summarizeQuotaHistory } from "./quota";
+import { collectQuota, collectQuotaLifecycleMarkers, collectRawQuotaHistory, currentModelWindowIdentity, dailyHeadroomQuotaSeries, extractAcknowledgedAnthropicWebCredits, importAnthropicWebCredits, rememberAnthropicWebCredits, resetQuotaServiceStateForTests, resolveQuotaPlan, summarizeQuotaHistory } from "./quota";
 import { windowsForModels } from "./session-quota-context";
 
 const realFetch = globalThis.fetch;
@@ -977,5 +977,132 @@ describe("forced quota refresh and serialized collection", () => {
     expect(readBalance(firstRes)).toBe(1);
     expect(readBalance(joinedRes)).toBe(1);
     expect(readBalance(freshRes)).toBe(2);
+  });
+
+  test("extractAcknowledgedAnthropicWebCredits normalizes direct anthropicWebCredits, legacy snapshot fallback, and rejects unrecognized shapes", () => {
+    const direct = extractAcknowledgedAnthropicWebCredits({
+      ok: true,
+      anthropicWebCredits: {
+        source: "claude_web_manual",
+        capturedAt: 1796959000000,
+        updatedAt: 1796959001000,
+        currentBalance: 12.5,
+        balanceCredits: null,
+        currency: "usd",
+        autoReloadEnabled: true,
+        nextExpiresAt: Date.UTC(2026, 8, 19),
+        nextExpiresOn: "2026-09-19",
+        promotionalTranches: [{ remainingAmount: 5, grantedAmount: 10, expiresAt: Date.UTC(2026, 8, 19), expiresOn: "2026-09-19" }],
+        campaign: { id: "promo", granted: true, amount: 10, expiresAt: Date.UTC(2026, 8, 19), expiresOn: "2026-09-19" },
+        purchases: { purchasedThisMonthAmount: 20, monthlyCapAmount: 100, resetsAt: null, maxDiscountPercent: 10 },
+      },
+    });
+    expect(direct).toMatchObject({
+      source: "claude_web_manual",
+      capturedAt: 1796959000000,
+      updatedAt: 1796959001000,
+      currentBalance: 12.5,
+      currency: "USD",
+      nextExpiresOn: "2026-09-19",
+    });
+
+    const legacy = extractAcknowledgedAnthropicWebCredits({
+      ok: true,
+      snapshot: {
+        capturedAt: 1796959000000,
+        currentBalance: 7.25,
+        currency: "eur",
+        nextExpiresAt: Date.UTC(2026, 8, 19),
+        promotionalTranches: [{ remainingAmount: 3, expiresAt: Date.UTC(2026, 8, 19) }],
+      },
+    }, 1796959005000);
+    expect(legacy).toMatchObject({
+      source: "claude_web_manual",
+      capturedAt: 1796959000000,
+      updatedAt: 1796959005000,
+      currentBalance: 7.25,
+      currency: "EUR",
+      nextExpiresOn: "2026-09-19",
+      promotionalTranches: [{ remainingAmount: 3, grantedAmount: null, expiresAt: Date.UTC(2026, 8, 19), expiresOn: "2026-09-19" }],
+    });
+
+    expect(extractAcknowledgedAnthropicWebCredits({ ok: true, snapshot: { balance: 2 } })).toBeNull();
+  });
+
+  test("rememberAnthropicWebCredits survives an overlapping pre-import poll and repeated timeouts with no Claude Code usage snapshot", async () => {
+    process.env.QUOTA_SERVICE_ENABLED = "1";
+    const mkCredits = (balance: number, updatedAt: number) => ({
+      source: "claude_web_manual" as const,
+      capturedAt: updatedAt,
+      updatedAt,
+      currentBalance: balance,
+      balanceCredits: null,
+      currency: "USD",
+      autoReloadEnabled: false,
+      nextExpiresAt: null,
+      nextExpiresOn: null,
+      promotionalTranches: [],
+      campaign: null,
+      purchases: null,
+    });
+
+    // Case 1: in-flight polite poll already got /usage (balance 1) while /resets is held;
+    // import acknowledges balance 2; polite poll settles; subsequent /usage times out -> stays 2.
+    let releaseResets!: () => void;
+    const resetsGate = new Promise<void>((resolve) => { releaseResets = resolve; });
+    let holdResets = false;
+    let failAll = false;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (failAll) {
+        const err = new Error("timed out");
+        err.name = "TimeoutError";
+        throw err;
+      }
+      if (url.endsWith("/usage")) {
+        return new Response(JSON.stringify({
+          generatedAt: 1000,
+          providers: [{
+            provider: "anthropic",
+            status: "ok",
+            snapshot: { kind: "window", fiveHour: { usedPercent: 10, resetsAt: null }, weekly: null },
+            anthropicWebCredits: mkCredits(1, 1000),
+          }],
+        }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      if (url.endsWith("/resets") && holdResets) {
+        await resetsGate;
+      }
+      return new Response(JSON.stringify({}), { status: 200, headers: { "content-type": "application/json" } });
+    }) as unknown as typeof fetch;
+
+    await collectQuota(); // seed lastUsageProviders with balance 1
+    holdResets = true;
+    const overlappingPolite = collectQuota();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    rememberAnthropicWebCredits(mkCredits(2, 2000));
+    releaseResets();
+    await overlappingPolite;
+
+    failAll = true;
+    const afterOutage = await collectQuota({ fresh: true });
+    const afterOutageAnthropic = (afterOutage.usage as { providers?: Array<{ provider: string; anthropicWebCredits?: { currentBalance: number | null } }> } | undefined)
+      ?.providers?.find((p) => p.provider === "anthropic");
+    expect(afterOutageAnthropic?.anthropicWebCredits?.currentBalance).toBe(2);
+
+    // Case 2: Anthropic has NO usage snapshot in lastUsageProviders, import acknowledges balance 2,
+    // and TWO consecutive /usage reads time out -> balance 2 persists on both!
+    resetQuotaServiceStateForTests();
+    failAll = true;
+    rememberAnthropicWebCredits(mkCredits(2, 2000));
+    const timeout1 = await collectQuota({ fresh: true });
+    const timeout2 = await collectQuota({ fresh: true });
+    const bal1 = (timeout1.usage as { providers?: Array<{ provider: string; anthropicWebCredits?: { currentBalance: number | null } }> } | undefined)
+      ?.providers?.find((p) => p.provider === "anthropic")?.anthropicWebCredits?.currentBalance;
+    const bal2 = (timeout2.usage as { providers?: Array<{ provider: string; anthropicWebCredits?: { currentBalance: number | null } }> } | undefined)
+      ?.providers?.find((p) => p.provider === "anthropic")?.anthropicWebCredits?.currentBalance;
+    expect(bal1).toBe(2);
+    expect(bal2).toBe(2);
+    expect(timeout2.available).toBe(true);
   });
 });

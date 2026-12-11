@@ -728,7 +728,6 @@ describe("snapshot coordinator quota precedence and non-blocking reads", () => {
         getSnapshot: coord.getSnapshot as unknown as typeof import("./collector").getSnapshot,
         refresh: coord.refresh as unknown as typeof import("./collector").refresh,
         refreshQuotas: coord.refreshQuotas,
-        getQuotaRevision: coord.getQuotaRevision,
       });
 
       await coord.refresh();
@@ -764,6 +763,87 @@ describe("snapshot coordinator quota precedence and non-blocking reads", () => {
         quotas: { usage?: { providers?: Array<{ provider: string; anthropicWebCredits?: { currentBalance: number | null } }> } };
       };
       expect(secondBody.quotas.usage?.providers?.find((p) => p.provider === "anthropic")?.anthropicWebCredits?.currentBalance).toBe(2);
+
+      // Subsequent timed-out poll without acknowledged credits must still retain balance 2.
+      await coord.refreshQuotas({ force: false });
+      const afterSecondTimeout = await handler(new Request("http://127.0.0.1:4318/api/dashboard?cached=1", {
+        headers: { host: "127.0.0.1:4318" },
+      }));
+      const afterSecondTimeoutBody = await afterSecondTimeout.json() as {
+        quotas: { usage?: { providers?: Array<{ provider: string; anthropicWebCredits?: { currentBalance: number | null } }> } };
+      };
+      expect(afterSecondTimeoutBody.quotas.usage?.providers?.find((p) => p.provider === "anthropic")?.anthropicWebCredits?.currentBalance).toBe(2);
+
+      // Delayed older import acknowledgment (balance 2, updatedAt earlier) arriving AFTER a
+      // newer import (balance 3, updatedAt later) while servingLastGood=true must NOT roll back 3.
+      const import3Res = await handler(new Request("http://127.0.0.1:4318/api/quotas/anthropic-web-import", {
+        method: "POST",
+        headers: { host: "127.0.0.1:4318", "content-type": "application/json" },
+        body: JSON.stringify({ currentBalance: 3 }),
+      }));
+      expect(import3Res.status).toBe(200);
+      const olderAck = {
+        source: "claude_web_manual" as const,
+        capturedAt: updatedAt - 500,
+        updatedAt: updatedAt - 500,
+        currentBalance: 2,
+        balanceCredits: null,
+        currency: "USD",
+        autoReloadEnabled: false,
+        nextExpiresAt: null,
+        nextExpiresOn: null,
+        promotionalTranches: [],
+        campaign: null,
+        purchases: null,
+      };
+      const delayedResult = await coord.refreshQuotas({ force: false, fresh: true, acknowledgedAnthropicWebCredits: olderAck });
+      const delayedBal = (delayedResult.usage as { providers?: Array<{ provider: string; anthropicWebCredits?: { currentBalance: number | null } }> } | undefined)
+        ?.providers?.find((p) => p.provider === "anthropic")?.anthropicWebCredits?.currentBalance;
+      expect(delayedBal).toBe(3);
+
+      // Overlapping same-ms GET: a dashboard GET that captures snapshot revision N before
+      // revision N+1 commits must attach revision N's ETag (so revalidation returns 200, never 304).
+      let releaseSlowGet!: () => void;
+      const slowGetGate = new Promise<void>((resolve) => { releaseSlowGet = resolve; });
+      const gatedHandler = createRequestHandler({
+        getSnapshot: (async (options?: { allowCached?: boolean; allowCachedDuringRefresh?: boolean }) => {
+          const snap = await coord.getSnapshot(options);
+          if (options?.allowCached) await slowGetGate;
+          return snap;
+        }) as unknown as typeof import("./collector").getSnapshot,
+        refresh: coord.refresh as unknown as typeof import("./collector").refresh,
+        refreshQuotas: coord.refreshQuotas,
+      });
+      const overlappingGet = gatedHandler(new Request("http://127.0.0.1:4318/api/dashboard?cached=1", {
+        headers: { host: "127.0.0.1:4318" },
+      }));
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      // Commit balance 4 in the exact same millisecond while overlappingGet is still awaiting.
+      await gatedHandler(new Request("http://127.0.0.1:4318/api/quotas/anthropic-web-import", {
+        method: "POST",
+        headers: { host: "127.0.0.1:4318", "content-type": "application/json" },
+        body: JSON.stringify({ currentBalance: 4 }),
+      }));
+      releaseSlowGet();
+      const staleBodyRes = await overlappingGet;
+      const staleBodyEtag = staleBodyRes.headers.get("ETag")!;
+      const staleBody = await staleBodyRes.json() as {
+        quotaRevision?: number;
+        quotas: { usage?: { providers?: Array<{ provider: string; anthropicWebCredits?: { currentBalance: number | null } }> } };
+      };
+      expect(staleBody.quotas.usage?.providers?.find((p) => p.provider === "anthropic")?.anthropicWebCredits?.currentBalance).toBe(3);
+      // Conditional GET using the ETag from the overlapping balance-3 body MUST return 200 with balance 4!
+      const revalidated = await handler(new Request("http://127.0.0.1:4318/api/dashboard?cached=1", {
+        headers: { host: "127.0.0.1:4318", "if-none-match": staleBodyEtag },
+      }));
+      expect(revalidated.status).toBe(200);
+      expect(revalidated.headers.get("ETag")).not.toBe(staleBodyEtag);
+      const revalidatedBody = await revalidated.json() as {
+        quotaRevision?: number;
+        quotas: { usage?: { providers?: Array<{ provider: string; anthropicWebCredits?: { currentBalance: number | null } }> } };
+      };
+      expect(revalidatedBody.quotaRevision).toBeGreaterThan(staleBody.quotaRevision ?? 0);
+      expect(revalidatedBody.quotas.usage?.providers?.find((p) => p.provider === "anthropic")?.anthropicWebCredits?.currentBalance).toBe(4);
 
       // Cold-start tie-break: if a cold build's own quota reading finishes strictly newer than
       // an earlier in-flight refreshQuotas commit, the build keeps its strictly newer reading.

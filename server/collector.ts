@@ -30,6 +30,9 @@ export type RefreshOptions = {
 /** The annotation revision each snapshot's session annotations reflect. Kept per object, so a
  * refresh that fails part-way cannot mark the previous snapshot as current. */
 const annotationVersions = new WeakMap<object, number>();
+/** The monotonic quota revision captured with each committed snapshot, so ETags and client
+ * insights refetches reflect the exact snapshot body served even across concurrent same-ms commits. */
+const quotaRevisions = new WeakMap<object, number>();
 
 function withAnnotationVersion<T extends object>(value: T, version: number) {
   annotationVersions.set(value, version);
@@ -539,6 +542,17 @@ function quotaTimestamp(quota: Snapshot["quotas"]): number {
 
 type QuotaUsagePayload = { generatedAt?: number; providers?: QuotaProvider[] };
 
+function pickNewerCredits(
+  a: AnthropicWebCredits | null | undefined,
+  b: AnthropicWebCredits | null | undefined,
+): AnthropicWebCredits | null {
+  if (!a) return b ?? null;
+  if (!b) return a;
+  const aUpdated = typeof a.updatedAt === "number" && Number.isFinite(a.updatedAt) ? a.updatedAt : -Infinity;
+  const bUpdated = typeof b.updatedAt === "number" && Number.isFinite(b.updatedAt) ? b.updatedAt : -Infinity;
+  return bUpdated > aUpdated ? b : a;
+}
+
 function applyAcknowledgedAnthropicWebCredits(
   nextQuota: QuotaSnapshot,
   acknowledged: AnthropicWebCredits | null | undefined,
@@ -548,19 +562,24 @@ function applyAcknowledgedAnthropicWebCredits(
   const baseUsage = (nextQuota.usage ?? fallbackQuota?.usage) as QuotaUsagePayload | undefined;
   const existingProviders = Array.isArray(baseUsage?.providers) ? baseUsage.providers : [];
   const existingAnthropic = existingProviders.find((entry) => entry.provider === "anthropic");
-  const currentCredits = existingAnthropic?.anthropicWebCredits;
-  if (
-    nextQuota.usage
-    && existingAnthropic
-    && !existingAnthropic.servingLastGood
-    && currentCredits
-    && currentCredits.updatedAt >= acknowledged.updatedAt
-  ) {
+  const fallbackUsage = fallbackQuota?.usage as QuotaUsagePayload | undefined;
+  const fallbackAnthropic = Array.isArray(fallbackUsage?.providers)
+    ? fallbackUsage.providers.find((entry) => entry.provider === "anthropic")
+    : undefined;
+  // Select the newest manual credit observation by producer `updatedAt` independently of
+  // `servingLastGood` (which describes quota windows, not manual credits), so a delayed older
+  // import acknowledgment can never roll back a newer confirmed balance.
+  const best = pickNewerCredits(
+    pickNewerCredits(acknowledged, existingAnthropic?.anthropicWebCredits),
+    fallbackAnthropic?.anthropicWebCredits,
+  );
+  if (!best) return nextQuota;
+  if (nextQuota.usage && existingAnthropic && existingAnthropic.anthropicWebCredits === best) {
     return nextQuota;
   }
   const providers: QuotaProvider[] = existingAnthropic
     ? existingProviders.map((entry) =>
-        entry.provider === "anthropic" ? { ...entry, anthropicWebCredits: acknowledged } : entry)
+        entry.provider === "anthropic" ? { ...entry, anthropicWebCredits: best } : entry)
     : [
         ...existingProviders,
         {
@@ -568,7 +587,7 @@ function applyAcknowledgedAnthropicWebCredits(
           status: "unavailable" as const,
           source: null,
           snapshot: null,
-          anthropicWebCredits: acknowledged,
+          anthropicWebCredits: best,
         },
       ];
   return {
@@ -622,16 +641,14 @@ export function createSnapshotCoordinator<S extends CoordinatorSnapshot>(deps: {
         annotation: annotations[session.sessionId] ?? emptyAnnotation(),
       })),
     }, version);
+    const rev = quotaRevisions.get(current);
+    if (rev !== undefined) quotaRevisions.set(overlaid, rev);
     if (snapshot === current) snapshot = overlaid;
     return overlaid;
   }
 
   function getRefreshState() {
     return { inProgress: Boolean(analyticsBuild), lastError, stale: Boolean(lastError) };
-  }
-
-  function getQuotaRevision() {
-    return latestQuotaSeq;
   }
 
   function startAnalyticsBuild(buildOptions: RefreshOptions): Promise<S> {
@@ -667,6 +684,7 @@ export function createSnapshotCoordinator<S extends CoordinatorSnapshot>(deps: {
           latestQuotaSeq += 1;
         }
       }
+      quotaRevisions.set(merged, latestQuotaSeq);
       snapshot = merged;
       lastError = null;
       deps.onSnapshot?.(merged);
@@ -687,20 +705,23 @@ export function createSnapshotCoordinator<S extends CoordinatorSnapshot>(deps: {
   async function refreshQuotas(options: RefreshQuotasOptions = { force: true }): Promise<Snapshot["quotas"]> {
     const force = options.force !== false;
     const fresh = options.fresh === true;
-    const acknowledged = options.acknowledgedAnthropicWebCredits ?? null;
-    if (acknowledged) rememberAnthropicWebCredits(acknowledged);
+    const acknowledged = options.acknowledgedAnthropicWebCredits
+      ? rememberAnthropicWebCredits(options.acknowledgedAnthropicWebCredits)
+      : null;
     if (force && !fresh && !acknowledged && inFlightForcedQuota) return inFlightForcedQuota;
     const run = deps.collectQuota({ force, fresh }).then((rawQuota) => {
-      const nextQuota = applyAcknowledgedAnthropicWebCredits(rawQuota, acknowledged, latestQuota ?? snapshot?.quotas ?? null);
-      const accept = fresh || Boolean(acknowledged) || !latestQuota || quotaTimestamp(nextQuota) >= quotaTimestamp(latestQuota);
+      const effectiveAcknowledged = acknowledged ? rememberAnthropicWebCredits(acknowledged) : null;
+      const nextQuota = applyAcknowledgedAnthropicWebCredits(rawQuota, effectiveAcknowledged, latestQuota ?? snapshot?.quotas ?? null);
+      const accept = fresh || Boolean(effectiveAcknowledged) || !latestQuota || quotaTimestamp(nextQuota) >= quotaTimestamp(latestQuota);
       if (accept) {
         latestQuota = nextQuota;
         latestQuotaSeq += 1;
       }
-      if (snapshot && (fresh || Boolean(acknowledged) || quotaTimestamp(nextQuota) >= quotaTimestamp(snapshot.quotas))) {
+      if (snapshot && (fresh || Boolean(effectiveAcknowledged) || quotaTimestamp(nextQuota) >= quotaTimestamp(snapshot.quotas))) {
         const version = annotationVersions.get(snapshot);
         const updated: S = { ...snapshot, quotas: nextQuota, sources: replaceQuotaSource(snapshot.sources, nextQuota) };
         if (version !== undefined) annotationVersions.set(updated, version);
+        quotaRevisions.set(updated, latestQuotaSeq);
         snapshot = updated;
         deps.onQuotaSnapshot?.(updated);
       }
@@ -772,10 +793,11 @@ export function createSnapshotCoordinator<S extends CoordinatorSnapshot>(deps: {
         : (!snapshot || now() - Date.parse(snapshot.collectedAt) >= 60_000)
           ? await refresh()
           : snapshot;
-    return { ...withCurrentAnnotations(current), refresh: getRefreshState() };
+    const resolved = withCurrentAnnotations(current);
+    return { ...resolved, quotaRevision: quotaRevisions.get(resolved) ?? 0, refresh: getRefreshState() };
   }
 
-  return { refresh, refreshQuotas, getSnapshot, getRefreshState, getQuotaRevision };
+  return { refresh, refreshQuotas, getSnapshot, getRefreshState };
 }
 
 const defaultCoordinator = createSnapshotCoordinator({
@@ -805,4 +827,3 @@ export const refresh = defaultCoordinator.refresh;
 export const refreshQuotas = defaultCoordinator.refreshQuotas;
 export const getSnapshot = defaultCoordinator.getSnapshot;
 export const getRefreshState = defaultCoordinator.getRefreshState;
-export const getQuotaRevision = defaultCoordinator.getQuotaRevision;

@@ -639,6 +639,8 @@ export type DashboardData = {
   unpricedModels: string[];
   rateCard: RateCardSummary;
   quotas: {available:boolean;sourceState?:"disabled"|"history_only"|"connected"|"degraded"|"unreachable";usage?:{generatedAt:number;providers:QuotaProvider[]};resets?:QuotaResets;history?:QuotaHistory;status?:unknown;error?:string;collectedAt:string};
+  /** Monotonic server quota revision captured with this snapshot; invalidates same-ms quota refetches. */
+  quotaRevision?: number;
   warp: WarpData;
   antigravity?: AntigravityData;
   rules: Array<{id:number;pattern:string;kind:"glob"|"regex";tag:string}>;

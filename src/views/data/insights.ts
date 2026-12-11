@@ -88,7 +88,7 @@ export const shortDate = (value: string | null) =>
 export const sessionHref = (sessionId: string) => `?view=sessions&session=${encodeURIComponent(sessionId)}`;
 
 export function useInsights(
-  scope: { days: string; dateRange: DateRange | null; providers: string[]; modelFamilies: string[]; pathTag: string; showCache: boolean; collectedAt: string; quotasCollectedAt?: string },
+  scope: { days: string; dateRange: DateRange | null; providers: string[]; modelFamilies: string[]; pathTag: string; showCache: boolean; collectedAt: string; quotasCollectedAt?: string; quotaRevision?: number },
   facets: DataFacets,
 ) {
   const [insights, setInsights] = useState<Insights | null>(null);
@@ -125,7 +125,7 @@ export function useInsights(
       .then((value) => { if (active) { setInsights(value); setError(null); } })
       .catch((reason) => { if (active) setError(reason instanceof Error ? reason.message : "Insights are unavailable"); });
     return () => { active = false; };
-  }, [query, scope.collectedAt, scope.quotasCollectedAt]);
+  }, [query, scope.collectedAt, scope.quotasCollectedAt, scope.quotaRevision]);
 
   return { insights, error };
 }

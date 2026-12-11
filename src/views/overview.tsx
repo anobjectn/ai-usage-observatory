@@ -134,6 +134,7 @@ export function Overview({
       showCache: true,
       collectedAt: data.collectedAt,
       quotasCollectedAt: data.quotas.collectedAt,
+      quotaRevision: data.quotaRevision,
     },
     { outliers: "all", finding: "all", effort: "all", findingPage: 1, policy: "capture" },
   );

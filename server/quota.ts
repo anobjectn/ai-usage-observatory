@@ -410,6 +410,10 @@ export type QuotaLifecycleMarker = {
 const lastRawHistory = new Map<RawHistoryResult["provider"], RawHistoryResult>();
 /** The last provider entry that carried a snapshot, and when this process received it. */
 const lastUsageProviders = new Map<QuotaProvider["provider"], { provider: QuotaProvider; receivedAt: number }>();
+/** Newest producer-acknowledged Claude Web credit snapshot seen by this process, stored
+ * independently of `lastUsageProviders` so repeated `/usage` outages or overlapping pre-import
+ * polls cannot erase or roll back an accepted import even when Claude Code has no usage snapshot. */
+let latestAcknowledgedAnthropicWebCredits: AnthropicWebCredits | null = null;
 
 /** Clears module-level quota caches so tests run deterministically in any order. */
 export function resetQuotaServiceStateForTests() {
@@ -417,6 +421,7 @@ export function resetQuotaServiceStateForTests() {
   inFlightQuotaCollection = null;
   lastUsageProviders.clear();
   lastRawHistory.clear();
+  latestAcknowledgedAnthropicWebCredits = null;
   historyAccumulator.dbPath = null;
   historyAccumulator.planFingerprint = null;
   historyAccumulator.state = emptyHistoryFoldState();
@@ -433,14 +438,17 @@ export function currentModelWindowIdentity(provider: QuotaProvider["provider"]):
 }
 
 /** Serves a cached reading in place of a failed one. Its age grows by the time since it was
- * received, and a failed entry from quota-service supplies the current error and attempt time. */
+ * received, and a failed entry from quota-service supplies the current error and attempt time
+ * (plus any fresher manual Claude Web credit reading). */
 function lastGoodProvider(cached: { provider: QuotaProvider; receivedAt: number }, now: number, failed?: QuotaProvider): QuotaProvider {
   const { provider } = cached;
+  const credits = newestAnthropicCredits(provider.anthropicWebCredits, failed?.anthropicWebCredits);
   return {
     ...provider,
     status: "stale",
     servingLastGood: true,
     dataAgeMs: typeof provider.dataAgeMs === "number" ? provider.dataAgeMs + (now - cached.receivedAt) : provider.dataAgeMs,
+    ...(credits ? { anthropicWebCredits: credits } : {}),
     ...(failed?.error ? { error: failed.error } : {}),
     ...(failed?.lastAttemptAt !== undefined ? { lastAttemptAt: failed.lastAttemptAt } : {}),
   };
@@ -762,71 +770,24 @@ function utcDateStringOrNull(epochMs: number | null): string | null {
   return epochMs === null ? null : new Date(epochMs).toISOString().slice(0, 10);
 }
 
-/** Extracts normalized `AnthropicWebCredits` from a successful `POST /anthropic-web-import`
- * producer response (`anthropicWebCredits` from current quota-service, or normalized from
- * `snapshot` for older producers), so the Observatory can publish the acknowledged balance
- * immediately even if the follow-up `GET /usage` read times out. */
-export function extractAcknowledgedAnthropicWebCredits(importData: unknown, now = Date.now()): AnthropicWebCredits | null {
-  if (!isPlainObject(importData)) return null;
-  const direct = importData.anthropicWebCredits;
-  if (isPlainObject(direct) && direct.source === "claude_web_manual") {
-    const updatedAt = instantOrNull(direct.updatedAt) ?? instantOrNull(direct.capturedAt) ?? now;
-    const capturedAt = instantOrNull(direct.capturedAt) ?? updatedAt;
-    const nextExpiresAt = instantOrNull(direct.nextExpiresAt);
-    const promotionalTranches = Array.isArray(direct.promotionalTranches)
-      ? direct.promotionalTranches.flatMap((item) => {
-          if (!isPlainObject(item)) return [];
-          const remainingAmount = finiteNumberOrNull(item.remainingAmount);
-          if (remainingAmount === null) return [];
-          const expiresAt = instantOrNull(item.expiresAt);
-          return [{
-            remainingAmount,
-            grantedAmount: finiteNumberOrNull(item.grantedAmount),
-            expiresAt,
-            expiresOn: typeof item.expiresOn === "string" ? item.expiresOn : utcDateStringOrNull(expiresAt),
-          }];
-        })
-      : [];
-    const rawCampaign = isPlainObject(direct.campaign) && typeof direct.campaign.id === "string" ? direct.campaign : null;
-    const campaignExpiresAt = rawCampaign ? instantOrNull(rawCampaign.expiresAt) : null;
-    const rawPurchases = isPlainObject(direct.purchases) ? direct.purchases : null;
-    return {
-      source: "claude_web_manual",
-      capturedAt,
-      updatedAt,
-      currentBalance: finiteNumberOrNull(direct.currentBalance),
-      balanceCredits: finiteNumberOrNull(direct.balanceCredits),
-      currency: typeof direct.currency === "string" && direct.currency.trim() ? direct.currency.trim().toUpperCase() : "USD",
-      autoReloadEnabled: typeof direct.autoReloadEnabled === "boolean" ? direct.autoReloadEnabled : null,
-      nextExpiresAt,
-      nextExpiresOn: typeof direct.nextExpiresOn === "string" ? direct.nextExpiresOn : utcDateStringOrNull(nextExpiresAt),
-      promotionalTranches,
-      campaign: rawCampaign
-        ? {
-            id: String(rawCampaign.id),
-            granted: typeof rawCampaign.granted === "boolean" ? rawCampaign.granted : null,
-            amount: finiteNumberOrNull(rawCampaign.amount),
-            expiresAt: campaignExpiresAt,
-            expiresOn: typeof rawCampaign.expiresOn === "string" ? rawCampaign.expiresOn : utcDateStringOrNull(campaignExpiresAt),
-          }
-        : null,
-      purchases: rawPurchases
-        ? {
-            purchasedThisMonthAmount: finiteNumberOrNull(rawPurchases.purchasedThisMonthAmount),
-            monthlyCapAmount: finiteNumberOrNull(rawPurchases.monthlyCapAmount),
-            resetsAt: instantOrNull(rawPurchases.resetsAt),
-            maxDiscountPercent: finiteNumberOrNull(rawPurchases.maxDiscountPercent),
-          }
-        : null,
-    };
-  }
-  const raw = importData.snapshot;
-  if (!isPlainObject(raw)) return null;
-  const hasKnownField = "currentBalance" in raw || "balanceCredits" in raw || "capturedAt" in raw
-    || "promotionalTranches" in raw || "campaign" in raw || "purchases" in raw;
-  if (!hasKnownField) return null;
-  const capturedAt = instantOrNull(raw.capturedAt) ?? now;
-  const updatedAt = instantOrNull(raw.updatedAt) ?? Math.max(capturedAt, now);
+function newestAnthropicCredits(
+  a: AnthropicWebCredits | null | undefined,
+  b: AnthropicWebCredits | null | undefined,
+): AnthropicWebCredits | null {
+  if (!a) return b ?? null;
+  if (!b) return a;
+  const aUpdated = typeof a.updatedAt === "number" && Number.isFinite(a.updatedAt) ? a.updatedAt : -Infinity;
+  const bUpdated = typeof b.updatedAt === "number" && Number.isFinite(b.updatedAt) ? b.updatedAt : -Infinity;
+  return bUpdated > aUpdated ? b : a;
+}
+
+function normalizeAnthropicWebCredits(
+  raw: Record<string, unknown>,
+  options: { capturedAt: number; updatedAt: number; preferProvidedExpiresOn: boolean },
+): AnthropicWebCredits {
+  const resolveExpiresOn = (provided: unknown, epochMs: number | null) =>
+    options.preferProvidedExpiresOn && typeof provided === "string" ? provided : utcDateStringOrNull(epochMs);
+  const nextExpiresAt = instantOrNull(raw.nextExpiresAt);
   const promotionalTranches = Array.isArray(raw.promotionalTranches)
     ? raw.promotionalTranches.flatMap((item) => {
         if (!isPlainObject(item)) return [];
@@ -837,24 +798,23 @@ export function extractAcknowledgedAnthropicWebCredits(importData: unknown, now 
           remainingAmount,
           grantedAmount: finiteNumberOrNull(item.grantedAmount),
           expiresAt,
-          expiresOn: utcDateStringOrNull(expiresAt),
+          expiresOn: resolveExpiresOn(item.expiresOn, expiresAt),
         }];
       })
     : [];
   const rawCampaign = isPlainObject(raw.campaign) && typeof raw.campaign.id === "string" ? raw.campaign : null;
   const campaignExpiresAt = rawCampaign ? instantOrNull(rawCampaign.expiresAt) : null;
   const rawPurchases = isPlainObject(raw.purchases) ? raw.purchases : null;
-  const nextExpiresAt = instantOrNull(raw.nextExpiresAt);
   return {
     source: "claude_web_manual",
-    capturedAt,
-    updatedAt,
+    capturedAt: options.capturedAt,
+    updatedAt: options.updatedAt,
     currentBalance: finiteNumberOrNull(raw.currentBalance),
     balanceCredits: finiteNumberOrNull(raw.balanceCredits),
     currency: typeof raw.currency === "string" && raw.currency.trim() ? raw.currency.trim().toUpperCase() : "USD",
     autoReloadEnabled: typeof raw.autoReloadEnabled === "boolean" ? raw.autoReloadEnabled : null,
     nextExpiresAt,
-    nextExpiresOn: utcDateStringOrNull(nextExpiresAt),
+    nextExpiresOn: resolveExpiresOn(raw.nextExpiresOn, nextExpiresAt),
     promotionalTranches,
     campaign: rawCampaign
       ? {
@@ -862,7 +822,7 @@ export function extractAcknowledgedAnthropicWebCredits(importData: unknown, now 
           granted: typeof rawCampaign.granted === "boolean" ? rawCampaign.granted : null,
           amount: finiteNumberOrNull(rawCampaign.amount),
           expiresAt: campaignExpiresAt,
-          expiresOn: utcDateStringOrNull(campaignExpiresAt),
+          expiresOn: resolveExpiresOn(rawCampaign.expiresOn, campaignExpiresAt),
         }
       : null,
     purchases: rawPurchases
@@ -876,18 +836,47 @@ export function extractAcknowledgedAnthropicWebCredits(importData: unknown, now 
   };
 }
 
-/** Keeps the cached last-good Anthropic provider reading in sync with a producer-acknowledged
- * Claude Web credit import so a subsequent failed `/usage` poll never reverts to the pre-import
- * balance. */
-export function rememberAnthropicWebCredits(credits: AnthropicWebCredits) {
+/** Extracts normalized `AnthropicWebCredits` from a successful `POST /anthropic-web-import`
+ * producer response (`anthropicWebCredits` from current quota-service, or normalized from
+ * `snapshot` for older producers), so the Observatory can publish the acknowledged balance
+ * immediately even if the follow-up `GET /usage` read times out. */
+export function extractAcknowledgedAnthropicWebCredits(importData: unknown, now = Date.now()): AnthropicWebCredits | null {
+  if (!isPlainObject(importData)) return null;
+  const direct = importData.anthropicWebCredits;
+  if (isPlainObject(direct) && direct.source === "claude_web_manual") {
+    const updatedAt = instantOrNull(direct.updatedAt) ?? instantOrNull(direct.capturedAt) ?? now;
+    const capturedAt = instantOrNull(direct.capturedAt) ?? updatedAt;
+    return normalizeAnthropicWebCredits(direct, { capturedAt, updatedAt, preferProvidedExpiresOn: true });
+  }
+  const raw = importData.snapshot;
+  if (!isPlainObject(raw)) return null;
+  const hasKnownField = "currentBalance" in raw || "balanceCredits" in raw || "capturedAt" in raw
+    || "promotionalTranches" in raw || "campaign" in raw || "purchases" in raw;
+  if (!hasKnownField) return null;
+  const capturedAt = instantOrNull(raw.capturedAt) ?? now;
+  const updatedAt = instantOrNull(raw.updatedAt) ?? Math.max(capturedAt, now);
+  return normalizeAnthropicWebCredits(raw, { capturedAt, updatedAt, preferProvidedExpiresOn: false });
+}
+
+/** Retains the newest producer-acknowledged Claude Web credit snapshot independently of
+ * `lastUsageProviders` and keeps any cached Anthropic provider entry in sync, so subsequent
+ * failed `/usage` polls or overlapping pre-import reads never revert or drop an accepted import. */
+export function rememberAnthropicWebCredits(credits: AnthropicWebCredits): AnthropicWebCredits {
+  if (!latestAcknowledgedAnthropicWebCredits || credits.updatedAt >= latestAcknowledgedAnthropicWebCredits.updatedAt) {
+    latestAcknowledgedAnthropicWebCredits = credits;
+  }
+  const best = latestAcknowledgedAnthropicWebCredits;
   const cached = lastUsageProviders.get("anthropic");
-  if (!cached) return;
-  const existing = cached.provider.anthropicWebCredits;
-  if (existing && existing.updatedAt > credits.updatedAt) return;
-  lastUsageProviders.set("anthropic", {
-    ...cached,
-    provider: { ...cached.provider, anthropicWebCredits: credits },
-  });
+  if (cached) {
+    const merged = newestAnthropicCredits(best, cached.provider.anthropicWebCredits);
+    if (merged && merged !== cached.provider.anthropicWebCredits) {
+      lastUsageProviders.set("anthropic", {
+        ...cached,
+        provider: { ...cached.provider, anthropicWebCredits: merged },
+      });
+    }
+  }
+  return best;
 }
 
 /** Thin proxy to quota-service's user-imported Claude Web credit endpoint.
@@ -1047,7 +1036,21 @@ async function collectQuotaOnce(options: CollectQuotaOptions = {}) {
     for (const provider of [...lastUsageProviders.keys()]) {
       if (!reported.some((entry) => entry.provider === provider)) lastUsageProviders.delete(provider);
     }
-    const providers = reported.map((provider) => {
+    const providers = reported.map((rawProvider) => {
+      let provider = rawProvider;
+      if (provider.provider === "anthropic" && latestAcknowledgedAnthropicWebCredits) {
+        const incoming = provider.anthropicWebCredits;
+        if (incoming && typeof incoming.updatedAt === "number" && Number.isFinite(incoming.updatedAt)) {
+          if (incoming.updatedAt > latestAcknowledgedAnthropicWebCredits.updatedAt) {
+            latestAcknowledgedAnthropicWebCredits = incoming;
+          } else if (incoming.updatedAt < latestAcknowledgedAnthropicWebCredits.updatedAt) {
+            // An older in-flight pre-import poll must never overwrite a newer acknowledged import.
+            provider = { ...provider, anthropicWebCredits: latestAcknowledgedAnthropicWebCredits };
+          }
+        } else if (!incoming) {
+          provider = { ...provider, anthropicWebCredits: latestAcknowledgedAnthropicWebCredits };
+        }
+      }
       if (provider.snapshot) {
         lastUsageProviders.set(provider.provider, { provider, receivedAt: now });
         return provider;
@@ -1056,8 +1059,26 @@ async function collectQuotaOnce(options: CollectQuotaOptions = {}) {
       return cached ? lastGoodProvider(cached, now, provider) : provider;
     });
     usage = { ...usage, providers };
-  } else if (lastUsageProviders.size) {
-    usage = { generatedAt: now, providers: [...lastUsageProviders.values()].map((cached) => lastGoodProvider(cached, now)) };
+  } else if (lastUsageProviders.size || latestAcknowledgedAnthropicWebCredits) {
+    const cachedProviders = [...lastUsageProviders.values()].map((cached) => lastGoodProvider(cached, now));
+    const providers = latestAcknowledgedAnthropicWebCredits
+      ? cachedProviders.some((entry) => entry.provider === "anthropic")
+        ? cachedProviders.map((entry) =>
+            entry.provider === "anthropic"
+              ? { ...entry, anthropicWebCredits: newestAnthropicCredits(entry.anthropicWebCredits, latestAcknowledgedAnthropicWebCredits) ?? undefined }
+              : entry)
+        : [
+            ...cachedProviders,
+            {
+              provider: "anthropic" as const,
+              status: "unavailable" as const,
+              source: null,
+              snapshot: null,
+              anthropicWebCredits: latestAcknowledgedAnthropicWebCredits,
+            },
+          ]
+      : cachedProviders;
+    usage = { generatedAt: now, providers };
   }
   const failures = [usageResult, resetsResult, statusResult].flatMap((result) => result.ok ? [] : [result.error]);
   const uniqueFailures = [...new Set(failures)];
@@ -1090,7 +1111,7 @@ async function collectQuotaOnce(options: CollectQuotaOptions = {}) {
         }`
     } Local usage analytics remain available. ${uniqueFailures.join("; ")}`;
   return {
-    available: (configured && successCount > 0) || history.available,
+    available: (configured && successCount > 0) || history.available || Boolean(latestAcknowledgedAnthropicWebCredits && usage),
     source: location.display,
     sourceState,
     ...(usage ? { usage } : {}),
