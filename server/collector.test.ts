@@ -996,6 +996,144 @@ describe("snapshot coordinator quota precedence and non-blocking reads", () => {
       const outageLegacyBal = (outageAfterLegacy.usage as { providers?: Array<{ provider: string; anthropicWebCredits?: { currentBalance: number | null } }> })
         ?.providers?.find((p) => p.provider === "anthropic")?.anthropicWebCredits?.currentBalance;
       expect(outageLegacyBal).toBe(20);
+
+      // (c) Legacy producer with date-only capturedAt ("2026-12-10" -> midnight) submitted after
+      //     a same-day 15:00 live reading (bal 10) + follow-up /usage timeout -> publishes bal 20
+      //     and retains bal 20 through subsequent outages.
+      resetQuotaServiceStateForTests();
+      const sameDayAfternoon = Date.parse("2026-12-10T15:00:00.000Z");
+      const sameDayMidnight = Date.parse("2026-12-10T00:00:00.000Z");
+      let legacyDateMode: "live-afternoon" | "outage" = "live-afternoon";
+      globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+        if (url.endsWith("/anthropic-web-import") && init?.method === "POST") {
+          const parsed = JSON.parse(String(init.body ?? "{}")) as { currentBalance: number; capturedAt?: string };
+          return new Response(JSON.stringify({
+            ok: true,
+            snapshot: { capturedAt: parsed.capturedAt ? Date.parse(parsed.capturedAt) : sameDayMidnight, currentBalance: parsed.currentBalance },
+          }), { status: 200, headers: { "content-type": "application/json" } });
+        }
+        if (legacyDateMode === "outage") {
+          const err = new Error("timed out");
+          err.name = "TimeoutError";
+          throw err;
+        }
+        if (url.endsWith("/usage")) {
+          return new Response(JSON.stringify({
+            generatedAt: sameDayAfternoon,
+            providers: [{
+              provider: "anthropic",
+              status: "ok",
+              snapshot: { kind: "window", fiveHour: { usedPercent: 10, resetsAt: null }, weekly: null },
+              anthropicWebCredits: {
+                source: "claude_web_manual",
+                capturedAt: sameDayAfternoon,
+                updatedAt: sameDayAfternoon,
+                currentBalance: 10,
+                balanceCredits: null,
+                currency: "USD",
+                autoReloadEnabled: false,
+                nextExpiresAt: null,
+                nextExpiresOn: null,
+                promotionalTranches: [],
+                campaign: null,
+                purchases: null,
+              },
+            }],
+          }), { status: 200, headers: { "content-type": "application/json" } });
+        }
+        return new Response(JSON.stringify({}), { status: 200, headers: { "content-type": "application/json" } });
+      }) as unknown as typeof fetch;
+
+      await routeCoord.refreshQuotas({ force: false }); // seed live bal 10 @ 15:00 UTC
+      legacyDateMode = "outage";
+      const dateOnlyImportRes = await routeHandler(new Request("http://127.0.0.1:4318/api/quotas/anthropic-web-import", {
+        method: "POST",
+        headers: { host: "127.0.0.1:4318", "content-type": "application/json" },
+        body: JSON.stringify({ currentBalance: 20, capturedAt: "2026-12-10" }),
+      }));
+      expect(dateOnlyImportRes.status).toBe(200);
+      const dateOnlyBody = await dateOnlyImportRes.json() as {
+        quotas: { usage?: { providers?: Array<{ provider: string; anthropicWebCredits?: { currentBalance: number | null } }> } };
+      };
+      expect(dateOnlyBody.quotas.usage?.providers?.find((p) => p.provider === "anthropic")?.anthropicWebCredits?.currentBalance).toBe(20);
+      const dateOnlyNextOutage = await routeCoord.refreshQuotas({ force: false });
+      const dateOnlyNextBal = (dateOnlyNextOutage.usage as { providers?: Array<{ provider: string; anthropicWebCredits?: { currentBalance: number | null } }> })
+        ?.providers?.find((p) => p.provider === "anthropic")?.anthropicWebCredits?.currentBalance;
+      expect(dateOnlyNextBal).toBe(20);
+
+      // (d) Held pre-import poll reading bal 10 @ 1000 while legacy import acknowledges bal 20
+      //     with tying capturedAt 1000, followed by /usage timeout -> overlapping poll, import
+      //     response, and next outage all return 20.
+      resetQuotaServiceStateForTests();
+      let releaseHeldResets!: () => void;
+      const heldResetsGate = new Promise<void>((resolve) => { releaseHeldResets = resolve; });
+      let tieMode: "hold-poll" | "outage" = "hold-poll";
+      globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+        if (url.endsWith("/anthropic-web-import") && init?.method === "POST") {
+          return new Response(JSON.stringify({ ok: true, snapshot: { capturedAt: 1000, currentBalance: 20 } }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          });
+        }
+        if (tieMode === "outage") {
+          const err = new Error("timed out");
+          err.name = "TimeoutError";
+          throw err;
+        }
+        if (url.endsWith("/usage")) {
+          return new Response(JSON.stringify({
+            generatedAt: 1000,
+            providers: [{
+              provider: "anthropic",
+              status: "ok",
+              snapshot: { kind: "window", fiveHour: { usedPercent: 10, resetsAt: null }, weekly: null },
+              anthropicWebCredits: {
+                source: "claude_web_manual",
+                capturedAt: 1000,
+                updatedAt: 1000,
+                currentBalance: 10,
+                balanceCredits: null,
+                currency: "USD",
+                autoReloadEnabled: false,
+                nextExpiresAt: null,
+                nextExpiresOn: null,
+                promotionalTranches: [],
+                campaign: null,
+                purchases: null,
+              },
+            }],
+          }), { status: 200, headers: { "content-type": "application/json" } });
+        }
+        if (url.endsWith("/resets")) await heldResetsGate;
+        return new Response(JSON.stringify({}), { status: 200, headers: { "content-type": "application/json" } });
+      }) as unknown as typeof fetch;
+
+      const heldPollPromise = routeCoord.refreshQuotas({ force: false });
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      tieMode = "outage";
+      const tieImportPromise = routeHandler(new Request("http://127.0.0.1:4318/api/quotas/anthropic-web-import", {
+        method: "POST",
+        headers: { host: "127.0.0.1:4318", "content-type": "application/json" },
+        body: JSON.stringify({ currentBalance: 20 }),
+      }));
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      releaseHeldResets();
+      const heldPollResult = await heldPollPromise;
+      const heldPollBal = (heldPollResult.usage as { providers?: Array<{ provider: string; anthropicWebCredits?: { currentBalance: number | null } }> })
+        ?.providers?.find((p) => p.provider === "anthropic")?.anthropicWebCredits?.currentBalance;
+      expect(heldPollBal).toBe(20);
+      const tieImportRes = await tieImportPromise;
+      expect(tieImportRes.status).toBe(200);
+      const tieImportBody = await tieImportRes.json() as {
+        quotas: { usage?: { providers?: Array<{ provider: string; anthropicWebCredits?: { currentBalance: number | null } }> } };
+      };
+      expect(tieImportBody.quotas.usage?.providers?.find((p) => p.provider === "anthropic")?.anthropicWebCredits?.currentBalance).toBe(20);
+      const tieNextOutage = await routeCoord.refreshQuotas({ force: false });
+      const tieNextBal = (tieNextOutage.usage as { providers?: Array<{ provider: string; anthropicWebCredits?: { currentBalance: number | null } }> })
+        ?.providers?.find((p) => p.provider === "anthropic")?.anthropicWebCredits?.currentBalance;
+      expect(tieNextBal).toBe(20);
     } finally {
       globalThis.fetch = originalFetch;
       resetQuotaServiceStateForTests();

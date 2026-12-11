@@ -420,7 +420,17 @@ const creditReconciledSnapshots = new WeakSet<object>();
  * when Claude Code has no usage snapshot), kept independently of `lastUsageProviders` and
  * cleared if an authoritative `/usage` response stops reporting `anthropic` or returns `null`. */
 let latestAnthropicWebCredits: { credits: AnthropicWebCredits; authoritative: boolean } | null = null;
-let anthropicCreditsMutationSeq = 0;
+/** Bumped on every accepted import acknowledgment so an in-flight `collectQuotaOnce()` knows a
+ * concurrent import arrived while `fetchAll()` was running. */
+let anthropicCreditsAckSeq = 0;
+/** Bumped whenever `latestAnthropicWebCredits` advances to a newer producer reading or an
+ * accepted import, so an import handler can tell whether any newer observation intervened
+ * between starting a legacy import and receiving its snapshot-only acknowledgment. */
+let anthropicCreditsStateSeq = 0;
+
+export function currentAnthropicCreditsSeq(): number {
+  return anthropicCreditsStateSeq;
+}
 
 export function wasCreditReconciled(quota: { usage?: unknown }): boolean {
   return creditReconciledSnapshots.has(quota)
@@ -434,7 +444,8 @@ export function resetQuotaServiceStateForTests() {
   lastUsageProviders.clear();
   lastRawHistory.clear();
   latestAnthropicWebCredits = null;
-  anthropicCreditsMutationSeq = 0;
+  anthropicCreditsAckSeq = 0;
+  anthropicCreditsStateSeq = 0;
   historyAccumulator.dbPath = null;
   historyAccumulator.planFingerprint = null;
   historyAccumulator.state = emptyHistoryFoldState();
@@ -904,22 +915,27 @@ function syncCachedAnthropicCredits(credits: AnthropicWebCredits | null) {
 
 /** Retains the newest producer-acknowledged Claude Web credit snapshot independently of
  * `lastUsageProviders` and keeps any cached Anthropic provider entry in sync, so subsequent
- * failed `/usage` polls or overlapping pre-import reads never revert or drop an accepted import. */
-export function rememberAnthropicWebCredits(credits: AnthropicWebCredits): AnthropicWebCredits {
+ * failed `/usage` polls or overlapping pre-import reads never revert or drop an accepted import.
+ * When `expectedSeq` matches `currentAnthropicCreditsSeq()` (captured when the import started),
+ * a legacy snapshot-only ack is accepted regardless of its user-entered `capturedAt` date. */
+export function rememberAnthropicWebCredits(
+  credits: AnthropicWebCredits,
+  options?: { expectedSeq?: number },
+): AnthropicWebCredits {
   const authoritative = !provisionalAnthropicCredits.has(credits);
   const current = latestAnthropicWebCredits;
-  // An authoritative ack replaces any provisional ack or any strictly older authoritative ack.
-  // A provisional legacy ack (no producer updatedAt) replaces an older/same-ms pre-import reading
-  // (capturedAt >= current.updatedAt) until the post-import live `/usage` supersedes it.
+  const noInterveningObservation = options?.expectedSeq !== undefined && options.expectedSeq === anthropicCreditsStateSeq;
   const shouldReplace = !current
     || (authoritative
       ? (!current.authoritative || credits.updatedAt > current.credits.updatedAt)
-      : (current.authoritative
-        ? credits.capturedAt >= current.credits.updatedAt
-        : credits.updatedAt >= current.credits.updatedAt));
+      : (noInterveningObservation
+        || (current.authoritative
+          ? credits.capturedAt >= current.credits.updatedAt
+          : credits.updatedAt >= current.credits.updatedAt)));
   if (shouldReplace) {
     latestAnthropicWebCredits = { credits, authoritative };
-    anthropicCreditsMutationSeq += 1;
+    anthropicCreditsAckSeq += 1;
+    anthropicCreditsStateSeq += 1;
     syncCachedAnthropicCredits(credits);
   }
   return latestAnthropicWebCredits!.credits;
@@ -1066,9 +1082,9 @@ async function collectQuotaOnce(options: CollectQuotaOptions = {}) {
     return politeGets();
   };
 
-  // `collectQuota()` serializes every `collectQuotaOnce()` execution, so `anthropicCreditsMutationSeq`
+  // `collectQuota()` serializes every `collectQuotaOnce()` execution, so `anthropicCreditsAckSeq`
   // can advance during `fetchAll()` only when a concurrent `rememberAnthropicWebCredits()` arrives.
-  const creditsMutationSeqAtStart = anthropicCreditsMutationSeq;
+  const creditsAckSeqAtStart = anthropicCreditsAckSeq;
   const [usageResult, resetsResult, statusResult] = await fetchAll();
   // Read local SQLite history after the producer answers so observations and
   // reaches written during POST /refresh appear in the same dashboard snapshot.
@@ -1085,10 +1101,13 @@ async function collectQuotaOnce(options: CollectQuotaOptions = {}) {
     for (const provider of [...lastUsageProviders.keys()]) {
       if (!reported.some((entry) => entry.provider === provider)) lastUsageProviders.delete(provider);
     }
-    const noConcurrentImport = anthropicCreditsMutationSeq === creditsMutationSeqAtStart;
+    const noConcurrentImport = anthropicCreditsAckSeq === creditsAckSeqAtStart;
     const reportsAnthropic = reported.some((entry) => entry.provider === "anthropic");
     if (!reportsAnthropic && noConcurrentImport) {
-      latestAnthropicWebCredits = null;
+      if (latestAnthropicWebCredits !== null) {
+        latestAnthropicWebCredits = null;
+        anthropicCreditsStateSeq += 1;
+      }
     }
     const providers = reported.map((rawProvider) => {
       let provider = rawProvider;
@@ -1101,17 +1120,20 @@ async function collectQuotaOnce(options: CollectQuotaOptions = {}) {
         if (current) {
           if (!current.authoritative) {
             // Provisional legacy acknowledgment: a post-ack live `/usage` supersedes it
-            // unconditionally (including clearing `lastUsageProviders` before `lastGoodProvider`).
+            // unconditionally; a pre-import poll that overlapped the ack must preserve it.
             if (noConcurrentImport) {
               const nextCredits = incomingAuthoritative && incoming ? incoming : null;
               latestAnthropicWebCredits = nextCredits ? { credits: nextCredits, authoritative: true } : null;
+              anthropicCreditsStateSeq += 1;
               syncCachedAnthropicCredits(nextCredits);
-            } else if (!incomingAuthoritative || (incoming && incoming.updatedAt < current.credits.updatedAt)) {
+            } else {
               provider = { ...provider, anthropicWebCredits: current.credits };
             }
           } else if (incomingAuthoritative && incoming) {
             if (incoming.updatedAt >= current.credits.updatedAt) {
+              const advanced = incoming.updatedAt > current.credits.updatedAt;
               latestAnthropicWebCredits = { credits: incoming, authoritative: true };
+              if (advanced) anthropicCreditsStateSeq += 1;
               syncCachedAnthropicCredits(incoming);
             } else {
               // An older in-flight pre-import poll must never overwrite a newer acknowledged import.
@@ -1121,6 +1143,7 @@ async function collectQuotaOnce(options: CollectQuotaOptions = {}) {
             // Healthy producer explicitly cleared manual credits (e.g., switched DB); honor null
             // while keeping cached quota windows intact.
             latestAnthropicWebCredits = null;
+            anthropicCreditsStateSeq += 1;
             syncCachedAnthropicCredits(null);
           } else if (!incoming) {
             provider = { ...provider, anthropicWebCredits: current.credits };
@@ -1129,6 +1152,7 @@ async function collectQuotaOnce(options: CollectQuotaOptions = {}) {
           // Record authoritative live credits even when Claude Code has no usage snapshot so a
           // delayed older import acknowledgment cannot roll them back on a later outage.
           latestAnthropicWebCredits = { credits: incoming, authoritative: true };
+          anthropicCreditsStateSeq += 1;
         }
       }
       if (provider.snapshot) {
@@ -1141,12 +1165,17 @@ async function collectQuotaOnce(options: CollectQuotaOptions = {}) {
     usage = { ...usage, providers };
   } else if (lastUsageProviders.size || latestAnthropicWebCredits) {
     const cachedProviders = [...lastUsageProviders.values()].map((cached) => lastGoodProvider(cached, now));
-    const remembered = latestAnthropicWebCredits?.credits ?? null;
+    const remembered = latestAnthropicWebCredits;
     const providers = remembered
       ? cachedProviders.some((entry) => entry.provider === "anthropic")
         ? cachedProviders.map((entry) =>
             entry.provider === "anthropic"
-              ? { ...entry, anthropicWebCredits: newestAnthropicCredits(remembered, entry.anthropicWebCredits) ?? undefined }
+              ? {
+                  ...entry,
+                  anthropicWebCredits: !remembered.authoritative
+                    ? remembered.credits
+                    : (newestAnthropicCredits(remembered.credits, entry.anthropicWebCredits) ?? undefined),
+                }
               : entry)
         : [
             ...cachedProviders,
@@ -1155,7 +1184,7 @@ async function collectQuotaOnce(options: CollectQuotaOptions = {}) {
               status: "unavailable" as const,
               source: null,
               snapshot: null,
-              anthropicWebCredits: remembered,
+              anthropicWebCredits: remembered.credits,
             },
           ]
       : cachedProviders;

@@ -398,6 +398,9 @@ export type RefreshQuotasOptions = CollectQuotaOptions & {
   /** Producer-acknowledged Claude Web credits from a successful `POST /anthropic-web-import`,
    * overlaid if the follow-up `GET /usage` read fails, times out, or returns older credits. */
   acknowledgedAnthropicWebCredits?: AnthropicWebCredits | null;
+  /** Credit-cache sequence captured when the import started, so a legacy date-only import is
+   * retained through a follow-up outage when no newer observation intervened. */
+  acknowledgedAtSeq?: number;
 };
 
 type BuildSnapshotDeps = {
@@ -695,7 +698,10 @@ export function createSnapshotCoordinator<S extends CoordinatorSnapshot>(deps: {
     const force = options.force !== false;
     const fresh = options.fresh === true;
     const acknowledged = options.acknowledgedAnthropicWebCredits
-      ? rememberAnthropicWebCredits(options.acknowledgedAnthropicWebCredits)
+      ? rememberAnthropicWebCredits(
+          options.acknowledgedAnthropicWebCredits,
+          options.acknowledgedAtSeq !== undefined ? { expectedSeq: options.acknowledgedAtSeq } : undefined,
+        )
       : null;
     if (force && !fresh && !acknowledged && inFlightForcedQuota) return inFlightForcedQuota;
     const run = deps.collectQuota({ force, fresh }).then((rawQuota) => {

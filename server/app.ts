@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
 import { getSnapshot, refresh, refreshQuotas, syncLatestAntigravityEffort } from "./collector";
 import { buildInsights, resolveScope } from "./insights";
-import { dailyHeadroomQuotaSeries, extractAcknowledgedAnthropicWebCredits, importAnthropicWebCredits } from "./quota";
+import { currentAnthropicCreditsSeq, dailyHeadroomQuotaSeries, extractAcknowledgedAnthropicWebCredits, importAnthropicWebCredits } from "./quota";
 import { getSessionDetail } from "./session-detail";
 import { getSessionQuotaContext } from "./session-quota-context";
 import { collectAllowanceComparisonReport } from "./quota-comparisons";
@@ -166,6 +166,7 @@ async function api(request: Request, url: URL, services: Services) {
   }
   if (request.method === "POST" && path === "/api/quotas/anthropic-web-import") {
     const payload = await readBody(request, objectBody);
+    const acknowledgedAtSeq = currentAnthropicCreditsSeq();
     let result: Awaited<ReturnType<typeof importAnthropicWebCredits>>;
     try { result = await importAnthropicWebCredits(payload); }
     catch (error) { return errorResponse(error, 502); }
@@ -180,7 +181,7 @@ async function api(request: Request, url: URL, services: Services) {
     const quotas = await services.refreshQuotas({
       force: false,
       fresh: true,
-      ...(acknowledgedAnthropicWebCredits ? { acknowledgedAnthropicWebCredits } : {}),
+      ...(acknowledgedAnthropicWebCredits ? { acknowledgedAnthropicWebCredits, acknowledgedAtSeq } : {}),
     });
     return json({ ok: true, import: result.data, quotas });
   }
