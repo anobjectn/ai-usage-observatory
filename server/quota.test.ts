@@ -1019,12 +1019,19 @@ describe("forced quota refresh and serialized collection", () => {
     expect(legacy).toMatchObject({
       source: "claude_web_manual",
       capturedAt: 1796959000000,
-      updatedAt: 1796959005000,
+      updatedAt: 1796959000000,
       currentBalance: 7.25,
       currency: "EUR",
       nextExpiresOn: "2026-09-19",
       promotionalTranches: [{ remainingAmount: 3, grantedAmount: null, expiresAt: Date.UTC(2026, 8, 19), expiresOn: "2026-09-19" }],
     });
+
+    // Out-of-range expiry from an older producer degrades cleanly to null instead of throwing.
+    const outOfRange = extractAcknowledgedAnthropicWebCredits({
+      ok: true,
+      snapshot: { capturedAt: 1796959000000, currentBalance: 5, nextExpiresAt: 1e16 },
+    });
+    expect(outOfRange).toMatchObject({ currentBalance: 5, nextExpiresAt: null, nextExpiresOn: null });
 
     expect(extractAcknowledgedAnthropicWebCredits({ ok: true, snapshot: { balance: 2 } })).toBeNull();
   });
@@ -1104,5 +1111,78 @@ describe("forced quota refresh and serialized collection", () => {
     expect(bal1).toBe(2);
     expect(bal2).toBe(2);
     expect(timeout2.available).toBe(true);
+
+    // Case 3: When live /usage stops reporting anthropic, a later outage must NOT resurrect it.
+    resetQuotaServiceStateForTests();
+    failAll = false;
+    let omitAnthropic = false;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (failAll) {
+        const err = new Error("timed out");
+        err.name = "TimeoutError";
+        throw err;
+      }
+      if (url.endsWith("/usage")) {
+        return new Response(JSON.stringify({
+          generatedAt: 3000,
+          providers: omitAnthropic
+            ? [{ provider: "codex", status: "ok", snapshot: { kind: "window", fiveHour: { usedPercent: 5, resetsAt: null }, weekly: null } }]
+            : [
+                { provider: "codex", status: "ok", snapshot: { kind: "window", fiveHour: { usedPercent: 5, resetsAt: null }, weekly: null } },
+                { provider: "anthropic", status: "ok", snapshot: null, anthropicWebCredits: mkCredits(3, 3000) },
+              ],
+        }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      return new Response(JSON.stringify({}), { status: 200, headers: { "content-type": "application/json" } });
+    }) as unknown as typeof fetch;
+
+    // Seed authoritative live balance 3 with snapshot: null (no prior ack!).
+    await collectQuota();
+    // Delayed older ack (balance 2, updatedAt 2000) arrives during an outage; two timeouts stay at 3.
+    failAll = true;
+    rememberAnthropicWebCredits(mkCredits(2, 2000));
+    const afterDelayed1 = await collectQuota();
+    const afterDelayed2 = await collectQuota();
+    const readAnthropicBal = (res: Awaited<ReturnType<typeof collectQuota>>) =>
+      (res.usage as { providers?: Array<{ provider: string; anthropicWebCredits?: { currentBalance: number | null } }> } | undefined)
+        ?.providers?.find((p) => p.provider === "anthropic")?.anthropicWebCredits?.currentBalance;
+    expect(readAnthropicBal(afterDelayed1)).toBe(3);
+    expect(readAnthropicBal(afterDelayed2)).toBe(3);
+
+    // Producer stops reporting anthropic; subsequent outage must NOT synthesize anthropic back.
+    failAll = false;
+    omitAnthropic = true;
+    const withoutAnthropic = await collectQuota();
+    expect((withoutAnthropic.usage as { providers?: Array<{ provider: string }> })?.providers?.map((p) => p.provider)).toEqual(["codex"]);
+    failAll = true;
+    const outageAfterRemoval = await collectQuota();
+    expect((outageAfterRemoval.usage as { providers?: Array<{ provider: string }> })?.providers?.map((p) => p.provider)).toEqual(["codex"]);
+
+    // Case 4: Delayed legacy snapshot-only acknowledgment (captured at T=1000, received at T+100)
+    // must NOT override a live /usage response with authoritative updatedAt T+50 (balance 20).
+    resetQuotaServiceStateForTests();
+    const legacyAck = extractAcknowledgedAnthropicWebCredits(
+      { ok: true, snapshot: { capturedAt: 1000, currentBalance: 10 } },
+      1100,
+    )!;
+    rememberAnthropicWebCredits(legacyAck);
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/usage")) {
+        return new Response(JSON.stringify({
+          generatedAt: 1050,
+          providers: [{
+            provider: "anthropic",
+            status: "ok",
+            snapshot: { kind: "window", fiveHour: { usedPercent: 10, resetsAt: null }, weekly: null },
+            anthropicWebCredits: mkCredits(20, 1050),
+          }],
+        }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      return new Response(JSON.stringify({}), { status: 200, headers: { "content-type": "application/json" } });
+    }) as unknown as typeof fetch;
+    const liveAfterLegacy = await collectQuota();
+    expect(readAnthropicBal(liveAfterLegacy)).toBe(20);
   });
 });

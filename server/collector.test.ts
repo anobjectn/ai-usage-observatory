@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { buildSnapshot, createSnapshotCoordinator } from "./collector";
 import type { collectQuota } from "./quota";
 import { db, emptyAnnotation, setVerdict } from "./store";
+import { dashboardFixture } from "../tests/fixtures/dashboard";
 
 type QuotaResult = Awaited<ReturnType<typeof collectQuota>>;
 
@@ -23,15 +24,18 @@ function makeQuota(collectedAt: string, sourceState: QuotaResult["sourceState"] 
 }
 
 function makeSnapshot(collectedAt: string, quota: QuotaResult) {
+  const base = dashboardFixture();
   return {
+    ...base,
     collectedAt,
+    timeZone: "UTC",
     quotas: quota,
     sources: [
       { name: "ccusage", status: "healthy" as const, detail: "ok", kind: "local analytics" },
       { name: "quota-service", status: quota.sourceState === "connected" ? "healthy" as const : "degraded" as const, detail: quota.sourceState, kind: "provider quota" },
     ],
     sessions: [
-      { sessionId: "collector-fixture-session", annotation: emptyAnnotation() },
+      { ...base.sessions[0]!, sessionId: "collector-fixture-session", annotation: emptyAnnotation() },
     ],
   };
 }
@@ -801,14 +805,14 @@ describe("snapshot coordinator quota precedence and non-blocking reads", () => {
         ?.providers?.find((p) => p.provider === "anthropic")?.anthropicWebCredits?.currentBalance;
       expect(delayedBal).toBe(3);
 
-      // Overlapping same-ms GET: a dashboard GET that captures snapshot revision N before
+      // Overlapping same-ms GET: a dashboard or insights GET that captures snapshot revision N before
       // revision N+1 commits must attach revision N's ETag (so revalidation returns 200, never 304).
       let releaseSlowGet!: () => void;
       const slowGetGate = new Promise<void>((resolve) => { releaseSlowGet = resolve; });
       const gatedHandler = createRequestHandler({
         getSnapshot: (async (options?: { allowCached?: boolean; allowCachedDuringRefresh?: boolean }) => {
           const snap = await coord.getSnapshot(options);
-          if (options?.allowCached) await slowGetGate;
+          if (options?.allowCached || options?.allowCachedDuringRefresh) await slowGetGate;
           return snap;
         }) as unknown as typeof import("./collector").getSnapshot,
         refresh: coord.refresh as unknown as typeof import("./collector").refresh,
@@ -817,8 +821,11 @@ describe("snapshot coordinator quota precedence and non-blocking reads", () => {
       const overlappingGet = gatedHandler(new Request("http://127.0.0.1:4318/api/dashboard?cached=1", {
         headers: { host: "127.0.0.1:4318" },
       }));
+      const overlappingInsights = gatedHandler(new Request("http://127.0.0.1:4318/api/insights", {
+        headers: { host: "127.0.0.1:4318" },
+      }));
       await new Promise((resolve) => setTimeout(resolve, 10));
-      // Commit balance 4 in the exact same millisecond while overlappingGet is still awaiting.
+      // Commit balance 4 in the exact same millisecond while both GETs are still awaiting.
       await gatedHandler(new Request("http://127.0.0.1:4318/api/quotas/anthropic-web-import", {
         method: "POST",
         headers: { host: "127.0.0.1:4318", "content-type": "application/json" },
@@ -827,6 +834,8 @@ describe("snapshot coordinator quota precedence and non-blocking reads", () => {
       releaseSlowGet();
       const staleBodyRes = await overlappingGet;
       const staleBodyEtag = staleBodyRes.headers.get("ETag")!;
+      const staleInsightsRes = await overlappingInsights;
+      const staleInsightsEtag = staleInsightsRes.headers.get("ETag")!;
       const staleBody = await staleBodyRes.json() as {
         quotaRevision?: number;
         quotas: { usage?: { providers?: Array<{ provider: string; anthropicWebCredits?: { currentBalance: number | null } }> } };
@@ -844,6 +853,12 @@ describe("snapshot coordinator quota precedence and non-blocking reads", () => {
       };
       expect(revalidatedBody.quotaRevision).toBeGreaterThan(staleBody.quotaRevision ?? 0);
       expect(revalidatedBody.quotas.usage?.providers?.find((p) => p.provider === "anthropic")?.anthropicWebCredits?.currentBalance).toBe(4);
+      // Same-ms /api/insights revalidation using the overlapping ETag must also return 200 with a new ETag.
+      const revalidatedInsights = await handler(new Request("http://127.0.0.1:4318/api/insights", {
+        headers: { host: "127.0.0.1:4318", "if-none-match": staleInsightsEtag },
+      }));
+      expect(revalidatedInsights.status).toBe(200);
+      expect(revalidatedInsights.headers.get("ETag")).not.toBe(staleInsightsEtag);
 
       // Cold-start tie-break: if a cold build's own quota reading finishes strictly newer than
       // an earlier in-flight refreshQuotas commit, the build keeps its strictly newer reading.

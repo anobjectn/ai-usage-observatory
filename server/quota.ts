@@ -410,10 +410,14 @@ export type QuotaLifecycleMarker = {
 const lastRawHistory = new Map<RawHistoryResult["provider"], RawHistoryResult>();
 /** The last provider entry that carried a snapshot, and when this process received it. */
 const lastUsageProviders = new Map<QuotaProvider["provider"], { provider: QuotaProvider; receivedAt: number }>();
-/** Newest producer-acknowledged Claude Web credit snapshot seen by this process, stored
- * independently of `lastUsageProviders` so repeated `/usage` outages or overlapping pre-import
- * polls cannot erase or roll back an accepted import even when Claude Code has no usage snapshot. */
-let latestAcknowledgedAnthropicWebCredits: AnthropicWebCredits | null = null;
+/** Marks legacy snapshot-only acknowledgments whose `updatedAt` was synthesized locally (no
+ * producer `updatedAt`), so any authoritative producer reading supersedes them. */
+const provisionalAnthropicCredits = new WeakSet<AnthropicWebCredits>();
+/** Newest Claude Web credit observation (from producer acknowledgments or live `/usage`, even
+ * when Claude Code has no usage snapshot), kept independently of `lastUsageProviders` and
+ * cleared if an authoritative `/usage` response stops reporting `anthropic`. */
+let latestAnthropicWebCredits: { credits: AnthropicWebCredits; authoritative: boolean } | null = null;
+let anthropicCreditsMutationSeq = 0;
 
 /** Clears module-level quota caches so tests run deterministically in any order. */
 export function resetQuotaServiceStateForTests() {
@@ -421,7 +425,8 @@ export function resetQuotaServiceStateForTests() {
   inFlightQuotaCollection = null;
   lastUsageProviders.clear();
   lastRawHistory.clear();
-  latestAcknowledgedAnthropicWebCredits = null;
+  latestAnthropicWebCredits = null;
+  anthropicCreditsMutationSeq = 0;
   historyAccumulator.dbPath = null;
   historyAccumulator.planFingerprint = null;
   historyAccumulator.state = emptyHistoryFoldState();
@@ -762,15 +767,27 @@ export async function collectQuotaLifecycleMarkers(from: number, to: number): Pr
   }
 }
 
+const MAX_DATE_MS = 8_640_000_000_000_000;
+
 function finiteNumberOrNull(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
-function utcDateStringOrNull(epochMs: number | null): string | null {
-  return epochMs === null ? null : new Date(epochMs).toISOString().slice(0, 10);
+function validDateEpochOrNull(value: unknown): number | null {
+  const epoch = instantOrNull(value);
+  return epoch !== null && Math.abs(epoch) <= MAX_DATE_MS ? epoch : null;
 }
 
-function newestAnthropicCredits(
+function utcDateStringOrNull(epochMs: number | null): string | null {
+  if (epochMs === null || !Number.isFinite(epochMs) || Math.abs(epochMs) > MAX_DATE_MS) return null;
+  const date = new Date(epochMs);
+  return Number.isNaN(date.getTime()) ? null : date.toISOString().slice(0, 10);
+}
+
+/** Picks the newer Claude Web credit observation by finite `updatedAt` (on ties, an
+ * authoritative producer-timestamped reading beats a provisional legacy acknowledgment;
+ * otherwise ties prefer the first argument). */
+export function newestAnthropicCredits(
   a: AnthropicWebCredits | null | undefined,
   b: AnthropicWebCredits | null | undefined,
 ): AnthropicWebCredits | null {
@@ -778,7 +795,11 @@ function newestAnthropicCredits(
   if (!b) return a;
   const aUpdated = typeof a.updatedAt === "number" && Number.isFinite(a.updatedAt) ? a.updatedAt : -Infinity;
   const bUpdated = typeof b.updatedAt === "number" && Number.isFinite(b.updatedAt) ? b.updatedAt : -Infinity;
-  return bUpdated > aUpdated ? b : a;
+  if (aUpdated !== bUpdated) return bUpdated > aUpdated ? b : a;
+  const aAuth = !provisionalAnthropicCredits.has(a);
+  const bAuth = !provisionalAnthropicCredits.has(b);
+  if (aAuth !== bAuth) return aAuth ? a : b;
+  return a;
 }
 
 function normalizeAnthropicWebCredits(
@@ -787,13 +808,13 @@ function normalizeAnthropicWebCredits(
 ): AnthropicWebCredits {
   const resolveExpiresOn = (provided: unknown, epochMs: number | null) =>
     options.preferProvidedExpiresOn && typeof provided === "string" ? provided : utcDateStringOrNull(epochMs);
-  const nextExpiresAt = instantOrNull(raw.nextExpiresAt);
+  const nextExpiresAt = validDateEpochOrNull(raw.nextExpiresAt);
   const promotionalTranches = Array.isArray(raw.promotionalTranches)
     ? raw.promotionalTranches.flatMap((item) => {
         if (!isPlainObject(item)) return [];
         const remainingAmount = finiteNumberOrNull(item.remainingAmount);
         if (remainingAmount === null) return [];
-        const expiresAt = instantOrNull(item.expiresAt);
+        const expiresAt = validDateEpochOrNull(item.expiresAt);
         return [{
           remainingAmount,
           grantedAmount: finiteNumberOrNull(item.grantedAmount),
@@ -803,7 +824,7 @@ function normalizeAnthropicWebCredits(
       })
     : [];
   const rawCampaign = isPlainObject(raw.campaign) && typeof raw.campaign.id === "string" ? raw.campaign : null;
-  const campaignExpiresAt = rawCampaign ? instantOrNull(rawCampaign.expiresAt) : null;
+  const campaignExpiresAt = rawCampaign ? validDateEpochOrNull(rawCampaign.expiresAt) : null;
   const rawPurchases = isPlainObject(raw.purchases) ? raw.purchases : null;
   return {
     source: "claude_web_manual",
@@ -829,7 +850,7 @@ function normalizeAnthropicWebCredits(
       ? {
           purchasedThisMonthAmount: finiteNumberOrNull(rawPurchases.purchasedThisMonthAmount),
           monthlyCapAmount: finiteNumberOrNull(rawPurchases.monthlyCapAmount),
-          resetsAt: instantOrNull(rawPurchases.resetsAt),
+          resetsAt: validDateEpochOrNull(rawPurchases.resetsAt),
           maxDiscountPercent: finiteNumberOrNull(rawPurchases.maxDiscountPercent),
         }
       : null,
@@ -844,28 +865,40 @@ export function extractAcknowledgedAnthropicWebCredits(importData: unknown, now 
   if (!isPlainObject(importData)) return null;
   const direct = importData.anthropicWebCredits;
   if (isPlainObject(direct) && direct.source === "claude_web_manual") {
-    const updatedAt = instantOrNull(direct.updatedAt) ?? instantOrNull(direct.capturedAt) ?? now;
-    const capturedAt = instantOrNull(direct.capturedAt) ?? updatedAt;
-    return normalizeAnthropicWebCredits(direct, { capturedAt, updatedAt, preferProvidedExpiresOn: true });
+    const producerUpdatedAt = validDateEpochOrNull(direct.updatedAt);
+    const updatedAt = producerUpdatedAt ?? validDateEpochOrNull(direct.capturedAt) ?? now;
+    const capturedAt = validDateEpochOrNull(direct.capturedAt) ?? updatedAt;
+    const normalized = normalizeAnthropicWebCredits(direct, { capturedAt, updatedAt, preferProvidedExpiresOn: true });
+    if (producerUpdatedAt === null) provisionalAnthropicCredits.add(normalized);
+    return normalized;
   }
   const raw = importData.snapshot;
   if (!isPlainObject(raw)) return null;
   const hasKnownField = "currentBalance" in raw || "balanceCredits" in raw || "capturedAt" in raw
     || "promotionalTranches" in raw || "campaign" in raw || "purchases" in raw;
   if (!hasKnownField) return null;
-  const capturedAt = instantOrNull(raw.capturedAt) ?? now;
-  const updatedAt = instantOrNull(raw.updatedAt) ?? Math.max(capturedAt, now);
-  return normalizeAnthropicWebCredits(raw, { capturedAt, updatedAt, preferProvidedExpiresOn: false });
+  const capturedAt = validDateEpochOrNull(raw.capturedAt) ?? now;
+  const producerUpdatedAt = validDateEpochOrNull(raw.updatedAt);
+  const updatedAt = producerUpdatedAt ?? capturedAt;
+  const normalized = normalizeAnthropicWebCredits(raw, { capturedAt, updatedAt, preferProvidedExpiresOn: false });
+  if (producerUpdatedAt === null) provisionalAnthropicCredits.add(normalized);
+  return normalized;
 }
 
 /** Retains the newest producer-acknowledged Claude Web credit snapshot independently of
  * `lastUsageProviders` and keeps any cached Anthropic provider entry in sync, so subsequent
  * failed `/usage` polls or overlapping pre-import reads never revert or drop an accepted import. */
 export function rememberAnthropicWebCredits(credits: AnthropicWebCredits): AnthropicWebCredits {
-  if (!latestAcknowledgedAnthropicWebCredits || credits.updatedAt >= latestAcknowledgedAnthropicWebCredits.updatedAt) {
-    latestAcknowledgedAnthropicWebCredits = credits;
+  const authoritative = !provisionalAnthropicCredits.has(credits);
+  const current = latestAnthropicWebCredits;
+  const shouldReplace = !current
+    || credits.updatedAt > current.credits.updatedAt
+    || (credits.updatedAt === current.credits.updatedAt && authoritative && !current.authoritative);
+  if (shouldReplace) {
+    latestAnthropicWebCredits = { credits, authoritative };
+    anthropicCreditsMutationSeq += 1;
   }
-  const best = latestAcknowledgedAnthropicWebCredits;
+  const best = latestAnthropicWebCredits!.credits;
   const cached = lastUsageProviders.get("anthropic");
   if (cached) {
     const merged = newestAnthropicCredits(best, cached.provider.anthropicWebCredits);
@@ -1020,6 +1053,7 @@ async function collectQuotaOnce(options: CollectQuotaOptions = {}) {
     return politeGets();
   };
 
+  const creditsMutationSeqAtStart = anthropicCreditsMutationSeq;
   const [usageResult, resetsResult, statusResult] = await fetchAll();
   // Read local SQLite history after the producer answers so observations and
   // reaches written during POST /refresh appear in the same dashboard snapshot.
@@ -1036,19 +1070,42 @@ async function collectQuotaOnce(options: CollectQuotaOptions = {}) {
     for (const provider of [...lastUsageProviders.keys()]) {
       if (!reported.some((entry) => entry.provider === provider)) lastUsageProviders.delete(provider);
     }
+    const reportsAnthropic = reported.some((entry) => entry.provider === "anthropic");
+    if (!reportsAnthropic && anthropicCreditsMutationSeq === creditsMutationSeqAtStart) {
+      latestAnthropicWebCredits = null;
+    }
     const providers = reported.map((rawProvider) => {
       let provider = rawProvider;
-      if (provider.provider === "anthropic" && latestAcknowledgedAnthropicWebCredits) {
+      if (provider.provider === "anthropic") {
         const incoming = provider.anthropicWebCredits;
-        if (incoming && typeof incoming.updatedAt === "number" && Number.isFinite(incoming.updatedAt)) {
-          if (incoming.updatedAt > latestAcknowledgedAnthropicWebCredits.updatedAt) {
-            latestAcknowledgedAnthropicWebCredits = incoming;
-          } else if (incoming.updatedAt < latestAcknowledgedAnthropicWebCredits.updatedAt) {
-            // An older in-flight pre-import poll must never overwrite a newer acknowledged import.
-            provider = { ...provider, anthropicWebCredits: latestAcknowledgedAnthropicWebCredits };
+        const incomingAuthoritative = Boolean(
+          incoming && typeof incoming.updatedAt === "number" && Number.isFinite(incoming.updatedAt),
+        );
+        const current = latestAnthropicWebCredits;
+        if (current) {
+          if (!current.authoritative) {
+            // Provisional legacy acknowledgment: a live /usage started after the ack supersedes it.
+            if (anthropicCreditsMutationSeq === creditsMutationSeqAtStart) {
+              latestAnthropicWebCredits = incomingAuthoritative && incoming
+                ? { credits: incoming, authoritative: true }
+                : null;
+            } else if (!incomingAuthoritative) {
+              provider = { ...provider, anthropicWebCredits: current.credits };
+            }
+          } else if (incomingAuthoritative && incoming) {
+            if (incoming.updatedAt >= current.credits.updatedAt) {
+              latestAnthropicWebCredits = { credits: incoming, authoritative: true };
+            } else {
+              // An older in-flight pre-import poll must never overwrite a newer acknowledged import.
+              provider = { ...provider, anthropicWebCredits: current.credits };
+            }
+          } else if (!incoming) {
+            provider = { ...provider, anthropicWebCredits: current.credits };
           }
-        } else if (!incoming) {
-          provider = { ...provider, anthropicWebCredits: latestAcknowledgedAnthropicWebCredits };
+        } else if (incomingAuthoritative && incoming) {
+          // Record authoritative live credits even when Claude Code has no usage snapshot so a
+          // delayed older import acknowledgment cannot roll them back on a later outage.
+          latestAnthropicWebCredits = { credits: incoming, authoritative: true };
         }
       }
       if (provider.snapshot) {
@@ -1059,13 +1116,14 @@ async function collectQuotaOnce(options: CollectQuotaOptions = {}) {
       return cached ? lastGoodProvider(cached, now, provider) : provider;
     });
     usage = { ...usage, providers };
-  } else if (lastUsageProviders.size || latestAcknowledgedAnthropicWebCredits) {
+  } else if (lastUsageProviders.size || latestAnthropicWebCredits) {
     const cachedProviders = [...lastUsageProviders.values()].map((cached) => lastGoodProvider(cached, now));
-    const providers = latestAcknowledgedAnthropicWebCredits
+    const remembered = latestAnthropicWebCredits?.credits ?? null;
+    const providers = remembered
       ? cachedProviders.some((entry) => entry.provider === "anthropic")
         ? cachedProviders.map((entry) =>
             entry.provider === "anthropic"
-              ? { ...entry, anthropicWebCredits: newestAnthropicCredits(entry.anthropicWebCredits, latestAcknowledgedAnthropicWebCredits) ?? undefined }
+              ? { ...entry, anthropicWebCredits: newestAnthropicCredits(remembered, entry.anthropicWebCredits) ?? undefined }
               : entry)
         : [
             ...cachedProviders,
@@ -1074,7 +1132,7 @@ async function collectQuotaOnce(options: CollectQuotaOptions = {}) {
               status: "unavailable" as const,
               source: null,
               snapshot: null,
-              anthropicWebCredits: latestAcknowledgedAnthropicWebCredits,
+              anthropicWebCredits: remembered,
             },
           ]
       : cachedProviders;
@@ -1111,7 +1169,7 @@ async function collectQuotaOnce(options: CollectQuotaOptions = {}) {
         }`
     } Local usage analytics remain available. ${uniqueFailures.join("; ")}`;
   return {
-    available: (configured && successCount > 0) || history.available || Boolean(latestAcknowledgedAnthropicWebCredits && usage),
+    available: (configured && successCount > 0) || history.available || Boolean(latestAnthropicWebCredits && usage),
     source: location.display,
     sourceState,
     ...(usage ? { usage } : {}),

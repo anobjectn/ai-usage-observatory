@@ -5,7 +5,7 @@ import { addOneHourWrites, type AnthropicWebCredits, type AntigravityData, type 
 import { collectCcusage } from "./ccusage";
 import { serverPort } from "./server-port";
 import { ensureUpstream, upstreamHealth } from "./ccusage-upstream";
-import { collectQuota, rememberAnthropicWebCredits, type CollectQuotaOptions } from "./quota";
+import { collectQuota, newestAnthropicCredits, rememberAnthropicWebCredits, type CollectQuotaOptions } from "./quota";
 import { getPathIndex, indexSessionPaths, pathTagsForCwd, type PathIndexResult } from "./path-indexer";
 import { collectWarp } from "./warp";
 import { antigravitySessionId, collectAntigravity, type AntigravityCollection, type AntigravityConversation } from "./antigravity";
@@ -542,17 +542,6 @@ function quotaTimestamp(quota: Snapshot["quotas"]): number {
 
 type QuotaUsagePayload = { generatedAt?: number; providers?: QuotaProvider[] };
 
-function pickNewerCredits(
-  a: AnthropicWebCredits | null | undefined,
-  b: AnthropicWebCredits | null | undefined,
-): AnthropicWebCredits | null {
-  if (!a) return b ?? null;
-  if (!b) return a;
-  const aUpdated = typeof a.updatedAt === "number" && Number.isFinite(a.updatedAt) ? a.updatedAt : -Infinity;
-  const bUpdated = typeof b.updatedAt === "number" && Number.isFinite(b.updatedAt) ? b.updatedAt : -Infinity;
-  return bUpdated > aUpdated ? b : a;
-}
-
 function applyAcknowledgedAnthropicWebCredits(
   nextQuota: QuotaSnapshot,
   acknowledged: AnthropicWebCredits | null | undefined,
@@ -569,8 +558,8 @@ function applyAcknowledgedAnthropicWebCredits(
   // Select the newest manual credit observation by producer `updatedAt` independently of
   // `servingLastGood` (which describes quota windows, not manual credits), so a delayed older
   // import acknowledgment can never roll back a newer confirmed balance.
-  const best = pickNewerCredits(
-    pickNewerCredits(acknowledged, existingAnthropic?.anthropicWebCredits),
+  const best = newestAnthropicCredits(
+    newestAnthropicCredits(acknowledged, existingAnthropic?.anthropicWebCredits),
     fallbackAnthropic?.anthropicWebCredits,
   );
   if (!best) return nextQuota;
