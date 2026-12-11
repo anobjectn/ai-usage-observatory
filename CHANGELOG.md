@@ -5,6 +5,50 @@ All notable changes to AI Usage Observatory are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.42.0] - 2026-12-11
+
+### Added
+
+- Add two-phase manual Refresh that runs `POST /api/quotas/refresh` alongside a
+  warm `POST /api/refresh?skipQuotas=1`, updating quota dials and analytics
+  independently without blocking the Refresh button on slow quota providers.
+- Use local loopback `POST /refresh` (`x-quota-refresh: 1`) for forced quota
+  refreshes with automatic fallback to polite `GET`s on older or custom local
+  adapters.
+- Surface actionable Antigravity sign-in and re-authentication notices open
+  above the quota buckets when local discovery reports an explicit sign-out or
+  auth failure, while keeping transient wait notices folded.
+
+### Changed
+
+- Return `204 No Content` from `POST /api/refresh` and `POST /api/quotas/refresh`
+  so refreshes share one ordered `GET /api/dashboard` read path without
+  serializing un-slimmed POST bodies.
+- Publish Claude Web credit imports directly through `refreshQuotas({ force: false, fresh: true })`
+  independently of full analytics builds, including on cold start and during
+  analytics outages, and overlay producer-acknowledged credits if a follow-up
+  `GET /usage` times out.
+- Reconcile quota-dependent advice on late quota commits and expose a
+  snapshot-bound `quotaRevision` on dashboard snapshots so `/api/dashboard`,
+  `/api/insights`, and client insights refetches invalidate cleanly even across
+  same-millisecond quota commits.
+
+### Fixed
+
+- Serialize `indexSessionPaths()` and settle all parallel `buildSnapshot()`
+  branches with `Promise.allSettled` so a sibling failure never releases the
+  single-flight build lock while path indexing is still writing or pruning
+  `session_paths`.
+- Preserve caller-allocated read sequence numbers across `readDashboard()`,
+  queue path-rule mutation refreshes arriving mid-refresh, and prevent late
+  quota commits from clearing standing full-refresh error banners.
+- Keep remembered Claude Web credits consistent across overlapping pre-import
+  polls, repeated outages without a Claude Code usage snapshot, explicit
+  `null` credit clears, provider removal, legacy snapshot-only acknowledgments,
+  and extended-year or out-of-range expiry timestamps.
+- Raise `Bun.serve({ idleTimeout: 70 })` to stay above the 60 s `ccusage`
+  collection ceiling.
+
 ## [1.41.0] - 2026-12-04
 
 ### Added
@@ -1286,6 +1330,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - Correct path- and date-filtered totals, session extraction, navigation and
   modal behavior, project controls, and accessibility focus states.
 
+[1.42.0]: https://github.com/anobjectn/ai-usage-observatory/compare/v1.41.0...v1.42.0
 [1.17.0]: https://github.com/anobjectn/ai-usage-observatory/compare/v1.16.2...v1.17.0
 [1.16.2]: https://github.com/anobjectn/ai-usage-observatory/compare/v1.16.1...v1.16.2
 [1.16.1]: https://github.com/anobjectn/ai-usage-observatory/compare/v1.16.0...v1.16.1
