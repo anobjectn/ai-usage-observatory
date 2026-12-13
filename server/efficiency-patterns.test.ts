@@ -65,6 +65,17 @@ describe("recurring input", () => {
     expect(check(group("demo", 3))?.checkpoint).toBe(false);
   });
 
+  test("event count and per-event boundaries use medians of individual sessions", () => {
+    const rows = group("demo", 4, 10, 25_000, 50_000);
+    const result = (counts: number[]) => efficiencyPatterns(rows, prices,
+      new Map(rows.map((r, i) => [r.sessionId, counts[i] ?? 2]))).patterns[0].input!;
+    expect(result([4, 4, 4, 4]).checkpoint).toBe(true);
+    expect(result([3, 3, 5, 5])).toMatchObject({
+      checkpoint: false, workflow: { high: { events: 4 }, rest: { events: 2, perEvent: 12_500 } },
+    });
+    expect(result([3, 3, 5, 5]).workflow!.high.perEvent).toBeGreaterThan(12_500);
+  });
+
   test("missing observations, larger input per event and Codex never imply a longer workflow", () => {
     const partial = new Map(events);
     partial.delete("demo9");

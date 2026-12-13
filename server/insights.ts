@@ -2,6 +2,7 @@ import { comparisonDirectory, efficiencyPatterns } from "./efficiency-patterns";
 import type { DashboardData, Session } from "../src/types";
 import { providerFromAgent } from "../src/provider";
 import { familyToken } from "../src/agent-filter";
+import { hasUnpricedModel } from "../src/model-aggregation";
 import { familyOf } from "../src/model-family";
 import { dateKeyInTimeZone, systemTimeZone } from "../src/reporting-time";
 import { shiftDateKey, validDateKey } from "../src/time-range";
@@ -533,7 +534,7 @@ export function buildInsights(data: DashboardData, scope: AnalysisScope) {
           // Compare against the same cohort the detector used, cache mode included, so the
           // displayed multiple is the basis of the flag rather than a looser lookalike.
           const cohortMedian = median(marked.filter((other) => other.provider === row.provider && other.family === row.family && other.cacheReadTokens > 0 === row.cacheReadTokens > 0).map((other) => other.processed));
-          return { sessionId: row.sessionId, provider: row.provider, agent: row.agent, date: row.date, project: row.project, model: row.dominantModel, family: row.family, reasons: row.outlierReasons, processed: row.processed, input: row.inputTokens, output: row.outputTokens, cacheRead: row.cacheReadTokens, cacheCreation: row.cacheCreationTokens, cost: row.totalCost, cohortMedian: Math.round(cohortMedian), timesCohortMedian: ratio(row.processed, cohortMedian) };
+          return { sessionId: row.sessionId, provider: row.provider, agent: row.agent, date: row.date, project: row.project, model: row.dominantModel, family: row.family, reasons: row.outlierReasons, processed: row.processed, input: row.inputTokens, output: row.outputTokens, cacheRead: row.cacheReadTokens, cacheCreation: row.cacheCreationTokens, cost: row.totalCost > 0 && !hasUnpricedModel(row, data.unpricedModels) ? row.totalCost : null, cohortMedian: Math.round(cohortMedian), timesCohortMedian: ratio(row.processed, cohortMedian) };
         })
         .sort((a, b) => b.processed - a.processed),
     },

@@ -36,6 +36,8 @@ export function EfficiencyFindings({
         <p>
           These observations use whole sessions, including cache activity, in groups of at least
           five sessions per provider and model family. Select a rule to see its criteria.
+          {" "}Compare <a className="text-link" href="#model-breakdown">models</a> or{" "}
+          <a className="text-link" href="#effort-analysis">model × effort</a> before changing defaults.
         </p>
       </header>
 

@@ -129,6 +129,16 @@ describe("efficiency findings", () => {
     expect(insights.efficiency.groups.some((group) => group.findings.some((finding) => finding.ruleId === "cold-cache"))).toBe(false);
   });
 
+  test("outlier selection precedes grouping and a partial model price stays unknown", () => {
+    const rows = Array.from({ length: 10 }, (_, i) =>
+      session("outlier-" + i, "claude", "claude-example", { outputTokens: i === 9 ? 1_000_000 : 1_000 + i }));
+    const snapshot = { ...dashboard(rows), unpricedModels: ["claude-example"] };
+    const result = buildInsights(snapshot, resolveScope(new URLSearchParams("outliers=only")));
+    expect(result.outliers.sessions).toMatchObject([{ sessionId: "outlier-9", cost: null }]);
+    expect(result.efficiency.recurring.coverage.small.sessions).toBe(1);
+    expect(buildInsights(snapshot, resolveScope(new URLSearchParams("outliers=typical"))).facets.sessionsShown).toBe(9);
+  });
+
   test("the finding facet narrows the list without changing the measurements", () => {
     const rows = [...baseline, session("long", "claude", "claude-opus-5", { cacheCreationTokens: 600_000, cacheReadTokens: 30_000_000 })];
     const all = buildInsights(dashboard(rows), resolveScope(new URLSearchParams()));

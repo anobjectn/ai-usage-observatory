@@ -59,7 +59,7 @@ export function InferenceVolume({ insights }: { insights: Insights }) {
         </div>
         <div>
           <span>API-equivalent</span>
-          <b>${volume.cost.toFixed(2)}</b>
+          <b>{volume.cost > 0 ? `$${volume.cost.toFixed(2)}` : "N/A"}</b>
           <small>estimated pay-as-you-go cost for priced models</small>
         </div>
       </div>
@@ -105,7 +105,7 @@ export function InferenceVolume({ insights }: { insights: Insights }) {
 export function ModelBreakdown({ insights }: { insights: Insights }) {
   const { models } = insights.volume;
   return (
-    <article className="measure-panel measure-panel--wide">
+    <article className="measure-panel measure-panel--wide" id="model-breakdown" tabIndex={-1}>
       <header>
         <Boxes />
         <div>

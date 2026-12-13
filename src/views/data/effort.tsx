@@ -102,12 +102,12 @@ export function useReasoningEffort({
   const digest = useEffortSessions(scope);
   useEffortRefreshOnIndexChange(statusRequest.data?.indexVersion, [board.load, digest.load, projectEvidence.load]);
 
-  const decoded = useMemo(() => decodeEffortDigest(digest.data), [digest.data]);
+  const status = statusRequest.data ?? board.data?.status ?? null;
+  const decoded = useMemo(() => decodeEffortDigest(status?.enabled === false ? null : digest.data), [digest.data, status?.enabled]);
   const filters = useMemo(
     () => inheritedFilters({ days, dateRange, agentSummary, pathTag, facets }),
     [days, dateRange, agentSummary, pathTag, facets],
   );
-  const status = statusRequest.data ?? board.data?.status ?? null;
   const [busy, setBusy] = useState<"toggle" | "delete" | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -141,7 +141,7 @@ export function useReasoningEffort({
     }
   };
 
-  return { status, board, filters, projectRows: projectEvidence.data?.rows ?? null, decoded, busy, actionError, toggle, remove, project, setProject, pathTag };
+  return { status, board, filters, projectRows: status?.enabled === false ? null : projectEvidence.data?.rows ?? null, decoded, busy, actionError, toggle, remove, project, setProject, pathTag };
 }
 
 const compactNumber = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
@@ -230,7 +230,7 @@ export function ReasoningEffortAnalysis({
 }) {
   const { status, board, filters, project, setProject } = effort;
   const [sort, setSort] = useState<{ key: SortKey; direction: "asc" | "desc" }>({ key: "tokens", direction: "desc" });
-  const data = board.data;
+  const data = status?.enabled === false ? null : board.data;
   const rows = useMemo(() => {
     const ordered = [...(data?.rows ?? [])].sort((a, b) => sortValue(a, sort.key) - sortValue(b, sort.key));
     return sort.direction === "desc" ? ordered.reverse() : ordered;
@@ -249,7 +249,7 @@ export function ReasoningEffortAnalysis({
     : "No model × effort evidence has been recorded yet.";
 
   return (
-    <section className="panel effort-analysis">
+    <section className="panel effort-analysis" id="effort-analysis" tabIndex={-1}>
       <div className="panel-heading">
         <div>
           <span className="overline">MODEL × EFFORT EVIDENCE</span>

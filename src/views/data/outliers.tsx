@@ -97,7 +97,7 @@ export function OutlierSessions({ insights, onOpenSession }: { insights: Insight
                 </div>
                 <div>
                   <dt>API-equivalent</dt>
-                  <dd>${row.cost.toFixed(2)}</dd>
+                  <dd>{row.cost === null ? "Unpriced" : `$${row.cost.toFixed(2)}`}</dd>
                 </div>
               </dl>
             </li>

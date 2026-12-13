@@ -29,7 +29,7 @@ export type ModelRow = {
 export type OutlierRow = {
   sessionId: string; provider: Provider; agent: string; date: string | null; project: string; model: string; family: string;
   reasons: string[]; processed: number; input: number; output: number; cacheRead: number; cacheCreation: number;
-  cost: number; cohortMedian: number; timesCohortMedian: number | null;
+  cost: number | null; cohortMedian: number; timesCohortMedian: number | null;
 };
 export type FindingRow = {
   ruleId: string; severity: "notice" | "opportunity" | "urgent"; sessionId: string; provider: Provider; agent: string;
