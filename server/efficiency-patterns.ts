@@ -34,9 +34,10 @@ function median(rows: Row[], value: (row: Row) => number) {
 
 /** Lexical only. Never touch the filesystem or expose a full directory as a label. */
 export function comparisonDirectory(cwd: string | null) {
+  // Whitespace can be part of a valid directory name. Keep it in the comparison key.
   if (!cwd?.trim()) return "";
   const path = posix.normalize(cwd.replaceAll("\\", "/")).replace(/\/+$/, "");
-  return path === "." || path === ".." || /^[a-z]:$/i.test(path) ? "" : path;
+  return !path || path === "." || path === ".." || path.startsWith("../") || /^[a-z]:$/i.test(path) ? "" : path;
 }
 
 function recent(a: Row, b: Row) {

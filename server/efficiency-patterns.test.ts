@@ -137,6 +137,30 @@ describe("recurring input", () => {
     expect(report.patterns[0]).toMatchObject({ automation: true, project: "task", sessions: 10 });
     expect(JSON.stringify(report)).not.toContain("private");
     expect(efficiencyPatterns(rows.map((row, i) => i % 2 ? row : { ...row, cwd: "C:/private/2026-07-02/task-2" }), prices, events).count).toBe(0);
+    expect(efficiencyPatterns(rows.map((row, i) => ({ ...row, cwd: i % 2 ? "/work/repo " : "/work/repo" })), prices, events).count).toBe(0);
+    expect(efficiencyPatterns(rows.map(row => ({ ...row, cwd: "../../" })), prices, events).coverage.missing.sessions).toBe(10);
+  });
+
+  test("example activity units match the provider and singular counts", () => {
+    const claudeRows = group();
+    const claudeCounts = new Map(claudeRows.map((row, i) => [row.sessionId, i < 4 ? 12 : 1]));
+    const claudeHtml = renderToStaticMarkup(createElement(RecurringPatterns, {
+      report: efficiencyPatterns(claudeRows, prices, claudeCounts),
+      data, range: null, target: null, onOpenSession: () => {}, onRated: () => {},
+    }));
+    expect(claudeHtml).toContain("12 events");
+    expect(claudeHtml).toContain("1 event<");
+    expect(claudeHtml).not.toContain("1 events");
+
+    const antigravityRows = group().map(row => ({ ...row, agent: "antigravity", provider: "antigravity" as const }));
+    const antigravityHtml = renderToStaticMarkup(createElement(RecurringPatterns, {
+      report: efficiencyPatterns(antigravityRows, prices, claudeCounts),
+      data, range: null, target: null, onOpenSession: () => {}, onRated: () => {},
+    }));
+    expect(antigravityHtml).toContain("12 calls");
+    expect(antigravityHtml).toContain("1 call<");
+    expect(antigravityHtml).not.toContain("12 events");
+    expect(antigravityHtml).not.toContain("1 events");
   });
 
   test("checkpoint ties use the stable key regardless of cost eligibility", () => {

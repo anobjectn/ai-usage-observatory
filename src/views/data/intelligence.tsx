@@ -136,6 +136,7 @@ export function UsageIntelligence({
         updating={updatingPolicy}
         profiles={insights.profiles}
         modelEffort={modelEffort.data}
+        effortStatus={effort.status}
         policy={facets.policy}
         onPolicyChange={(policy) => onFacets({ policy })}
       />

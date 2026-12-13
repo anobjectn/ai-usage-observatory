@@ -56,6 +56,6 @@ profile="$(mktemp -d "$PWD/node_modules/test-profile.XXXXXX")"
   --disable-sync --disable-extensions --user-data-dir="$profile" "$url"
 ```
 
-Installation, typecheck and production build passed. The focused suite passed 270 tests, including the replay with 38 assertions. The full suite passed 981 tests with no failures and one opt-in launcher end-to-end test skipped. Both Slopalytics and AI Charts allowed framing.
+At the initial pilot revision (`153cbb9`), installation, typecheck and production build passed. The focused suite passed 270 tests, including the replay with 38 assertions. The full suite passed 981 tests with no failures and one opt-in launcher end-to-end test skipped. Both Slopalytics and AI Charts allowed framing.
 
 At 1440 × 1000, all 52 browser checks passed on the baseline and the pilot. The comparison flow covers keyboard focus, a 310-pixel card, back navigation, global filters, allowance policy, paging, ratings, quota overlap, stale links and index changes. At Chrome's default headless size, 48 passed and four failed on both versions. The same Quick Quota resize grip and three update popover checks failed on focus, log tail and overlay visibility. The Efficiency Signal check passed at both sizes.

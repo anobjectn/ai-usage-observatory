@@ -22,8 +22,9 @@ function SessionLink({ id, onOpenSession, label }: Pick<Actions, "onOpenSession"
   );
 }
 
-function Examples({ examples, sessions, collectedAt, onOpenSession, onRated }: Actions & {
+function Examples({ examples, provider, sessions, collectedAt, onOpenSession, onRated }: Actions & {
   examples: PatternExample[];
+  provider: PatternReport["patterns"][number]["provider"];
   sessions: Map<string, Session>;
   collectedAt: string;
 }) {
@@ -47,7 +48,9 @@ function Examples({ examples, sessions, collectedAt, onOpenSession, onRated }: A
               : (index ? "Other project" : "This folder")}</strong> · <time>{example.day}</time>
             <p>{compactTokens.format(example.input)} input · {compactTokens.format(example.output)} output
               {example.share !== undefined && <> · {percent(example.share, 1)} of cost for input</>}
-              {example.events !== null && <> · {example.events} events</>}</p>
+              {example.events !== null && <> · {example.events} {provider === "anthropic"
+                ? (example.events === 1 ? "event" : "events")
+                : (example.events === 1 ? "call" : "calls")}</>}</p>
             <div className="pattern-actions">
               <SessionLink id={example.id} label="Open session" onOpenSession={onOpenSession} />
               {session && <SessionVerdictControl sessionId={example.id} verdict={session.annotation.verdict} onChange={onRated} />}
@@ -145,7 +148,7 @@ export function RecurringPatterns({ report, data, onOpenSession, onRated, onWide
               {" "}These are estimated pay-as-you-go amounts. Your bill and quota may differ.
               Less output or fewer cached reads can increase this share.
             </p>}
-            {examples && <Examples examples={examples} sessions={sessions} collectedAt={data.collectedAt}
+            {examples && <Examples examples={examples} provider={pattern.provider} sessions={sessions} collectedAt={data.collectedAt}
               onOpenSession={onOpenSession} onRated={onRated} />}
           </article>
         );

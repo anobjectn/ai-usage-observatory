@@ -263,6 +263,22 @@ describe("Antigravity effort on the allowance card and the board", () => {
     expect(markup).toContain("Antigravity recorded effort distribution: High 100%");
   });
 
+  test("allowance cards hide stale derived effort immediately when indexing is disabled", async () => {
+    const { AllowanceProfiles } = await import("./views/data/profiles");
+    const disabled = { ...status, enabled: false, phase: "disabled" as const, quality: "stale" as const };
+    const markup = renderToStaticMarkup(createElement(AllowanceProfiles, {
+      updating: false,
+      profiles: [{ id: "allowance-capture-antigravity", policy: "capture", score: null, band: null, confidence: "low", explanation: "", rubricVersion: "1", components: [] }],
+      modelEffort: { group: "model", rows: [{ key: "gemini-4-neon", label: "gemini-4-neon", summary }], total: summary, status },
+      effortStatus: disabled,
+      policy: "capture",
+      onPolicyChange: () => {},
+    }));
+    expect(markup).toContain("Enable transcript-derived effort indexing in Data.");
+    expect(markup).not.toContain("Antigravity recorded effort distribution");
+    expect(markup).not.toContain("TOP MODEL");
+  });
+
   test("a comparable combo whose led sessions are unpriced shows its cost as withheld, not $0.00", async () => {
     const { MedianCostCell } = await import("./views/data/effort");
     const row: EffortComboBoardRow = {

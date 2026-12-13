@@ -139,6 +139,21 @@ describe("efficiency findings", () => {
     expect(buildInsights(snapshot, resolveScope(new URLSearchParams("outliers=typical"))).facets.sessionsShown).toBe(9);
   });
 
+  test("findings and outliers keep pathTag fallback when cwd is absent without leaking Windows paths", () => {
+    const rows = Array.from({ length: 10 }, (_, i) => ({
+      ...session("proj-" + i, "claude", "claude-example", { outputTokens: i === 9 ? 1_000_000 : 1_000 + i }),
+      cwd: i === 9 ? null : "C:\\private\\repo",
+      pathTags: i === 9 ? ["work"] : [],
+    }));
+    const result = buildInsights(dashboard(rows), resolveScope(new URLSearchParams("range=all")));
+    expect(result.outliers.sessions).toMatchObject([{ sessionId: "proj-9", project: "work" }]);
+    expect(result.efficiency.recurring.coverage.missing.sessions).toBe(1);
+    expect(JSON.stringify(result)).not.toContain("private");
+    rows[9]!.pathTags = ["/private/repo"];
+    const hidden = buildInsights(dashboard(rows), resolveScope(new URLSearchParams("range=all")));
+    expect(hidden.outliers.sessions[0]?.project).toBe("unknown");
+  });
+
   test("the finding facet narrows the list without changing the measurements", () => {
     const rows = [...baseline, session("long", "claude", "claude-opus-5", { cacheCreationTokens: 600_000, cacheReadTokens: 30_000_000 })];
     const all = buildInsights(dashboard(rows), resolveScope(new URLSearchParams()));

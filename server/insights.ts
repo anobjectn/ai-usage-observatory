@@ -117,7 +117,8 @@ function ratio(numerator: number, denominator: number) {
   return denominator > 0 ? numerator / denominator : null;
 }
 function projectOf(row: Session) {
-  return comparisonDirectory(row.cwd).split("/").at(-1) || "unknown";
+  const tag = row.pathTags[0];
+  return comparisonDirectory(row.cwd).split("/").at(-1) || (tag && !/[/\\]/.test(tag) ? tag : "unknown");
 }
 function compactTokens(value: number) {
   if (value >= 1e6) return `${(value / 1e6).toFixed(1)}M`;
