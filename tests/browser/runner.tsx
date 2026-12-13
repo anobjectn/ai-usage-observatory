@@ -1065,6 +1065,39 @@ await test("calendar drafts survive a refresh, apply once, and return to rolling
   }
 });
 
+await test("quota info fades out beside its trigger without jumping to the viewport origin", async () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const fixtureRoot = createRoot(host);
+  try {
+    fixtureRoot.render(<QuotaDials quotas={antigravityQuotaFixture()} timeZone="UTC" />);
+    const selector = ".quota-glance__provider.antigravity .chart-tooltip__info";
+    await waitFor(() => !!host.querySelector(selector), "Missing quota info trigger");
+    const trigger = host.querySelector<HTMLButtonElement>(selector)!;
+    const popover = document.getElementById(trigger.getAttribute("aria-describedby")!)!.parentElement!;
+    trigger.scrollIntoView({ block: "center", behavior: "instant" });
+    const visible = () => popover.classList.contains("is-visible");
+    trigger.dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
+    await waitFor(visible, "Hover did not show quota info");
+    const checkDismissal = async (dismiss: () => void) => {
+      const { left, top } = popover.style;
+      assert(parseFloat(left) > 0 && parseFloat(top) > 0, "Popover opened at the origin");
+      dismiss();
+      await waitFor(() => !visible(), "Popover did not dismiss");
+      assert(popover.style.left === left && popover.style.top === top, "Popover moved while fading out");
+      assert(getComputedStyle(popover).pointerEvents === "none", "Closing popover still intercepted the pointer");
+      await waitFor(() => getComputedStyle(popover).visibility === "hidden", "Popover stayed visible after dismissal");
+    };
+    await checkDismissal(() => trigger.dispatchEvent(new PointerEvent("pointerout", { bubbles: true })));
+    trigger.focus({ preventScroll: true });
+    await waitFor(visible, "Keyboard focus did not reopen quota info");
+    await checkDismissal(() => popover.querySelector<HTMLButtonElement>(".chart-tooltip__context-close")!.click());
+  } finally {
+    fixtureRoot.unmount();
+    host.remove();
+  }
+});
+
 await test("the Antigravity quota card reads at desktop and narrow widths, and is absent when not reported", async () => {
   for (const width of [1280, 375]) {
     localStorage.removeItem("usage-observatory:quota-details-open");

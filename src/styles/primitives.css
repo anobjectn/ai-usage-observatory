@@ -1086,13 +1086,14 @@ td>small {
   letter-spacing: 0;
   text-align: left;
   white-space: normal;
-  pointer-events: auto;
+  pointer-events: none;
   opacity: 0;
   visibility: hidden;
   transform: translateY(-3px);
   transition: opacity var(--duration-speedy) ease,transform var(--duration-speedy) ease,visibility var(--duration-speedy) ease;
 }
 .chart-tooltip__context-popover.is-visible {
+  pointer-events: auto;
   opacity: 1;
   visibility: visible;
   transform: none;

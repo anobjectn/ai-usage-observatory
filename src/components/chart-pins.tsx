@@ -809,8 +809,9 @@ export function ChartTooltipContext({
   const showPopover = () => setPopoverOpen(true);
   const hidePopover = () => {
     cancelPointerDismiss();
+    // Keep the last coordinates through the fade. Resetting them here moves
+    // the still-visible portal to the viewport origin before opacity reaches zero.
     setPopoverOpen(false);
-    setPopoverPosition(null);
   };
   const schedulePointerDismiss = () => {
     cancelPointerDismiss();
@@ -891,7 +892,7 @@ export function ChartTooltipContext({
         ? createPortal(
             <div
               ref={popoverRef}
-              className={`chart-tooltip__context-popover${popoverPosition ? " is-visible" : ""}`}
+              className={`chart-tooltip__context-popover${popoverOpen && popoverPosition ? " is-visible" : ""}`}
               data-placement={popoverPosition?.placement ?? "right"}
               role="dialog"
               aria-label={infoLabel}
@@ -903,7 +904,6 @@ export function ChartTooltipContext({
               style={{
                 left: popoverPosition?.left ?? 0,
                 top: popoverPosition?.top ?? 0,
-                visibility: popoverPosition ? "visible" : "hidden",
               }}
             >
               <span id={descriptionId}>{description}</span>
