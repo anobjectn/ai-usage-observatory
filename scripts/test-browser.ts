@@ -26,8 +26,9 @@ const { calculateSessionQuotaContext } = await import("../server/session-quota-c
 // Use the real insights and annotation routes against the isolated index.
 let comparisonSeeded = false;
 function seedComparison() {
-  comparisonSeeded = true;
   setEffortEnabled(true);
+  if (comparisonSeeded) return;
+  comparisonSeeded = true;
   const model = "claude-example";
   const days = fixtureDays(6).slice(0, 3);
   const cwd = "/fixture/comparison";

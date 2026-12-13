@@ -26,7 +26,7 @@ import type { DataFacets } from "./insights";
 import { dateRangeLabel, type DateRange } from "../../time-range";
 
 /** Reads the Model × effort facet the way its select labels it. */
-function effortFacetLabel(value: string) {
+export function effortFacetLabel(value: string) {
   const combo = parseComboFacet(value);
   if (combo) return comboLabel(combo);
   if (value.startsWith("value:")) return `${effortLabel(value.slice("value:".length))} effort`;

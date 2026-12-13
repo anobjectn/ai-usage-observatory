@@ -1285,6 +1285,9 @@ await test("efficiency signal opens a focused comparison and preserves filters",
   const previousUrl = location.href;
   const appRoot = createRoot(rootElement);
   await state("efficiency");
+  await state("efficiency"); // Reloading the fixture must not insert duplicate sessions.
+  let holdFilter: Promise<void> | undefined;
+  let releaseFilter!: () => void;
   let overviewRequests = 0;
   let failStatus = false;
   let quotaRequests = 0;
@@ -1297,6 +1300,7 @@ await test("efficiency signal opens a focused comparison and preserves filters",
       quotaRequests++;
       if (failQuota) return new Response(null, { status: 503 });
     }
+    if (holdFilter && String(input).startsWith("/api/insights?")) await holdFilter;
     const response = await originalFetch(input, init);
     if (String(input).startsWith("/api/insights?") && !location.search.includes("view=")) {
       overviewRequests++;
@@ -1363,12 +1367,31 @@ await test("efficiency signal opens a focused comparison and preserves filters",
     failQuota = true;
     click(".pattern-examples summary");
     await waitFor(() => document.querySelector(".pattern-examples")?.textContent?.includes("No reliable movement") === true, "Failed quota request kept loading");
+    const selector = () => document.querySelector<HTMLSelectElement>(".data-facets select")!;
+    holdFilter = new Promise(resolve => { releaseFilter = resolve; });
+    selector().focus();
+    selector().value = "value:high";
+    selector().dispatchEvent(new Event("change", { bubbles: true }));
+    await waitFor(() => Boolean(document.querySelector('.data-facets[aria-busy="true"]')), "Filter did not enter loading state");
+    assert(!document.querySelector(".data-facets__lead b, .finding-summary, .measure-grid, .pattern"), "Stale data shown during filter change");
+    releaseFilter();
+    holdFilter = undefined;
+    await waitFor(() => document.querySelector(".patterns")?.textContent?.includes("current session type") === true, "Effort filter did not apply");
+    assert(Boolean(document.querySelector(".pattern")), "The high-effort comparison was lost");
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    assert(document.activeElement === selector(), "Comparison took focus away from the effort control");
+    await state("disable-effort");
+    click('.data-facets [aria-label="Session type"] button:nth-child(2)');
+    await waitFor(() => Boolean(document.querySelector("#patterns button")) && selector().disabled, "Disabled index left an active effort filter");
+    assert(selector().value === "value:high", "Disabled effort lost its active selection");
+    assert(!document.querySelector(".pattern"), "Unfiltered evidence appeared under the selected effort");
+    click("#patterns button");
+    await waitFor(() => selector().value === "all" && Boolean(document.querySelector(".pattern")), "Clearing effort did not restore comparisons");
     history.replaceState({}, "", "?view=sources&range=3" + target);
     window.dispatchEvent(new PopStateEvent("popstate"));
     await waitFor(() => Boolean(document.querySelector(".patterns [role=status]")), "Stale pattern did not fall back");
     assert(!document.querySelector(".pattern"), "Old evidence survived a range change");
     failStatus = false;
-    await state("disable-effort");
     history.replaceState({}, "", "?range=7");
     window.dispatchEvent(new PopStateEvent("popstate"));
     await waitFor(() => inspectionOnly && Boolean(document.querySelector(".recent-panel")), "No inspection-only response on Overview");

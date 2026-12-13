@@ -241,9 +241,12 @@ export function efficiencyPatterns(sessions: Source[], prices: Prices, events: R
     costGap(b) - costGap(a) || a.id.localeCompare(b.id));
   const patterns = candidates.slice(0, 6);
   // A cost-only comparison needs peers outside its project. Narrowing to that project to
-  // find it would erase the baseline, so leave room for one in the bounded list.
+  // find it would erase the baseline, so reserve a slot for the largest cost gap.
   if (!patterns.some(pattern => pattern.cost)) {
-    const cost = candidates.find(pattern => pattern.cost);
+    let cost: (typeof candidates)[number] | undefined;
+    for (const candidate of candidates) {
+      if (candidate.cost && (!cost || costGap(candidate) > costGap(cost))) cost = candidate;
+    }
     if (cost) patterns[patterns.length - 1] = cost;
   }
   return { coverage, count: candidates.length, patterns };

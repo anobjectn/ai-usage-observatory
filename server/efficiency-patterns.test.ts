@@ -6,6 +6,8 @@ import { RecurringPatterns } from "../src/views/data/recurring";
 import { dashboardFixture } from "../tests/fixtures/dashboard";
 import { efficiencyPatterns } from "./efficiency-patterns";
 import { buildInsights, resolveScope } from "./insights";
+import { setEffortEnabled } from "./effort-store";
+import { db } from "./store";
 
 const data = dashboardFixture();
 const family = "claude-example";
@@ -97,6 +99,24 @@ describe("recurring input", () => {
     expect(result.patterns[0].project).toBe("demo");
   });
 
+  test("disabled indexing never presents unrestricted sessions as effort matches", () => {
+    const snapshot = { ...data, ...prices, sessions: group() };
+    const report = (effort: string) => buildInsights(snapshot, resolveScope(new URLSearchParams({ range: "all", effort })));
+    db.run("SAVEPOINT disabled_effort");
+    try {
+      setEffortEnabled(false);
+      expect(report("all").efficiency.recurring.count).toBe(1);
+      for (const effort of ["mixed", "unknown", "value:high"]) {
+        const result = report(effort);
+        expect(result.facets).toMatchObject({ effortAvailable: false, sessionsShown: 0 });
+        expect(result.efficiency.recurring.count).toBe(0);
+      }
+    } finally {
+      db.run("ROLLBACK TO disabled_effort");
+      db.run("RELEASE disabled_effort");
+    }
+  });
+
   test("the API honors path, date and agent filters, independent of paging, rule and cache visibility", () => {
     const snapshot = { ...data, ...prices, sessions: [...group(), ...group("unrelated")] };
     const report = (query: string) => buildInsights(snapshot, resolveScope(new URLSearchParams("range=all&pathTag=demo&" + query))).efficiency.recurring;
@@ -127,7 +147,9 @@ describe("input cost share", () => {
     expect(report([...edge, ...peers]).count).toBe(1);
     expect(report([...group("over", 0, 10, 67_001), ...peers]).count).toBe(0);
     const other = Array.from({ length: 7 }, (_, i) => group("input" + i, 4, 10, 10_000)).flat();
-    const result = report([...other, ...target, ...edge, ...peers]);
+    // A group with both signals ranks higher on input, but has a smaller cost gap.
+    const both = group("both", 3, 10, 25_000, 60_000);
+    const result = report([...other, ...both, ...edge, ...peers]);
     expect(result.count).toBe(9);
     expect(result.patterns).toHaveLength(6);
     expect(result.patterns.at(-1)).toMatchObject({ project: "edge", input: null, cost: { median: expect.any(Number) } });

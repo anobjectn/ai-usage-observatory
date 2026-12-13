@@ -63,11 +63,11 @@ export function UsageIntelligence({
   );
   const focused = useRef<string | null>(null);
   useEffect(() => {
-    if (!patternTarget || changingScope) {
+    if (!patternTarget) {
       focused.current = null;
       return;
     }
-    if (!insights || focused.current === patternTarget) return;
+    if (changingScope || !insights || focused.current === patternTarget) return;
     const target = document.getElementById(`pattern-${patternTarget}`) ?? document.getElementById("patterns");
     target?.focus({ preventScroll: true });
     target?.scrollIntoView({ block: "center" });
@@ -120,6 +120,7 @@ export function UsageIntelligence({
     );
   }
 
+  const effortUnavailable = facets.effort !== "all" && !insights.facets.effortAvailable;
   return (
     <>
       <section className="intelligence-heading">
@@ -137,6 +138,7 @@ export function UsageIntelligence({
         onPolicyChange={(policy) => onFacets({ policy })}
       />
       <FacetBar
+        changingScope={changingScope}
         facets={facets}
         onChange={onFacets}
         insights={insights}
@@ -146,26 +148,36 @@ export function UsageIntelligence({
         pathTag={pathTag}
         showCache={showCache}
       />
-      {changingScope ? <p role="status">Updating results for these filters…</p> :
-        <RecurringPatterns filtered={facets.effort !== "all" || facets.outliers !== "all"}
-          report={insights.efficiency.recurring} data={data} target={patternTarget}
-          onWiden={["1", "3", "7", "14"].includes(days) ? onWiden : undefined}
-          onRated={() => { onRated(); void effort.board.load(); }} onOpenSession={onOpenSession} />}
-      <EfficiencyFindings
-        insights={insights}
-        facets={facets}
-        onChange={onFacets}
-        onOpenSession={onOpenSession}
-        effortBySession={effort.decoded}
-        aside={<ReasoningEffortAnalysis effort={effort} projects={projectOptions} />}
-      />
-      <section className="measure-grid">
-        <InferenceVolume insights={insights} />
-        <CacheComposition insights={insights} />
-        <ModelBreakdown insights={insights} />
-      </section>
-      <OutlierSessions insights={insights} onOpenSession={onOpenSession} />
-      <EffortProvenance effort={effort} />
+      {changingScope ? <p role="status">Updating results for these filters…</p> : effortUnavailable ? (
+        <p role="status" id="patterns" tabIndex={-1}>
+          Effort indexing is off. We can’t match sessions to the selected effort.{" "}
+          <button type="button" className="text-link" onClick={() => onFacets({ effort: "all", findingPage: 1 })}>
+            Clear effort filter
+          </button>
+        </p>
+      ) : (
+        <>
+          <RecurringPatterns filtered={facets.effort !== "all" || facets.outliers !== "all"}
+            report={insights.efficiency.recurring} data={data} target={patternTarget}
+            onWiden={["1", "3", "7", "14"].includes(days) ? onWiden : undefined}
+            onRated={() => { onRated(); void effort.board.load(); }} onOpenSession={onOpenSession} />
+          <EfficiencyFindings
+            insights={insights}
+            facets={facets}
+            onChange={onFacets}
+            onOpenSession={onOpenSession}
+            effortBySession={effort.decoded}
+            aside={<ReasoningEffortAnalysis effort={effort} projects={projectOptions} />}
+          />
+          <section className="measure-grid">
+            <InferenceVolume insights={insights} />
+            <CacheComposition insights={insights} />
+            <ModelBreakdown insights={insights} />
+          </section>
+          <OutlierSessions insights={insights} onOpenSession={onOpenSession} />
+          <EffortProvenance effort={effort} />
+        </>
+      )}
     </>
   );
 }

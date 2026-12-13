@@ -54,6 +54,7 @@ export type Insights = {
   efficiency: { recurring: PatternReport; rules: RuleSummary[]; groups: FindingGroup[]; groupPage: number; groupPages: number; groupPageSize: number; totals: { findings: number; flaggedSessions: number; sessionShare: number | null } };
   facets: {
     modelFamilies: string[]; sessionsInScope: number; sessionsShown: number; outlierCount: number;
+    effortAvailable: boolean;
     effortLevels: string[];
     /** Observed family × effort pairs only; never a synthetic cross-product. */
     effortCombos: Array<{ family: string; effort: string; kind: "interactive" | "automated" | "synthetic" | "unknown" }>;

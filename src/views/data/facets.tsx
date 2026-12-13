@@ -1,10 +1,12 @@
 import { SlidersHorizontal } from "lucide-react";
+import { effortFacetLabel } from "./effort";
 import { Segmented } from "../chrome";
 import type { DataFacets, Insights } from "./insights";
 import { ComboFacetSelect } from "../../components/effort";
 import { dateRangeLabel, type DateRange } from "../../time-range";
 
 export function FacetBar({
+  changingScope,
   facets,
   onChange,
   insights,
@@ -14,6 +16,7 @@ export function FacetBar({
   pathTag,
   showCache,
 }: {
+  changingScope: boolean;
   facets: DataFacets;
   onChange: (next: Partial<DataFacets>) => void;
   insights: Insights;
@@ -33,11 +36,11 @@ export function FacetBar({
     showCache ? "cache included" : "cache excluded",
   ];
   return (
-    <section className="data-facets" aria-label="Session analysis facets">
+    <section aria-busy={changingScope} className="data-facets" aria-label="Session analysis facets">
       <div className="data-facets__lead">
         <SlidersHorizontal />
         <div>
-          <b>{sessionsShown.toLocaleString()}</b> of {sessionsInScope.toLocaleString()} sessions
+          {!changingScope && <><b>{sessionsShown.toLocaleString()}</b> of {sessionsInScope.toLocaleString()} sessions</>}
           <small>{scopeParts.join(" · ")}</small>
         </div>
       </div>
@@ -51,18 +54,24 @@ export function FacetBar({
             options={[
               { value: "all", label: "All" },
               { value: "typical", label: "Typical" },
-              { value: "only", label: `Outliers (${outlierCount})` },
+              { value: "only", label: changingScope ? "Outliers" : `Outliers (${outlierCount})` },
             ]}
           />
         </label>
         <label>
           <span>Model × effort</span>
-          <ComboFacetSelect
-            value={facets.effort}
-            onChange={(effort) => onChange({ effort })}
-            effortLevels={effortLevels}
-            combos={effortCombos}
-          />
+          {insights.facets.effortAvailable ? (
+            <ComboFacetSelect
+              value={facets.effort}
+              onChange={(effort) => onChange({ effort })}
+              effortLevels={effortLevels}
+              combos={effortCombos}
+            />
+          ) : (
+            <select disabled>
+              <option value={facets.effort}>{facets.effort === "all" ? "Indexing off" : effortFacetLabel(facets.effort)}</option>
+            </select>
+          )}
         </label>
       </div>
     </section>

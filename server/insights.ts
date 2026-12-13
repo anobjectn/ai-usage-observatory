@@ -411,7 +411,8 @@ function scopeInsights(data: DashboardData, scope: AnalysisScope) {
       const itemProvider = provider(row.agent);
       const date = insightDate(row, timeZone);
       return itemProvider
-        && (effortSessions === null || effortSessions.has(row.sessionId))
+        // A missing index cannot establish a match for a requested effort, even "unknown".
+        && (scope.effort === "all" || effortSessions?.has(row.sessionId))
         && matchesAgentScope(row, itemProvider, scope)
         && (scope.fromDate ? date !== null && date >= scope.fromDate : rangeStart === null || date === null || date >= rangeStart)
         && (!scope.toDate || (date !== null && date <= scope.toDate))
@@ -479,7 +480,7 @@ export function buildInsights(data: DashboardData, scope: AnalysisScope) {
   const findings = buildFindings(sessions);
   const shown = scope.finding === "all" ? findings : findings.filter((finding) => finding.ruleId === scope.finding);
   const flaggedSessions = new Set(findings.map((finding) => finding.sessionId));
-  const { digest, events } = buildEffortEvidence(data, {
+  const { digest, events, effortAvailable } = buildEffortEvidence(data, {
     basis: "sessions",
     rangeDays: scope.rangeDays,
     fromDate: scope.fromDate,
@@ -557,6 +558,7 @@ export function buildInsights(data: DashboardData, scope: AnalysisScope) {
       sessionsInScope: marked.length,
       sessionsShown: sessions.length,
       outlierCount: outliers.length,
+      effortAvailable,
       effortLevels,
       effortCombos,
     },

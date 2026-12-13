@@ -305,7 +305,9 @@ all four token buckets regardless of the cache display toggle.
   each side has at least three members,
   median events at least double and median input per event does not increase. Reuse the digest
   query and require all four token buckets to match for every session with the index ready.
-  Codex turn contexts cannot support this interpretation.
+  Codex turn contexts cannot support this interpretation. When indexing is disabled, the
+  effort selector is unavailable. An existing effort filter returns no matching sessions
+  until cleared, while unfiltered input comparisons remain available.
 - For a cost comparison, require at least nine sessions in the target group and reconciled
   prices throughout both groups. Total input must
   account for at most 25% of tokens and at least half the API-equivalent cost. At least half of
