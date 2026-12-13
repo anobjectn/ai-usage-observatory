@@ -552,6 +552,32 @@ await test("a late save acknowledgment does not replace a newer note", async () 
 });
 root.unmount();
 
+await test("Overview and Explorer show quota events for an explicit day without local usage", async () => {
+  const originalFetch = window.fetch;
+  const originalUrl = location.href;
+  const data = dashboardFixture();
+  data.daily = [];
+  data.sessions = [];
+  data.quotas = antigravityQuotaFixture();
+  data.quotas.history = antigravityQuotaHistory(Date.parse("2026-07-11T18:00:00Z"));
+  window.fetch = (async (input, init) => String(input).startsWith("/api/dashboard")
+    ? Response.json(data) : originalFetch(input, init)) as typeof window.fetch;
+  history.replaceState(null, "", "?range=custom&from=2026-07-10&to=2026-07-10");
+  const appRoot = createRoot(rootElement);
+  const event = '[data-event="13:antigravity:quota"]';
+  try {
+    appRoot.render(<App />);
+    await waitFor(() => !!document.querySelector(event), "Overview lost the quota-only hour");
+    click('aside nav button[aria-label="Explorer"]');
+    await waitFor(() => !!document.querySelector(".explorer-main " + event), "Explorer lost the quota-only hour");
+    assert(document.querySelectorAll(".explorer-main g[data-window]").length === 2, "Missing hourly headroom");
+  } finally {
+    appRoot.unmount();
+    history.replaceState(null, "", originalUrl);
+    window.fetch = originalFetch;
+  }
+});
+
 await test("date changes keep global agents and the chosen headroom through missing readings and hourly activity", async () => {
   localStorage.removeItem(activityDisplayStorageKey);
   const originalFetch = window.fetch;
@@ -1357,7 +1383,13 @@ await test("refreshing a shorter timeline clears stale hover and keeps quota-onl
     const edge = plot()!.getBoundingClientRect().right - 2;
     plot()!.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: edge, pointerType: "mouse" }));
     await waitFor(() => plot()?.getAttribute("aria-valuenow") === "4", "Last day did not preview");
+    // With observations still present, All time keeps their days after usage shrinks.
     show(days.slice(0, 2));
+    await waitFor(() => doc.querySelectorAll("rect[data-provider]").length === 2, "Usage did not update");
+    assert(plot()?.getAttribute("aria-valuemax") === "4", "All time dropped trailing quota readings");
+    // Now both the activity and the quota history have shrunk.
+    fixtureRoot.render(<ProviderTimeline rows={days.slice(0, 2)} projectActivity={[]} activeProvider={null}
+      quotaHistory={undefined} timeZone="UTC" emptyText="No activity" headroomOverlay />);
     await waitFor(() => plot()?.getAttribute("aria-valuemax") === "2", "Shorter series did not render");
     assert(plot()?.getAttribute("aria-valuenow") === "0", "Removed day stayed active");
     const lines = () => doc.querySelectorAll('g[data-window][data-provider="antigravity"]').length;

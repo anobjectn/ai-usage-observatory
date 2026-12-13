@@ -25,10 +25,15 @@ an unsupported content type returns 415.
 
 Overview and Explorer share the rolling and calendar date controls. A day, Monday–Sunday
 week, month or custom interval uses inclusive dates in the reporting time zone. A single day
-shows sessions by their last activity hour. Longer periods use daily totals and include quiet
-days through today so that quota observations and reaches stay on the time axis. To bound
-rendering for intervals over 3,660 days, the timeline trims empty edges and uses only
-observed dates if the remaining span still exceeds that limit.
+shows sessions by their last activity hour. Longer periods use daily totals.
+Rolling periods end on the latest collected usage day. All time spans the selected agents’
+usage, quota readings, limit reaches and applied resets. A provider with no matching quota
+history contributes no quota dates. An empty Agent filter includes every provider.
+
+Calendar ranges keep quiet days at both ends, even if there is no local usage. Empty future
+days after today are trimmed, but recorded activity and quota observations remain visible.
+Intervals over 3,660 days show only dates with recorded usage or matching quota evidence
+to bound the number of chart columns.
 
 Select a day or hour to pin its token breakdown below the plot. The two tables show project
 totals split by provider and provider totals across all projects. Hiding cache changes visible

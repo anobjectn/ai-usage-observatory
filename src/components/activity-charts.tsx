@@ -39,9 +39,10 @@ import type {
 } from "../types";
 import { dailyQuotaMarkers, hourlyQuotaMarkers, markerProviderNames } from "../quota-markers";
 import { Empty, Segmented } from "../views/chrome";
-import { agentSelectionParams, selectionProvider, selectAgentRow, type AgentSelection } from "../agent-filter";
+import { agentSelectionParams, selectAgentRow, type AgentSelection } from "../agent-filter";
 import { familyOf } from "../model-family";
-import { rangeLength, shiftDateKey, type DateRange } from "../time-range";
+import type { DateRange } from "../time-range";
+import { activityDates, activityQuotaHistory } from "../activity-timeline";
 import { PinnableChartTooltip, useChartTooltipHold } from "./chart-pins";
 import { TooltipMoreDisclosure } from "./tooltip-disclosure";
 import { PieGlyph } from "./pie-glyph";
@@ -1365,38 +1366,6 @@ function ActivityDetail({
   );
 }
 
-function activityDates(
-  periods: string[], dateRange: DateRange | null | undefined, timeZone: string, quotaHistory: DashboardData["quotas"]["history"],
-) {
-  // Include quiet days at either end too. A URL can span millennia, so for
-  // unusually wide ranges only pad between recorded activity and quota dates.
-  let from = dateRange?.from ?? periods[0];
-  let to = dateRange?.to ?? periods.at(-1);
-  const today = dateKeyInTimeZone(new Date(), timeZone);
-  if (to && today && to > today && dateRange) to = today;
-  const maxPaddedDays = 3660;
-  if (from && to && rangeLength({ from, to }) > maxPaddedDays) {
-    const observed = [
-      ...(quotaHistory?.series ?? []).map((point) => point.capturedAt),
-      ...(quotaHistory?.windows ?? []).flatMap((window) => window.reachedAt),
-      ...(quotaHistory?.codexBankedResets.used ?? []).map((reset) => reset.usedAt),
-    ].map((time) => dateKeyInTimeZone(new Date(time), timeZone));
-    const start = from;
-    const end = to;
-    const bounds = [...new Set([...periods, ...observed])].filter((day): day is string =>
-      !!day && day >= start && day <= end).sort();
-    from = bounds[0];
-    to = bounds.at(-1);
-    if (from && to && rangeLength({ from, to }) > maxPaddedDays) return bounds;
-  }
-  const dates: string[] = [];
-  for (let day = from; day && to && day <= to; day = shiftDateKey(day, 1)) {
-    dates.push(day);
-    if (day === to) break;
-  }
-  return dates;
-}
-
 export function ProviderTimeline({
   rows,
   dateRange,
@@ -1429,7 +1398,8 @@ export function ProviderTimeline({
   // Keep an empty day on the time axis so a quiet day cannot compress the
   // distance between spikes or remove an observed quota event.
   const series = new Map(rows.map((row) => [row.period, row]));
-  const dates = activityDates([...series.keys()], dateRange, timeZone, quotaHistory);
+  const history = activityQuotaHistory(quotaHistory, agent, activeProvider);
+  const dates = activityDates([...series.keys()], dateRange ?? null, timeZone, history);
   const data = dates.map((period) => {
     const row = series.get(period);
     const values = { anthropic: 0, codex: 0, warp: 0, antigravity: 0 };
@@ -1477,16 +1447,14 @@ export function ProviderTimeline({
       }),
     };
   });
-  return <ActivityPlot data={data} agent={agent} activeProvider={activeProvider} quotaHistory={quotaHistory}
+  return <ActivityPlot data={data} quotaHistory={history}
     timeZone={timeZone} emptyText={emptyText} headroomOverlay={headroomOverlay} />;
 }
 
 function ActivityPlot({
-  data, agent, activeProvider, quotaHistory, timeZone, emptyText, headroomOverlay, hourlyDate,
+  data, quotaHistory, timeZone, emptyText, headroomOverlay, hourlyDate,
 }: {
   data: Array<TimelineTooltipRow & GraphPoint>;
-  agent?: AgentSelection;
-  activeProvider: ProjectActivity["provider"] | null;
   quotaHistory: DashboardData["quotas"]["history"];
   timeZone: string;
   emptyText: string;
@@ -1497,21 +1465,15 @@ function ActivityPlot({
   const [hoveredPoint, setHoveredPoint] = useState<string>();
   const { rows, markers, providers } = useMemo(() => {
     const periods = data.map((row) => row.period ?? row.hour!);
-    // Scope observations by the explicit selection, independent of token traffic.
-    const selected = activeProvider ? [activeProvider] : agent?.map((entry) => selectionProvider([entry]));
-    const scope = selected?.length && !selected.includes(null) ? new Set(selected) : null;
-    const history = !headroomOverlay ? undefined : scope && quotaHistory
-      ? { ...quotaHistory, series: quotaHistory.series?.filter((point) => scope.has(point.provider)) }
-      : quotaHistory;
+    const history = headroomOverlay ? quotaHistory : undefined;
     const weekly = timelineHeadroomSeries(history, periods, timeZone, "weekly", hourlyDate);
     const short = timelineHeadroomSeries(history, periods, timeZone, "fiveHour", hourlyDate);
     const rows = data.map((row, i) => ({
       ...row, headroom: weekly.get(periods[i]), fiveHourHeadroom: short.get(periods[i]),
     }));
-    const events = hourlyDate
-      ? hourlyQuotaMarkers(quotaHistory, hourlyDate, activeProvider, timeZone)
-      : dailyQuotaMarkers(quotaHistory, periods, activeProvider, timeZone);
-    const markers = scope ? events.filter((marker) => scope.has(marker.provider)) : events;
+    const markers = hourlyDate
+      ? hourlyQuotaMarkers(quotaHistory, hourlyDate, null, timeZone)
+      : dailyQuotaMarkers(quotaHistory, periods, null, timeZone);
     const totals = providerSeries.map((provider) => ({
       ...provider, value: data.reduce((sum, row) => sum + row[provider.key], 0),
       // Hiding cache tokens does not remove their API cost. A provider
@@ -1527,7 +1489,7 @@ function ActivityPlot({
         markers.some((marker) => marker.provider === p.key))
         .sort((a, b) => b.value - a.value),
     };
-  }, [data, headroomOverlay, quotaHistory, hourlyDate, activeProvider, agent, timeZone]);
+  }, [data, headroomOverlay, quotaHistory, hourlyDate, timeZone]);
   if (!providers.length) return <><h2>{hourlyDate ? "Hourly activity" : "Daily activity"}</h2><Empty text={emptyText} /></>;
   const pinned = focus && rows.some((row) => (row.period ?? row.hour) === focus.point) ? focus : null;
   const hover = hoveredPoint == null ? -1 : rows.findIndex((row) => (row.period ?? row.hour) === hoveredPoint);
@@ -1678,7 +1640,8 @@ export function HourlyProviderTimeline({
         .sort((a, b) => b.tokens - a.tokens);
     }),
   );
-  return <ActivityPlot data={data} agent={agent} activeProvider={activeProvider} quotaHistory={quotaHistory}
+  const history = activityQuotaHistory(quotaHistory, agent, activeProvider);
+  return <ActivityPlot data={data} quotaHistory={history}
     timeZone={timeZone} emptyText={emptyText} headroomOverlay hourlyDate={date} />;
 }
 

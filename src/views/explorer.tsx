@@ -7,7 +7,7 @@ import type { DashboardData, MetricRow, Session } from "../types";
 import { Empty, PageTitle, Segmented } from "./chrome";
 import { selectionProvider, type AgentSelection } from "../agent-filter";
 import { filterEmptyMessage } from "../filter-summary";
-import { availableDateRange, metricRangeSpanDays, type DateRange, type MetricRange } from "../time-range";
+import { metricRangeSpanDays, type DateRange, type MetricRange } from "../time-range";
 import { type Metric } from "../app/preferences";
 import { modelDistribution } from "../app/analytics";
 import {
@@ -109,12 +109,12 @@ export function Explorer({
         ) : (
           <ProviderTimeline
             key={timelineKey}
-            dateRange={dateRange ?? availableDateRange(data.daily)}
+            dateRange={dateRange}
             agent={agent}
             rows={rows}
             projectActivity={projectActivity}
             activeProvider={selectionProvider(agent)}
-            quotaHistory={data.quotas.history}
+            quotaHistory={dateRange || metricRange === "all" ? data.quotas.history : undefined}
             timeZone={data.timeZone}
             emptyText={filterEmptyMessage(agent, metricRange, pathTag, customRange)}
             headroomOverlay

@@ -58,9 +58,6 @@ export function resolvedDateRange(
   customRange: DateRange | null = null,
   offset = 0,
 ): DateRange | null {
-  const available = availableDateRange(rows);
-  if (!available) return null;
-  if (range === "all") return offset === 0 ? available : null;
   if (range === "custom") {
     if (!validDateRange(customRange)) return null;
     const days = rangeLength(customRange);
@@ -69,6 +66,9 @@ export function resolvedDateRange(
       to: shiftDateKey(customRange.to, -days * offset),
     };
   }
+  const available = availableDateRange(rows);
+  if (!available) return null;
+  if (range === "all") return offset === 0 ? available : null;
   const days = Number(range);
   const to = shiftDateKey(available.to, -days * offset);
   return { from: shiftDateKey(to, -(days - 1)), to };

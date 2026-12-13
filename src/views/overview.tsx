@@ -448,12 +448,12 @@ export function Overview({
           ) : (
             <ProviderTimeline
               key={timelineKey}
-              dateRange={dateRange ?? availableRange}
+              dateRange={dateRange}
               agent={agent}
               rows={daily}
               projectActivity={projectActivity}
               activeProvider={selectionProvider(agent)}
-              quotaHistory={data.quotas.history}
+              quotaHistory={dateRange || metricRange === "all" ? data.quotas.history : undefined}
               timeZone={data.timeZone}
               emptyText={filterEmptyMessage(agent, metricRange, pathTag, customRange)}
               headroomOverlay
