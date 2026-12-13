@@ -333,7 +333,8 @@ Group whole sessions by normalized working directory, provider and one interacti
 family after the global, session type and effort filters. Keep same-name directories separate. Exclude every directory
 with the same Projects key from cost peers. Links use an opaque group hash. Where two cards
 would have the same heading, a short prefix of that hash distinguishes their folders.
-Cost-only cards link to a session nearest the median input cost share. Session dates follow
+Cost-only cards pair sessions nearest the target and peer median input cost shares.
+A combined card keeps the two within-directory input examples. Session dates follow
 the reporting time zone and last activity, falling back to the recorded period. Composition uses
 all four token buckets regardless of the cache display toggle.
 
@@ -344,7 +345,9 @@ all four token buckets regardless of the cache display toggle.
   input test survives dropping the largest session (at least nine sessions to start),
   each side has at least three members,
   median events at least double and median input per event does not increase. Reuse the digest
-  query and require all four token buckets to match for every session with the index ready.
+  query and require positive observations, matching totals and all four token buckets for
+  every session with the index ready. Rank supported experiments by matching dates, then
+  matching sessions, latest matching activity and opaque ID. Prices cannot break a tie.
   Codex turn contexts cannot support this interpretation. When indexing is disabled, the
   effort selector is unavailable. An existing effort filter returns no matching sessions
   until cleared, while unfiltered input comparisons remain available.
@@ -362,6 +365,14 @@ all four token buckets regardless of the cache display toggle.
   Cache composition reports actual write totals where available. Cache hit rate includes
   recorded writes in incoming traffic. Open cache amortization advice resolves on collection.
   Verdict writes use existing annotations. Quota readings load on demand and remain account-wide.
+  Disabling the index also excludes retained transcript activity from overlap counts.
+  Antigravity and Warp can still supply independent activity.
+- Dashboard and insights validators include the rate card and unpriced models. The client
+  checks the response index version and phase against the status poll and settings response.
+  Scope, snapshot, price or index changes hide old comparisons during revalidation. Paging,
+  changing the review rule or choosing a different allowance policy keeps the comparison open.
+
+See the [pilot verification record](efficiency-signal-pilot.md) for fixture results and limits.
 
 ## Model family x effort
 
