@@ -1805,7 +1805,7 @@ export function SessionVerdictBadge({ verdict }: { verdict: SessionVerdict | nul
 
 /** One-click, keyboard-reachable rating. It is the user's own judgement: nothing here infers a
  * verdict, and clicking the active option clears it rather than locking it in. */
-function SessionVerdictControl({
+export function SessionVerdictControl({
   sessionId,
   verdict,
   onChange,

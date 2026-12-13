@@ -268,6 +268,9 @@ export function Sources({
   showCache,
   facets,
   onFacets,
+  patternTarget,
+  onWiden,
+  onRated,
   onOpenSession,
 }: {
   data: DashboardData;
@@ -280,6 +283,9 @@ export function Sources({
   showCache: boolean;
   facets: DataFacets;
   onFacets: (next: Partial<DataFacets>) => void;
+  patternTarget: string | null;
+  onWiden: () => void;
+  onRated: () => void;
   onOpenSession: (sessionId: string) => void;
 }) {
   const warpDays = data.warp.daily.filter((day) => day.credits > 0 || day.sessions > 0);
@@ -304,6 +310,9 @@ export function Sources({
         showCache={showCache}
         facets={facets}
         onFacets={onFacets}
+        patternTarget={patternTarget}
+        onWiden={onWiden}
+        onRated={onRated}
         onOpenSession={onOpenSession}
       />
       <section className="sources-grid">

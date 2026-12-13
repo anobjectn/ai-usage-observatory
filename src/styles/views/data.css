@@ -122,6 +122,16 @@
 }
 
 /* Graded score cards. */
+.data-updating {
+  margin: var(--space-2) 0;
+  color: var(--color-text-muted);
+}
+
+.profile-grid[aria-busy="true"],
+.findings-split__list[aria-busy="true"] {
+  opacity: 0.6;
+}
+
 .profile-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit,minmax(min(100%,580px),1fr));
@@ -411,6 +421,51 @@
 }
 
 /* Efficiency findings. */
+.patterns {
+  margin-bottom: var(--space-6);
+  font-size: var(--text-xs);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  color: var(--color-text-muted);
+}
+.pattern, .pattern-examples > div {
+  min-width: 0;
+  padding: var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+}
+.pattern {
+  margin-bottom: var(--space-3);
+}
+.pattern h3, .patterns h2, .pattern strong, .pattern b {
+  color: var(--color-text);
+}
+.pattern h3 {
+  font-size: var(--text-md);
+  margin: var(--space-1) 0;
+}
+.pattern p {
+  margin: var(--space-2) 0;
+}
+.patterns summary {
+  cursor: pointer;
+  color: var(--color-accent);
+}
+.pattern-examples {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr));
+  gap: var(--space-3);
+  margin-top: var(--space-3);
+}
+.pattern-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  margin-bottom: var(--space-2);
+}
+
 .finding-summary {
   display: grid;
   grid-template-columns: repeat(auto-fit,minmax(270px,1fr));
@@ -620,19 +675,6 @@
   font: var(--text-xs) var(--font-label);
   color: var(--color-text);
 }
-.finding__recoverable {
-  border-color: color-mix(in srgb,var(--color-warn) var(--tint-border),var(--color-border));
-}
-.finding__recoverable dd {
-  color: var(--color-warn);
-}
-
-.rule-chips button small {
-  color: var(--color-text-subtle);
-  font-size: var(--text-2xs);
-  letter-spacing: 0;
-}
-
 .finding-group {
   padding: var(--space-3) var(--space-3-5);
   border: 1px solid var(--color-border);
@@ -644,11 +686,6 @@
   color: var(--color-text-subtle);
   font: var(--text-2xs) var(--font-label);
   white-space: nowrap;
-}
-
-.finding-group__totals b {
-  color: var(--color-warn);
-  font-weight: 500;
 }
 
 .finding-group__findings {

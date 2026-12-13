@@ -5,7 +5,7 @@ import { createServer as createSocketServer } from "node:net";
 import { createServer } from "vite";
 import react from "@vitejs/plugin-react";
 import { securityHeaders } from "../server/security-headers";
-import { dashboardFixture } from "../tests/fixtures/dashboard";
+import { dashboardFixture, fixtureDays } from "../tests/fixtures/dashboard";
 
 // Set every local source before the server modules resolve their database paths.
 const directory = mkdtempSync(join(tmpdir(), "aiuo-browser-tests-"));
@@ -20,6 +20,63 @@ const { createRequestHandler } = await import("../server/app");
 const { db, getAnnotation, getSettings, listRules } = await import("../server/store");
 const { requestOriginAllowed } = await import("../server/request-host");
 const snapshot = dashboardFixture();
+const { setEffortEnabled } = await import("../server/effort-store");
+const { calculateSessionQuotaContext } = await import("../server/session-quota-context");
+
+// Use the real insights and annotation routes against the isolated index.
+let comparisonSeeded = false;
+function seedComparison() {
+  setEffortEnabled(true);
+  if (comparisonSeeded) return;
+  comparisonSeeded = true;
+  const model = "claude-example";
+  const days = fixtureDays(6).slice(0, 3);
+  const cwd = "/fixture/comparison";
+  snapshot.collectedAt = new Date().toISOString();
+  for (let i = 0; i < 10; i++) {
+    const sessionId = `comparison-${i}`;
+    const day = days[i % 3];
+    const inputTokens = i < 4 ? 75_000 : 25_000;
+    const buckets = { inputTokens, outputTokens: 1000, cacheReadTokens: 200_000, cacheCreationTokens: 0 };
+    const totalTokens = inputTokens + 201_000;
+    snapshot.sessions.push({
+      ...snapshot.sessions[0], ...buckets, agent: "claude", cwd, sessionId, period: sessionId,
+      metadata: { lastActivity: `${day}T12:00:00Z` }, totalTokens, totalCost: 0,
+      modelsUsed: [model], modelBreakdowns: [{ modelName: model, ...buckets, cost: 0 }],
+    });
+    db.query("INSERT INTO session_paths (session_id, agent, native_session_key, source_file, cwd, source_mtime, source_size) VALUES (?, 'claude', ?, ?, ?, 1, 1)")
+      .run(sessionId, sessionId, join(directory, sessionId), cwd);
+    db.query("INSERT INTO session_effort_state (session_id, parser_version, source_size, source_mtime, last_offset, resume_hash, coverage_state, last_indexed_at) VALUES (?, 1, 1, 1, 1, 'x', 'partial', 'now')")
+      .run(sessionId);
+    db.query(`INSERT INTO session_effort_usage (session_id, occurred_on, model, effort, observations, total_tokens, input_tokens, cache_read_tokens, output_tokens)
+      VALUES (?, ?, ?, 'high', ?, ?, ?, 200000, 1000)`).run(sessionId, day, model, i < 4 ? 12 : 2, totalTokens, inputTokens);
+  }
+  // Two pages of individual findings outside the comparison group.
+  for (let i = 0; i < 13; i++) {
+    const sessionId = `review-${i}`;
+    const buckets = { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0, cacheCreationTokens: 60_000 };
+    snapshot.sessions.push({
+      ...snapshot.sessions[0], ...buckets, sessionId, period: sessionId, agent: "claude", cwd: "/fixture/review",
+      totalTokens: 60_000, totalCost: 0, modelsUsed: [model], modelBreakdowns: [{ ...buckets, modelName: model, cost: 0 }],
+    });
+  }
+}
+
+function quotaFixture(sessionId: string) {
+  const session = snapshot.sessions.find(row => row.sessionId === sessionId);
+  if (!session || session.inputTokens !== 75_000) return null;
+  const endAt = Date.parse(session.metadata!.lastActivity!);
+  const startAt = endAt - 600_000;
+  return calculateSessionQuotaContext({
+    sessionId, provider: "anthropic", basis: "bracketed_account_delta",
+    episodes: [{ startAt, endAt }], otherSessions: [], earliestObservationAt: startAt, sourceState: "connected",
+    points: [startAt, endAt].map((observedAt, i) => ({
+      id: "fiveHour", kind: "window", cycleId: "reset:fixture", unit: "percentage_points",
+      observedAt, usedPercent: 10 + 2 * i, usedUnits: null, limitUnits: null,
+    })),
+  });
+}
+
 let offline = false;
 const read = async () => ({
   ...snapshot, rules: listRules(), settings: getSettings(),
@@ -45,6 +102,7 @@ const api = Bun.serve({
       if (request.method !== "POST" || !requestOriginAllowed(request.headers)) return new Response(null, { status: 403 });
       if (path === "/__browser-test/state") {
         const { state } = await request.json() as { state: string };
+        if (state === "efficiency") seedComparison();
         offline = state === "offline";
         snapshot.refresh = { inProgress: false, stale: state === "stale", lastError: state === "stale" ? "Fixture collection failed" : null };
         return Response.json({ ok: true });
@@ -59,6 +117,10 @@ const api = Bun.serve({
     }
     if (offline && (path === "/api/dashboard" || path === "/api/refresh" || path === "/api/quotas/refresh")) {
       return Response.json({ error: "Fixture server unavailable" }, { status: 503 });
+    }
+    if (path === "/api/session-quota-contexts" && request.method === "POST" && comparisonSeeded) {
+      const { sessionIds } = await request.json() as { sessionIds: string[] };
+      return Response.json({ items: Object.fromEntries(sessionIds.map(id => [id, quotaFixture(id)])) });
     }
     return handler(request);
   },

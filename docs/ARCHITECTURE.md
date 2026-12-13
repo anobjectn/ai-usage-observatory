@@ -288,6 +288,44 @@ version; aggregate, combo, and session-digest ETags include both snapshot and in
 Data's effort facet also includes the index version in `/api/insights` because it selects whole
 sessions before existing metrics are computed.
 
+## Efficiency Signal
+
+`/api/insights` reports recurring patterns separately from paginated session rules.
+`efficiency.recurring` contains coverage, a candidate count and up to six comparisons.
+Group whole sessions by normalized working directory, provider and one interactive model
+family after the global, session type and effort filters. Keep same-name directories separate. Exclude every directory
+with the same Projects key from cost peers. Links use an opaque group hash. Where two cards
+would have the same heading, a short prefix of that hash distinguishes their folders.
+Cost-only cards link to a session nearest the median input cost share. Session dates follow
+the reporting time zone and last activity, falling back to the recorded period. Composition uses
+all four token buckets regardless of the cache display toggle.
+
+- At least eight sessions on two dates establish a median. The median must be above zero.
+  At least three sessions across two dates must each reach both 50K input tokens and twice
+  that median, counting uncached input and recorded cache writes.
+  Select an actual session nearest the median on each side. Only suggest a checkpoint if the
+  input test survives dropping the largest session (at least nine sessions to start),
+  each side has at least three members,
+  median events at least double and median input per event does not increase. Reuse the digest
+  query and require all four token buckets to match for every session with the index ready.
+  Codex turn contexts cannot support this interpretation. When indexing is disabled, the
+  effort selector is unavailable. An existing effort filter returns no matching sessions
+  until cleared, while unfiltered input comparisons remain available.
+- For a cost comparison, require at least nine sessions in the target group and reconciled
+  prices throughout both groups. Total input must
+  account for at most 25% of tokens and at least half the API-equivalent cost. At least half of
+  sessions must reach that cost share across two dates. Compare median session shares against
+  at least eight peers over two dates. Smaller directories can contribute to the pooled
+  baseline even when they lack enough sessions for a separate comparison.
+  Require a ten percentage point gap and repeat the test
+  after removing the largest input cost. These thresholds select examples for inspection.
+- Session findings now report high cached reads per output token, mixed model families and
+  cache writes at least as high as reads. Retired IDs reset to all rules on page one. The
+  experimental API drops recoverable token estimates, turn estimates and inferred context sizes.
+  Cache composition reports actual write totals where available. Cache hit rate includes
+  recorded writes in incoming traffic. Open cache amortization advice resolves on collection.
+  Verdict writes use existing annotations. Quota readings load on demand and remain account-wide.
+
 ## Model family x effort
 
 The unit of comparison is the **combo**: `{ family, effort }`, where family comes from `familyOf()`
@@ -308,8 +346,9 @@ statistics over the sessions a combo **uniquely led** — the single combo with 
 attributed tokens than every other. A tie is not broken alphabetically: those sessions contribute
 volume to every combo present and outcomes to none. Comparative cells need five led sessions;
 verdict rates need five ratings, counted separately. Automated, synthetic, and unrecorded-model
-rows keep their volume and never receive comparative metrics. Flag rate comes from an untruncated
-pass over the efficiency rules, not from the 80-item public findings array.
+rows keep their volume and never receive comparative metrics. The descriptive review rate counts each led session once across the
+unpaginated individual rules. Recurring patterns never contribute to it. Project contrasts
+compare costs only.
 
 Reasoning share is `reasoningOutputTokens / outputTokens`, and is `null` when the provider reported
 no reasoning events at all. A provider-reported zero stays zero; the two are distinguished by the

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { DashboardData, Session } from "../src/types";
-import { buildInsights, contextEstimate, resolveScope } from "./insights";
+import { buildInsights, resolveScope } from "./insights";
 import { summarizeQuotaHistory } from "./quota";
 
 describe("insights scope", () => {
@@ -20,22 +20,12 @@ describe("insights scope", () => {
     expect(resolveScope(new URLSearchParams("range=all"))).toMatchObject({ rangeDays: null });
   });
   test("accepts both Agent-filter grains and the finding facet", () => {
-    expect(resolveScope(new URLSearchParams("providers=anthropic&modelFamilies=claude-opus-5,gpt-5.6-sol&finding=missed-clear")))
-      .toMatchObject({ providers: ["anthropic"], modelFamilies: ["claude-opus-5", "gpt-5.6-sol"], finding: "missed-clear" });
+    expect(resolveScope(new URLSearchParams("providers=anthropic&modelFamilies=claude-opus-5,gpt-5.6-sol&finding=split-session")))
+      .toMatchObject({ providers: ["anthropic"], modelFamilies: ["claude-opus-5", "gpt-5.6-sol"], finding: "split-session" });
   });
   test("accepts exact custom bounds", () => {
     expect(resolveScope(new URLSearchParams("range=custom&from=2026-07-01&to=2026-07-10")))
       .toMatchObject({ fromDate: "2026-07-01", toDate: "2026-07-10" });
-  });
-});
-
-describe("context estimates", () => {
-  test("inverts linear context growth into a turn count", () => {
-    // 20 turns whose context grows 0 -> 100K averages 50K per read: 20 x 50K = 1M read, 100K written.
-    expect(contextEstimate({ cacheReadTokens: 1_000_000, cacheCreationTokens: 100_000 })).toEqual({ turns: 20, contextWritten: 100_000 });
-  });
-  test("reports unavailable rather than zero when the provider omits cache writes", () => {
-    expect(contextEstimate({ cacheReadTokens: 5_000_000, cacheCreationTokens: 0 })).toEqual({ turns: null, contextWritten: null });
   });
 });
 
@@ -51,6 +41,14 @@ function session(id: string, agent: string, model: string, buckets: Partial<Sess
   };
 }
 const dashboard = (sessions: Session[]): DashboardData => ({ ...({} as DashboardData), sessions, models: [], unpricedModels: [], quotas: { available: false, collectedAt: "" } });
+
+test("cache hits include writes in incoming traffic at every level", () => {
+  const row = session("cache", "claude", "claude-opus-5", { inputTokens: 100, cacheCreationTokens: 300, cacheReadTokens: 600 });
+  const { volume, cacheComposition } = buildInsights(dashboard([row]), resolveScope(new URLSearchParams("range=all")));
+  for (const item of [volume, volume.providers[0], volume.models[0], cacheComposition, cacheComposition.providers[0]]) {
+    expect(item.cacheHitRate).toBeCloseTo(0.6);
+  }
+});
 
 describe("allowance profiles", () => {
   test("keeps allowance profiles on the whole corpus when the time range narrows", () => {
@@ -95,16 +93,30 @@ describe("efficiency findings", () => {
     const insights = buildInsights(dashboard(rows), resolveScope(new URLSearchParams()));
     const flagged = insights.efficiency.groups.filter((group) => group.findings.some((finding) => finding.ruleId === "split-session"));
     expect(flagged.map((group) => group.sessionId)).toEqual(["heavy"]);
-    expect(flagged[0].recoverable).toBeGreaterThan(0);
+    expect(flagged[0].findings).toHaveLength(1);
+    expect(flagged[0].findings[0].metrics.some(metric => metric.label.startsWith("Output share"))).toBe(true);
+    expect(JSON.stringify(insights.efficiency)).not.toContain("recoverable");
   });
 
-  test("flags context written beyond a single window and reports estimated turns", () => {
-    const rows = [...baseline, session("long", "claude", "claude-opus-5", { cacheCreationTokens: 600_000, cacheReadTokens: 30_000_000 })];
+  test("cumulative writes alone never diagnose a full window or estimate turns", () => {
+    const rows = [...baseline, session("long", "claude", "claude-opus-5", { cacheCreationTokens: 600_000, cacheReadTokens: 800_000 })];
     const insights = buildInsights(dashboard(rows), resolveScope(new URLSearchParams()));
-    const flagged = insights.efficiency.groups.find((group) => group.findings.some((finding) => finding.ruleId === "missed-clear"));
-    expect(flagged?.sessionId).toBe("long");
-    const missed = flagged?.findings.find((finding) => finding.ruleId === "missed-clear");
-    expect(missed?.metrics.find((metric) => metric.label === "Est. turns")?.value).toBe("100");
+    expect(insights.efficiency.groups).toHaveLength(0);
+    expect(insights.cacheComposition.providers[0].largestCacheWrites).toBe(600_000);
+    for (const id of ["missed-clear", "output-starved", "model-tier-mismatch"]) {
+      expect(resolveScope(new URLSearchParams(`finding=${id}&findingPage=5`))).toMatchObject({ finding: "all", findingPage: 1 });
+    }
+  });
+
+  test("variants count as a family before the 20 percent test and sessions sort by recency", () => {
+    const row = session("multi", "claude", "claude-opus-5", { inputTokens: 1_000_000, cacheReadTokens: 0, cacheCreationTokens: 0, outputTokens: 0 });
+    row.modelBreakdowns = ["claude-opus-5", "other-latest", "other-20260101"].map((modelName, index) =>
+      ({ ...row.modelBreakdowns[0], modelName, inputTokens: index ? 100_000 : 800_000 }));
+    const later = session("later", "claude", "claude-opus-5", { cacheReadTokens: 50_000 });
+    row.metadata = { lastActivity: "2025-01-01T00:00:00Z" };
+    const insights = buildInsights(dashboard([...baseline, row, later]), resolveScope(new URLSearchParams("range=all")));
+    expect(insights.efficiency.groups.map(group => group.sessionId)).toEqual(["later", "multi"]);
+    expect(insights.efficiency.groups[1].findings[0]).toMatchObject({ ruleId: "model-switch", metrics: [{ value: "80%" }, { label: "other", value: "20%" }] });
   });
 
   test("reports Codex cache writes as unavailable rather than zero", () => {
@@ -112,16 +124,17 @@ describe("efficiency findings", () => {
     const insights = buildInsights(dashboard(rows), resolveScope(new URLSearchParams("providers=codex")));
     const codex = insights.cacheComposition.providers.find((entry) => entry.provider === "codex");
     expect(codex?.cacheWritesReported).toBe(false);
-    expect(codex?.medianTurns).toBeNull();
+    expect(codex?.medianCacheWrites).toBeNull();
     expect(codex?.amplification).toBeNull();
-    expect(insights.efficiency.groups.some((group) => group.findings.some((finding) => finding.ruleId === "missed-clear"))).toBe(false);
+    expect(insights.efficiency.groups.some((group) => group.findings.some((finding) => finding.ruleId === "cold-cache"))).toBe(false);
   });
 
   test("the finding facet narrows the list without changing the measurements", () => {
     const rows = [...baseline, session("long", "claude", "claude-opus-5", { cacheCreationTokens: 600_000, cacheReadTokens: 30_000_000 })];
     const all = buildInsights(dashboard(rows), resolveScope(new URLSearchParams()));
-    const filtered = buildInsights(dashboard(rows), resolveScope(new URLSearchParams("finding=missed-clear")));
-    expect(filtered.efficiency.groups.every((group) => group.findings.every((finding) => finding.ruleId === "missed-clear"))).toBe(true);
+    const filtered = buildInsights(dashboard(rows), resolveScope(new URLSearchParams("finding=split-session")));
+    expect(filtered.efficiency.groups).toHaveLength(1);
+    expect(filtered.efficiency.groups.every((group) => group.findings.every((finding) => finding.ruleId === "split-session"))).toBe(true);
     expect(filtered.efficiency.totals).toEqual(all.efficiency.totals);
     expect(filtered.volume.processed).toBe(all.volume.processed);
   });

@@ -12,7 +12,7 @@ import { antigravitySessionId, collectAntigravity, type AntigravityCollection, t
 import { syncAntigravityEffort } from "./antigravity-effort";
 import { scheduleEffortIndexing, setEffortCatalog } from "./effort-index";
 import { emptyAnnotation, getAnnotations, getAnnotationVersion, getSettings, listRules } from "./store";
-import { buildInsights, resolveScope } from "./insights";
+import { adviceEvidence } from "./insights";
 import { reconcileAdvice } from "./advice";
 import { aggregateModels } from "../src/model-aggregation";
 import { ensureRateCard, rateCardHealth, summarizeRateCard } from "./rate-card";
@@ -810,13 +810,13 @@ const defaultCoordinator = createSnapshotCoordinator({
     queueMicrotask(() => {
       // Advice is evaluated against the default, unfaceted scope so it cannot depend on what a
       // browser happens to be looking at.
-      try { reconcileAdvice(buildInsights(merged as unknown as import("../src/types").DashboardData, resolveScope(new URLSearchParams()))); }
+      try { reconcileAdvice(adviceEvidence(merged as unknown as import("../src/types").DashboardData)); }
       catch { /* Advice is best-effort; a failed rule must never invalidate a collection. */ }
     });
   },
   onQuotaSnapshot: (updated) => {
     queueMicrotask(() => {
-      try { reconcileAdvice(buildInsights(updated as unknown as import("../src/types").DashboardData, resolveScope(new URLSearchParams()))); }
+      try { reconcileAdvice(adviceEvidence(updated as unknown as import("../src/types").DashboardData)); }
       catch { /* Advice is best-effort; a failed rule must never invalidate a quota refresh. */ }
     });
   },

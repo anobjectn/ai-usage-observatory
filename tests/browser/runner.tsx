@@ -9,7 +9,7 @@ import { QuotaDials } from "../../src/components/quota-cards";
 import { antigravityDailyRows, antigravityQuotaFixture, antigravityQuotaHistory, antigravitySessionFixture, dashboardFixture } from "../fixtures/dashboard";
 import { ProviderTimeline } from "../../src/components/activity-charts";
 import { ChartPinProvider } from "../../src/components/chart-pins";
-import type { DashboardData, UpdateCheck, UpdateJob, UpdateStatus } from "../../src/types";
+import type { DashboardData, Session, UpdateCheck, UpdateJob, UpdateStatus } from "../../src/types";
 import "../../src/styles/index.css";
 
 // Never run mutation scenarios against the user's normal app server.
@@ -1277,6 +1277,152 @@ await test("update: recovery is visible when the dashboard request fails", async
     appRoot.unmount();
     window.fetch = originalFetch;
     await state("healthy");
+  }
+});
+
+await test("efficiency signal opens a focused comparison and preserves filters", async () => {
+  const originalFetch = window.fetch;
+  const previousUrl = location.href;
+  const appRoot = createRoot(rootElement);
+  await state("efficiency");
+  await state("efficiency"); // Reloading the fixture must not insert duplicate sessions.
+  let holdFilter: Promise<void> | undefined;
+  let releaseFilter!: () => void;
+  let overviewRequests = 0;
+  let failStatus = false;
+  let quotaRequests = 0;
+  let failQuota = false;
+  let inspectionOnly = false;
+  history.replaceState({}, "", "?range=7&cache=0");
+  window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (failStatus && input === "/api/effort/status") return new Response(null, { status: 503 });
+    if (input === "/api/session-quota-contexts") {
+      quotaRequests++;
+      if (failQuota) return new Response(null, { status: 503 });
+    }
+    if (holdFilter && String(input).startsWith("/api/insights?")) await holdFilter;
+    const response = await originalFetch(input, init);
+    if (String(input).startsWith("/api/insights?") && !location.search.includes("view=")) {
+      overviewRequests++;
+      const body = await response.clone().json();
+      inspectionOnly = body.efficiency.recurring.patterns[0]?.input?.checkpoint === false;
+    }
+    return response;
+  }) as typeof window.fetch;
+  try {
+    appRoot.render(<App />);
+    await waitFor(() => Boolean(document.querySelector(".top-finding-panel a")), "No experiment");
+    const panel = document.querySelector(".top-finding-panel")!;
+    assert(panel.textContent?.includes("4 of 10 sessions used at least 50,000 input tokens"), "Wrong checkpoint count");
+    const target = panel.querySelector("a")!.hash;
+    assert(/^#pattern-[a-f0-9]{16}$/.test(target), "Invalid comparison id");
+    assert(overviewRequests === 1, "Initial status caused a duplicate insights request");
+    failStatus = true;
+    click(".top-finding-panel a");
+    await waitFor(() => document.activeElement?.matches(target) === true, "Comparison did not receive focus");
+    assert(location.hash === target, "Missing pattern anchor");
+    const url = location.href;
+    history.replaceState({}, "", url.split("#")[0]);
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    document.querySelector<HTMLAnchorElement>(".pattern-actions a")!.focus();
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    history.replaceState({}, "", url);
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    await waitFor(() => document.activeElement?.matches(target) === true, "Hash round trip did not restore focus");
+    assert(document.querySelectorAll(".pattern-examples > div").length === 2, "Missing example");
+    const link = document.querySelector<HTMLAnchorElement>(".pattern-actions a")!;
+    assert(link.search.includes("range=7") && link.search.includes("cache=0"), "Session link dropped global filters");
+    assert(document.querySelectorAll(".pattern-examples .session-verdict").length === 2, "Missing verdict controls");
+    const comparison = document.querySelector<HTMLElement>(target)!;
+    comparison.style.width = "310px";
+    assert(comparison.scrollWidth <= comparison.clientWidth + 1, "Comparison overflowed at narrow width");
+    assert(getComputedStyle(comparison.querySelector(".pattern-examples")!).gridTemplateColumns.split(" ").length === 1, "Examples did not stack");
+    comparison.style.removeProperty("width");
+    const rating = ".pattern-examples .session-verdict button:first-child";
+    const pressed = () => document.querySelector(rating)?.getAttribute("aria-pressed");
+    click(rating);
+    await waitFor(() => pressed() === "true", "Saved rating did not refresh");
+    const saved = async () => {
+      const data = await (await fetch("/api/dashboard")).json();
+      return data.sessions.filter((row: Session) => row.annotation.verdict && row.sessionId.startsWith("comparison-"));
+    };
+    assert((await saved()).length === 1, "Rating was not persisted");
+    click(rating);
+    await waitFor(() => pressed() === "false", "Rating did not clear");
+    assert((await saved()).length === 0, "Cleared rating persisted");
+    const before = quotaRequests;
+    click(".pattern-examples summary");
+    await waitFor(() => quotaRequests > before, "Quota panel did not request account context");
+    await waitFor(() => document.querySelector(".pattern-examples")?.textContent?.includes("observed account change") === true, "Missing measured quota");
+    click(".pattern-examples > div:nth-child(2) summary");
+    await waitFor(() => document.querySelector(".pattern-examples")?.textContent?.includes("No reliable movement") === true, "Missing quota fallback");
+    const open = document.querySelector(".pattern-examples details[open]");
+    const checkRefresh = async (control: string, panel: string) => {
+      holdFilter = new Promise(resolve => { releaseFilter = resolve; });
+      click(control);
+      try {
+        await waitFor(() => document.querySelector(panel)?.getAttribute("aria-busy") === "true", "No refresh cue for " + panel);
+        assert(Boolean(document.querySelector(".data-updating[role=status]")), "Missing refresh message");
+        assert(comparison.isConnected && open?.isConnected, "Refresh unmounted the comparison");
+      } finally {
+        releaseFilter();
+        holdFilter = undefined;
+      }
+      await waitFor(() => document.querySelector(panel)?.getAttribute("aria-busy") === "false", "Refresh did not finish");
+    };
+    await checkRefresh('.allowance-policy button[aria-pressed="false"]', ".profile-grid");
+    await checkRefresh(".rule-chips button:not(.active):enabled", ".findings-split__list");
+    await checkRefresh(".rule-chips button:first-child", ".findings-split__list");
+    await checkRefresh(".finding-pagination button:last-child", ".findings-split__list");
+    await waitFor(() => document.querySelector(".finding-pagination small")?.textContent?.includes("page 2") === true, "Paging did not finish");
+    assert(comparison.isConnected && open?.isConnected, "Paging remounted the comparison and lost open quota details");
+    click(".pattern-actions a");
+    await waitFor(() => location.search.includes("view=sessions") && Boolean(document.querySelector(".session-table")), "Session did not open");
+    history.back();
+    await waitFor(() => document.activeElement?.matches(target) === true, "Back lost the comparison");
+    failQuota = true;
+    click(".pattern-examples summary");
+    await waitFor(() => document.querySelector(".pattern-examples")?.textContent?.includes("No reliable movement") === true, "Failed quota request kept loading");
+    const selector = () => document.querySelector<HTMLSelectElement>(".data-facets select")!;
+    holdFilter = new Promise(resolve => { releaseFilter = resolve; });
+    selector().focus();
+    selector().value = "value:high";
+    selector().dispatchEvent(new Event("change", { bubbles: true }));
+    await waitFor(() => Boolean(document.querySelector('.data-facets[aria-busy="true"]')), "Filter did not enter loading state");
+    assert(!document.querySelector(".data-facets__lead b, .finding-summary, .measure-grid, .pattern"), "Stale data shown during filter change");
+    releaseFilter();
+    holdFilter = undefined;
+    await waitFor(() => document.querySelector(".patterns")?.textContent?.includes("current session type") === true, "Effort filter did not apply");
+    assert(Boolean(document.querySelector(".pattern")), "The high-effort comparison was lost");
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    assert(document.activeElement === selector(), "Comparison took focus away from the effort control");
+    failStatus = false;
+    const indexToggle = ".effort-index-actions button:first-child";
+    click(indexToggle);
+    await waitFor(() => Boolean(document.querySelector("#patterns button")) && selector().disabled, "Disabled index left an active effort filter");
+    assert(selector().value === "value:high", "Disabled effort lost its active selection");
+    assert(!document.querySelector(".pattern"), "Unfiltered evidence appeared under the selected effort");
+    assert(document.querySelector(indexToggle)?.textContent?.includes("Enable indexing"), "Index toggle disappeared");
+    click(indexToggle);
+    await waitFor(() => !selector().disabled && Boolean(document.querySelector(".pattern")), "Could not re-enable indexing with an effort selected");
+    assert(selector().value === "value:high", "Re-enabling indexing cleared the selection");
+    click(indexToggle);
+    await waitFor(() => Boolean(document.querySelector("#patterns button")) && selector().disabled, "Could not disable indexing again");
+    click("#patterns button");
+    await waitFor(() => selector().value === "all" && Boolean(document.querySelector(".pattern")), "Clearing effort did not restore comparisons");
+    history.replaceState({}, "", "?view=sources&range=3" + target);
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    await waitFor(() => Boolean(document.querySelector(".patterns [role=status]")), "Stale pattern did not fall back");
+    assert(!document.querySelector(".pattern"), "Old evidence survived a range change");
+    history.replaceState({}, "", "?range=7");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    await waitFor(() => inspectionOnly && Boolean(document.querySelector(".recent-panel")), "No inspection-only response on Overview");
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    assert(!document.querySelector(".top-finding-panel"), "Overview offered an experiment without a checkpoint");
+  } finally {
+    appRoot.unmount();
+    history.replaceState({}, "", previousUrl);
+    window.fetch = originalFetch;
   }
 });
 

@@ -146,11 +146,13 @@ function ProviderEffortPie({
 }
 
 export function AllowanceProfiles({
+  updating,
   profiles,
   modelEffort,
   policy,
   onPolicyChange,
 }: {
+  updating: boolean;
   profiles: ProfileCard[];
   modelEffort: EffortAggregate | null;
   policy: AllowancePolicy;
@@ -198,7 +200,8 @@ export function AllowanceProfiles({
           distributions are whole-corpus context; the session facets below do not change them.
         </p>
       </header>
-      <div className="profile-grid">
+      {updating && <p className="data-updating" role="status">Updating allowance scores…</p>}
+      <div className="profile-grid" aria-busy={updating}>
         {profiles.map((profile) => {
           const provider = providerOf(profile.id);
           return (

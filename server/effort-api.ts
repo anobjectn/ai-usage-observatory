@@ -579,21 +579,17 @@ const comparable = (row: BoardAccumulator) => row.kind === "interactive" && row.
 type ProjectCohort = {
   sessions: number;
   costs: number[];
-  flagged: number;
-  combos: Map<string, { sessions: number; costs: number[]; flagged: number }>;
+  combos: Map<string, { sessions: number; costs: number[] }>;
 };
 
 /** Observational deviations of a project × combo cohort from that project's own baseline.
  *
- * Cost uses a log ratio so "twice as much" and "half as much" are equally strong. Flag rate uses
- * an absolute percentage-point delta, because a project with a zero baseline flag rate is normal
- * and dividing by it would manufacture an infinity. */
+ * Cost uses a log ratio so "twice as much" and "half as much" are equally strong. */
 function buildContrasts(byProject: Map<string, ProjectCohort>): EffortComboContrast[] {
   const contrasts: Array<EffortComboContrast & { strength: number }> = [];
   for (const [projectId, cohort] of byProject) {
     if (cohort.sessions < LED_SESSION_FLOOR) continue;
     const baselineCost = median(cohort.costs);
-    const baselineFlagRate = cohort.flagged / cohort.sessions;
     for (const [key, combo] of cohort.combos) {
       if (combo.sessions < LED_SESSION_FLOOR) continue;
       const parsed = parseComboKey(key);
@@ -612,15 +608,6 @@ function buildContrasts(byProject: Map<string, ProjectCohort>): EffortComboContr
           strength: Math.abs(Math.log(cohortCost / baselineCost)),
         });
       }
-      const cohortFlagRate = combo.flagged / combo.sessions;
-      contrasts.push({
-        ...shared,
-        metric: "flagRate",
-        value: cohortFlagRate - baselineFlagRate,
-        cohortValue: cohortFlagRate,
-        baselineValue: baselineFlagRate,
-        strength: Math.abs(cohortFlagRate - baselineFlagRate),
-      });
     }
   }
   return contrasts
@@ -657,7 +644,7 @@ export function buildEffortComboBoard(snapshot: DashboardData, scope: EffortScop
   const bySession = new Map<string, EffortComboRow[]>();
   for (const row of rows) bySession.set(row.key, [...(bySession.get(row.key) ?? []), row]);
   // One untruncated pass over the scoped cohort; each session counts once however many rules it
-  // trips. Deriving this from the public findings array would silently under-count at 80.
+  // trips. The public session list is paginated.
   const flagged = flaggedSessionIds(sessions, timeZone);
 
   const board = new Map<string, BoardAccumulator>();
@@ -705,14 +692,12 @@ export function buildEffortComboBoard(snapshot: DashboardData, scope: EffortScop
         if (priced) entry.ledCosts.push(session.totalCost);
         if (flagged.has(session.sessionId)) entry.ledFlagged += 1;
         if (project && bucket.kind === "interactive") {
-          const cohort: ProjectCohort = byProject.get(project) ?? { sessions: 0, costs: [], flagged: 0, combos: new Map() };
+          const cohort: ProjectCohort = byProject.get(project) ?? { sessions: 0, costs: [], combos: new Map() };
           cohort.sessions += 1;
           if (priced) cohort.costs.push(session.totalCost);
-          if (flagged.has(session.sessionId)) cohort.flagged += 1;
-          const combo = cohort.combos.get(key) ?? { sessions: 0, costs: [], flagged: 0 };
+          const combo = cohort.combos.get(key) ?? { sessions: 0, costs: [] };
           combo.sessions += 1;
           if (priced) combo.costs.push(session.totalCost);
-          if (flagged.has(session.sessionId)) combo.flagged += 1;
           cohort.combos.set(key, combo);
           byProject.set(project, cohort);
         }
@@ -786,12 +771,18 @@ function dominantComboOf(buckets: ComboAccumulator[]) {
 }
 
 export function buildEffortSessionDigest(snapshot: DashboardData, scope: EffortScope): EffortSessionDigest {
+  return buildEffortEvidence(snapshot, scope).digest;
+}
+
+/** Keep usage-event counts internal. They are meaningful only when whole-session buckets agree,
+ * including the usage attributed to subagents. Unknown effort still counts as activity. */
+export function buildEffortEvidence(snapshot: DashboardData, scope: EffortScope) {
   const status = buildEffortStatus();
   const facetSessions = sessionsMatchingEffortFacet(snapshot, scope);
   const sessions = scopedSessions(snapshot, scope).filter(
     (session) => facetSessions === null || facetSessions.has(session.sessionId),
   );
-
+  const events = new Map<string, number>();
   const bySession = new Map<string, EffortComboRow[]>();
   if (analysisAvailable(status)) {
     const { group: _group, ...query } = effortQuery("total", scope, sessions.map((session) => session.sessionId), snapshotTimeZone(snapshot));
@@ -805,6 +796,12 @@ export function buildEffortSessionDigest(snapshot: DashboardData, scope: EffortS
     // A ccusage session with no path-index match stays in every denominator and is reported as
     // unjoinable Unknown rather than being given an invented transcript association.
     if (!found) return { session, buckets: null, summary: null };
+    const fields = ["inputTokens", "outputTokens", "cacheReadTokens", "cacheCreationTokens"] as const;
+    if (status.phase === "ready" && status.quality === "ok" &&
+        fields.every(field => found.reduce((sum, row) => sum + row[field], 0) === session[field])) {
+      const count = found.reduce((sum, row) => sum + row.observations, 0);
+      if (count > 0) events.set(session.sessionId, count);
+    }
     const buckets = [...foldComboRows(found).values()];
     const summary = foldEffort(
       sortEffortBuckets(buckets.filter((bucket) => bucket.effort !== "").map((bucket) => ({ effort: bucket.effort, observations: bucket.observations, tokens: bucket.tokens }))),
@@ -847,7 +844,7 @@ export function buildEffortSessionDigest(snapshot: DashboardData, scope: EffortS
       mask.toString(16),
     ];
   });
-  return { version: 2, families, efforts, combos, rows };
+  return { digest: { version: 2 as const, families, efforts, combos, rows }, events, effortAvailable: analysisAvailable(status) };
 }
 
 export function buildSessionEffortSummary(snapshot: DashboardData, sessionId: string): EffortSummary | null {

@@ -5,6 +5,7 @@ import { familyOf } from "../../model-family";
 import { compactTokens, type DataFacets, type Insights, percent, providerColor, providerLabel, sessionHref, shortDate } from "./insights";
 
 export function EfficiencyFindings({
+  updating,
   insights,
   facets,
   onChange,
@@ -12,6 +13,7 @@ export function EfficiencyFindings({
   effortBySession,
   aside,
 }: {
+  updating: boolean;
   insights: Insights;
   facets: DataFacets;
   onChange: (next: Partial<DataFacets>) => void;
@@ -28,27 +30,20 @@ export function EfficiencyFindings({
     <section className="data-section">
       <header className="data-section__head">
         <div>
-          <span className="overline">EFFICIENCY FINDINGS</span>
-          <h2>What to do differently next time.</h2>
+          <span className="overline">SESSION REVIEW</span>
+          <h2>Individual sessions</h2>
         </div>
         <p>
-          Six heuristics over your own session token buckets, each comparing a session against others
-          of the same provider and model family rather than an absolute target. They are probabilistic
-          suggestions about past sessions, not verdicts — a deliberately long research thread will
-          look identical to one that should have been split.
+          These observations use whole sessions, including cache activity, in groups of at least
+          five sessions per provider and model family. Select a rule to see its criteria.
         </p>
       </header>
 
       <div className="finding-summary">
         <div className="finding-summary__stat">
           <b>{totals.flaggedSessions}</b>
-          <span>sessions flagged</span>
+          <span>sessions to review</span>
           <small>{percent(totals.sessionShare, 1)} of sessions in view · {totals.findings} findings</small>
-        </div>
-        <div className="finding-summary__stat">
-          <b>{compactTokens.format(totals.recoverable)}</b>
-          <span>tokens plausibly avoidable</span>
-          <small>{percent(totals.recoverableShare, 1)} of processed tokens, from the two rules where a counterfactual is defensible</small>
         </div>
       </div>
 
@@ -61,12 +56,11 @@ export function EfficiencyFindings({
             type="button"
             key={rule.id}
             className={`${facets.finding === rule.id ? "active" : ""} severity-${rule.severity}`}
-            disabled={rule.count === 0}
+            disabled={rule.count === 0 && facets.finding !== rule.id}
             onClick={() => onChange({ finding: rule.id, findingPage: 1 })}
-            title={`${rule.question}${rule.recoverable > 0 ? ` · ${compactTokens.format(rule.recoverable)} tokens plausibly avoidable under this rule` : ""}`}
+            title={rule.question}
           >
             {rule.label} <b>{rule.count}</b>
-            {rule.recoverable > 0 && <small>{compactTokens.format(rule.recoverable)}</small>}
           </button>
         ))}
       </div>
@@ -81,11 +75,12 @@ export function EfficiencyFindings({
         </div>
       )}
 
+      {updating && <p className="data-updating" role="status">Updating session findings…</p>}
       <div className={aside ? "findings-split" : undefined}>
-        <div className="findings-split__list">
+        <div className="findings-split__list" aria-busy={updating}>
       {groups.length === 0 ? (
         <p className="data-empty">
-          No session in the current scope trips {active ? `the ${active.label.toLowerCase()} rule` : "any rule"}. Widen
+          No session in this view matches {active ? `the ${active.label.toLowerCase()} rule` : "a review rule"}. Widen
           the range or switch the session-type facet to see more.
         </p>
       ) : (
@@ -107,8 +102,7 @@ export function EfficiencyFindings({
                   {group.date ? <time dateTime={group.date}>{shortDate(group.date)}</time> : <span>{shortDate(group.date)}</span>}
                 </span>
                 <span className="finding-group__totals">
-                  {compactTokens.format(group.processed)} tokens · ${group.cost.toFixed(2)}
-                  {group.recoverable > 0 && <b> · {compactTokens.format(group.recoverable)} avoidable</b>}
+                  {compactTokens.format(group.processed)} tokens
                 </span>
                 <a
                   className="finding__open"
@@ -132,12 +126,6 @@ export function EfficiencyFindings({
                           <dd>{metric.value}</dd>
                         </div>
                       ))}
-                      {finding.recoverable !== null && (
-                        <div className="finding__recoverable">
-                          <dt>Plausibly avoidable</dt>
-                          <dd>{compactTokens.format(finding.recoverable)} tokens</dd>
-                        </div>
-                      )}
                     </dl>
                   </li>
                 ))}
@@ -158,7 +146,7 @@ export function EfficiencyFindings({
             <ChevronLeft aria-hidden="true" /> Previous
           </button>
           <small>
-            page {groupPage} of {groupPages} · {totals.flaggedSessions} flagged sessions
+            page {groupPage} of {groupPages}{!active && ` · ${totals.flaggedSessions} sessions to review`}
           </small>
           <button
             type="button"

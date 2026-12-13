@@ -38,10 +38,8 @@ export function InferenceVolume({ insights }: { insights: Insights }) {
         <span className="measure-chip">measurement · not a ranking</span>
       </header>
       <p>
-        Output is the only figure here that represents work the model handed back. Everything else is
-        context being moved into the model, which is why raw totals are never compared across
-        providers: tokenizers, cache accounting, and rate cards all differ. Read each provider row on
-        its own terms.
+        Output includes generated tokens such as reasoning when reported. Its length cannot tell
+        you whether a task succeeded. Token counts and pricing vary by provider.
       </p>
       <div className="measure-headline">
         <div>
@@ -97,9 +95,8 @@ export function InferenceVolume({ insights }: { insights: Insights }) {
         </table>
       </div>
       <footer>
-        Carry is cache-read tokens per output token — how much context each answer had to drag along.
-        Median and p90 are per-session processed tokens, which is where a handful of long threads show
-        up as a gap between the two.
+        Carry counts cached tokens read per output token. The median is the middle session size.
+        The p90 column shows the size at the 90th percentile.
       </footer>
     </article>
   );
@@ -118,10 +115,8 @@ export function ModelBreakdown({ insights }: { insights: Insights }) {
         <span className="measure-chip">measurement · not a ranking</span>
       </header>
       <p>
-        Sorted by processed tokens under the current scope. “Lead in” counts the sessions where the
-        model held the largest token share, which is the basis every cohort comparison on this page
-        uses. Look for a family with a high carry and a low output share: that is where context is
-        being paid for repeatedly.
+        Sorted by processed tokens in this view. “Lead in” counts sessions where this model
+        accounted for the most tokens. A session can include several models.
       </p>
       <div className="measure-scroll">
         <table className="measure-table">
@@ -162,9 +157,8 @@ export function ModelBreakdown({ insights }: { insights: Insights }) {
         </table>
       </div>
       <footer>
-        $ / Mtok is blended over observed traffic, so a cache-heavy model reads cheap — it is a
-        cost-tier proxy for the mismatch rule, never a capability ranking. Unpriced models have real
-        tokens and no rate card, so they are excluded from every cost figure rather than counted free.
+        Cost per million tokens reflects the mix of input, output and cache traffic in this view.
+        Unpriced models contribute tokens but have no recorded cost.
       </footer>
     </article>
   );
@@ -183,10 +177,8 @@ export function CacheComposition({ insights }: { insights: Insights }) {
         <span className="measure-chip">measurement · local records</span>
       </header>
       <p>
-        A cache <em>write</em> stores a prompt prefix; a cache <em>read</em> re-sends it cheaply on a
-        later turn. Reads per write is the amortisation: below 1 the write never paid for itself,
-        above 10 a long thread is reusing its context efficiently. Hit rate is the share of incoming
-        context that came from cache instead of being sent fresh.
+        Writes count tokens stored in cache. Reads count tokens served from cache. Their ratio
+        describes recorded traffic. Reuse can span sessions, and prices vary by model.
       </p>
       <CompositionBar
         label="Overall token composition"
@@ -210,7 +202,7 @@ export function CacheComposition({ insights }: { insights: Insights }) {
         <div>
           <span>Reads per write</span>
           <b>{composition.amplification === null ? "N/A" : composition.amplification.toFixed(1)}</b>
-          <small>{composition.amplification === null ? "no cache writes reported in scope" : "higher means writes were reused more"}</small>
+          <small>{composition.amplification === null ? "no cache writes reported in scope" : "cache-read tokens per cache-write token"}</small>
         </div>
       </div>
       {composition.providers.map((row) => (
@@ -226,16 +218,12 @@ export function CacheComposition({ insights }: { insights: Insights }) {
           {row.cacheWritesReported ? (
             <dl>
               <div>
-                <dt>Median turns per session</dt>
-                <dd>{row.medianTurns ?? "N/A"}</dd>
+                <dt>Median cache writes where reported</dt>
+                <dd>{row.medianCacheWrites === null ? "N/A" : tokens(row.medianCacheWrites)}</dd>
               </div>
               <div>
-                <dt>Median context written</dt>
-                <dd>{row.medianContextWritten === null ? "N/A" : tokens(row.medianContextWritten)}</dd>
-              </div>
-              <div>
-                <dt>Largest context written</dt>
-                <dd>{row.largestContextWritten === null ? "N/A" : tokens(row.largestContextWritten)}</dd>
+                <dt>Largest cache write total</dt>
+                <dd>{row.largestCacheWrites === null ? "N/A" : tokens(row.largestCacheWrites)}</dd>
               </div>
             </dl>
           ) : (
@@ -243,16 +231,15 @@ export function CacheComposition({ insights }: { insights: Insights }) {
               {row.provider === "antigravity"
                 ? "Antigravity's usage records report no cache writes"
                 : `ccusage reports no cache-creation tokens for ${providerLabel(row.provider)}`}, so cache
-              writes, reads-per-write, turn counts, and context size are unavailable here — not zero.
+              writes and reads per write are unavailable here.
               Its cache reads are still counted above.
             </p>
           )}
         </div>
       ))}
       <footer>
-        Turns and context size are estimates, not observations: one cache write per turn and roughly
-        linear context growth give turns ≈ 2 × cache read ÷ cache write and context ≈ cache write. A
-        compaction or an expired cache re-writes the prefix and inflates both.
+        A session can write the same context repeatedly. Cumulative cache writes cannot tell you
+        how full the context window was or how many turns the session took.
       </footer>
     </article>
   );

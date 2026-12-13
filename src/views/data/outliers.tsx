@@ -92,10 +92,6 @@ export function OutlierSessions({ insights, onOpenSession }: { insights: Insight
                   <dd>{row.cacheCreation ? compactTokens.format(row.cacheCreation) : "N/A"}</dd>
                 </div>
                 <div>
-                  <dt>Est. turns</dt>
-                  <dd>{row.estimatedTurns ?? "N/A"}</dd>
-                </div>
-                <div>
                   <dt>Model</dt>
                   <dd>{row.model}</dd>
                 </div>

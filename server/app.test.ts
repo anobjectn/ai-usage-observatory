@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { getEffortCatalog, setEffortCatalog } from "./effort-index";
+import { setEffortEnabled } from "./effort-store";
 import { createRequestHandler } from "./app";
 import type { getSnapshot } from "./collector";
 import { db, getAnnotation, getAnnotationVersion, listRules, setVerdict } from "./store";
@@ -128,7 +130,7 @@ describe("advice lifecycle", () => {
     expect(listAdvice("active").map((advice) => advice.id)).toContain(stored.id);
 
     // The fixture rule is not one findAdvice() produces, so a clean evaluation resolves it.
-    reconcileAdvice({ profiles: [], outliers: { count: 0, tokenShare: 0 }, volume: { cacheCreation: 0, cacheRead: 0 } });
+    reconcileAdvice({ profiles: [], outliers: { count: 0, tokenShare: 0 } });
     expect(listAdvice().find((advice) => advice.id === stored.id)?.state).toBe("resolved");
     // It becomes active again when it fires again.
     expect(upsertAdvice(finding).state).toBe("active");
@@ -138,6 +140,26 @@ describe("advice lifecycle", () => {
 test("a malformed percent-encoded session id is a 400", async () => {
   expect((await request("/api/sessions/%E0%A4%A/annotations", "PUT", { tags: [], note: "" })).status).toBe(400);
   expect((await request("/api/sessions/%/detail")).status).toBe(400);
+});
+
+test("the insights ETag changes when pending activity changes the phase at the same index version", async () => {
+  const catalog = getEffortCatalog();
+  db.run("SAVEPOINT insights_phase");
+  try {
+    setEffortEnabled(true);
+    setEffortCatalog([]);
+    const tag = (await request("/api/insights")).headers.get("etag")!;
+    const check = () => request("/api/insights", "GET", undefined, { "if-none-match": tag });
+    expect((await check()).status).toBe(304);
+    setEffortCatalog([{ agent: "claude", sessionId: "pending-fixture", sourceFile: "fixture", sourceIdentity: null, mtimeMs: 1, size: 100 }]);
+    expect((await check()).status).toBe(200);
+    setEffortCatalog([]);
+    expect((await check()).status).toBe(304);
+  } finally {
+    setEffortCatalog(catalog);
+    db.run("ROLLBACK TO insights_phase");
+    db.run("RELEASE insights_phase");
+  }
 });
 
 test("POST /api/refresh and POST /api/quotas/refresh return 204 and invalidate dashboard & insights ETags", async () => {

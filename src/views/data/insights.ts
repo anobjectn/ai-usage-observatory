@@ -1,4 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useReducer, useState } from "react";
+import { useEffortRefreshOnIndexChange } from "../../hooks/use-effort";
+import type { PatternReport } from "../../types";
 import type { DateRange } from "../../time-range";
 
 export type Provider = "anthropic" | "codex" | "antigravity";
@@ -17,7 +19,7 @@ export type GroupSummary = {
   processed: number; raw: number; input: number; output: number; cacheRead: number; cacheCreation: number; cost: number;
   sessions: number; medianSession: number; p90Session: number; largestSession: number;
   outputShare: number | null; contextCarry: number | null; cacheHitRate: number | null; amplification: number | null;
-  cacheWritesReported: boolean; medianTurns: number | null; medianContextWritten: number | null; largestContextWritten: number | null;
+  cacheWritesReported: boolean; medianCacheWrites: number | null; largestCacheWrites: number | null;
 };
 export type ModelRow = {
   model: string; family: string; provider: Provider; sessions: number; dominantIn: number;
@@ -28,32 +30,31 @@ export type ModelRow = {
 export type OutlierRow = {
   sessionId: string; provider: Provider; agent: string; date: string | null; project: string; model: string; family: string;
   reasons: string[]; processed: number; input: number; output: number; cacheRead: number; cacheCreation: number;
-  cost: number; cohortMedian: number; timesCohortMedian: number | null; estimatedTurns: number | null;
+  cost: number; cohortMedian: number; timesCohortMedian: number | null;
 };
 export type FindingRow = {
   ruleId: string; severity: "notice" | "opportunity" | "urgent"; sessionId: string; provider: Provider; agent: string;
   date: string | null; project: string; model: string; headline: string;
-  metrics: Array<{ label: string; value: string }>; recoverable: number | null; cost: number; processed: number;
+  metrics: Array<{ label: string; value: string }>; cost: number; processed: number;
 };
-export type RuleSummary = { id: string; label: string; severity: FindingRow["severity"]; question: string; basis: string; count: number; recoverable: number };
+export type RuleSummary = { id: string; label: string; severity: FindingRow["severity"]; question: string; basis: string; count: number };
 export type FindingGroup = {
   sessionId: string; provider: Provider; agent: string; date: string | null; project: string; model: string;
   cost: number; processed: number;
-  /** Largest single recoverable estimate — rules can price the same cache reads. */
-  recoverable: number;
-  findings: Array<Pick<FindingRow, "ruleId" | "severity" | "headline" | "metrics" | "recoverable">>;
+  findings: Array<Pick<FindingRow, "ruleId" | "severity" | "headline" | "metrics">>;
 };
 export type Insights = {
   profiles: ProfileCard[];
   volume: GroupSummary & { cacheCreationAvailable: boolean; providers: Array<GroupSummary & { provider: Provider }>; models: ModelRow[] };
   cacheComposition: {
     directInput: number; cacheRead: number; cacheCreation: number; output: number; cacheHitRate: number | null; amplification: number | null;
-    providers: Array<{ provider: Provider; directInput: number; cacheRead: number; cacheCreation: number; output: number; cacheHitRate: number | null; amplification: number | null; cacheWritesReported: boolean; medianTurns: number | null; medianContextWritten: number | null; largestContextWritten: number | null }>;
+    providers: Array<{ provider: Provider; directInput: number; cacheRead: number; cacheCreation: number; output: number; cacheHitRate: number | null; amplification: number | null; cacheWritesReported: boolean; medianCacheWrites: number | null; largestCacheWrites: number | null }>;
   };
   outliers: { count: number; sessionShare: number; tokenShare: number; cohortsEvaluated: number; cohortsSkipped: number; sessions: OutlierRow[] };
-  efficiency: { rules: RuleSummary[]; groups: FindingGroup[]; groupPage: number; groupPages: number; groupPageSize: number; totals: { findings: number; flaggedSessions: number; sessionShare: number | null; recoverable: number; recoverableShare: number | null } };
+  efficiency: { recurring: PatternReport; rules: RuleSummary[]; groups: FindingGroup[]; groupPage: number; groupPages: number; groupPageSize: number; totals: { findings: number; flaggedSessions: number; sessionShare: number | null } };
   facets: {
     modelFamilies: string[]; sessionsInScope: number; sessionsShown: number; outlierCount: number;
+    effortAvailable: boolean;
     effortLevels: string[];
     /** Observed family × effort pairs only; never a synthetic cross-product. */
     effortCombos: Array<{ family: string; effort: string; kind: "interactive" | "automated" | "synthetic" | "unknown" }>;
@@ -84,18 +85,19 @@ export const providerLabel = (provider: Provider) => providerLabels[provider];
 export const providerColor = (provider: Provider) => providerColors[provider];
 export const shortDate = (value: string | null) =>
   value ? new Date(value).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "no timestamp";
-/** Deep link to the Sessions view with the row expanded, matching `sessionHref` in App.tsx. */
-export const sessionHref = (sessionId: string) => `?view=sessions&session=${encodeURIComponent(sessionId)}`;
+export { sessionHref } from "../../app/preferences";
 
 export function useInsights(
-  scope: { days: string; dateRange: DateRange | null; providers: string[]; modelFamilies: string[]; pathTag: string; showCache: boolean; collectedAt: string; quotasCollectedAt?: string; quotaRevision?: number },
+  scope: { days: string; dateRange: DateRange | null; providers: string[]; modelFamilies: string[]; pathTag: string; showCache: boolean; collectedAt: string; quotasCollectedAt?: string; quotaRevision?: number; indexKey?: string },
   facets: DataFacets,
 ) {
-  const [insights, setInsights] = useState<Insights | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [result, setResult] = useState<{ key: string; facets: DataFacets; insights: Insights | null; error: string | null }>();
+  // The first status establishes a baseline. Only subsequent changes require another request.
+  const [revision, refresh] = useReducer((n: number) => n + 1, 0);
+  useEffortRefreshOnIndexChange(scope.indexKey, [refresh]);
   const providerKey = scope.providers.join(",");
   const familyKey = scope.modelFamilies.join(",");
-  const query = useMemo(() => {
+  const { query, key } = useMemo(() => {
     const params = new URLSearchParams({
       range: scope.days,
       providers: providerKey,
@@ -103,16 +105,19 @@ export function useInsights(
       pathTag: scope.pathTag,
       cache: scope.showCache ? "include" : "exclude",
       outliers: facets.outliers,
-      finding: facets.finding,
       effort: facets.effort,
-      findingPage: String(facets.findingPage),
-      policy: facets.policy,
     });
     if (scope.dateRange) {
       params.set("from", scope.dateRange.from);
       params.set("to", scope.dateRange.to);
     }
-    return params.toString();
+    // Changing the session list page, rule, allowance policy or index version does
+    // not select different sessions. Keep the current comparison mounted during refresh.
+    const key = params.toString();
+    params.set("finding", facets.finding);
+    params.set("findingPage", String(facets.findingPage));
+    params.set("policy", facets.policy);
+    return { query: params.toString(), key };
   }, [scope.days, scope.dateRange, providerKey, familyKey, scope.pathTag, scope.showCache, facets.outliers, facets.finding, facets.effort, facets.findingPage, facets.policy]);
 
   useEffect(() => {
@@ -122,10 +127,19 @@ export function useInsights(
         if (!response.ok) throw new Error("Insights are unavailable");
         return (await response.json()) as Insights;
       })
-      .then((value) => { if (active) { setInsights(value); setError(null); } })
-      .catch((reason) => { if (active) setError(reason instanceof Error ? reason.message : "Insights are unavailable"); });
+      .then(insights => { if (active) setResult({ key, facets, insights, error: null }); })
+      .catch(reason => {
+        if (active) setResult({ key, facets, insights: null, error: reason instanceof Error ? reason.message : "Insights are unavailable" });
+      });
     return () => { active = false; };
-  }, [query, scope.collectedAt, scope.quotasCollectedAt, scope.quotaRevision]);
+  }, [key, query, revision, scope.collectedAt, scope.quotasCollectedAt, scope.quotaRevision]);
 
-  return { insights, error };
+  const changingScope = result?.key !== key;
+  // One request serves both panels. Only mark the controls whose selection changed.
+  const previous = result?.facets;
+  return {
+    insights: result?.insights, error: changingScope ? null : result?.error, changingScope,
+    updatingPolicy: previous?.policy !== facets.policy,
+    updatingFindings: previous?.finding !== facets.finding || previous?.findingPage !== facets.findingPage,
+  };
 }
