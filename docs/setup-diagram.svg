@@ -16,9 +16,39 @@
     </linearGradient>
     <linearGradient id="fade"><stop stop-color="white" stop-opacity="0"/><stop offset=".65" stop-color="white"/></linearGradient>
     <mask id="veil"><rect x="600" width="600" height="166" fill="url(#fade)"/></mask>
-    <radialGradient id="planet" cx=".28" cy=".2" r=".8">
-      <stop stop-color="#e7fbff"/><stop offset=".5" stop-color="#75c4fc"/><stop offset=".88" stop-color="#387dd4"/><stop offset="1" stop-color="#23528f"/>
+    <radialGradient id="core-halo">
+      <stop stop-color="#38e2e5" stop-opacity=".36"/>
+      <stop offset="1" stop-color="#4c9cff" stop-opacity="0"/>
     </radialGradient>
+    <radialGradient id="orb-light" cx=".32" cy=".23" r=".79">
+      <stop stop-color="#fff" stop-opacity=".96"/>
+      <stop offset=".32" stop-color="#fff" stop-opacity=".22"/>
+      <stop offset=".65" stop-color="#fff" stop-opacity="0"/>
+      <stop offset="1" stop-color="#051633" stop-opacity=".52"/>
+    </radialGradient>
+    <g id="orb">
+      <circle r="19" fill="currentColor" opacity=".09"/>
+      <circle r="13" fill="currentColor" opacity=".2"/>
+      <circle r="9" fill="currentColor"/>
+      <circle r="9" fill="url(#orb-light)" stroke="currentColor"/>
+    </g>
+    <radialGradient id="globe-shade" cx=".33" cy=".25" r=".78">
+      <stop stop-color="#315782"/>
+      <stop offset=".45" stop-color="#142941"/>
+      <stop offset=".84" stop-color="#061329"/>
+      <stop offset="1" stop-color="#0c3254"/>
+    </radialGradient>
+    <radialGradient id="globe-glass">
+      <stop offset=".72" stop-color="#85e9ff" stop-opacity="0"/>
+      <stop offset=".93" stop-color="#7fcfff" stop-opacity=".08"/>
+      <stop offset="1" stop-color="#95e6ff" stop-opacity=".32"/>
+    </radialGradient>
+    <linearGradient id="globe-rim" x2=".56" y2="1">
+      <stop stop-color="#ddffff"/>
+      <stop offset=".47" stop-color="#8dd9ff" stop-opacity=".42"/>
+      <stop offset=".82" stop-color="#82b8ff" stop-opacity=".5"/>
+      <stop offset="1" stop-color="#76caff"/>
+    </linearGradient>
     <style>
       text { font-family:"Avenir Next", "Segoe UI", Arial, sans-serif; fill:#f0f5ff; }
       .brand, .mono, .opt { font-family:Menlo, Consolas, monospace; }
@@ -201,13 +231,91 @@
       <circle cx="1141" cy="41" r="1.1" fill="#94c2ed"/>
       <circle cx="972" cy="103" r="0.71" fill="#94c2ed"/>
     </g>
-    <g fill="none" stroke="#92bfff" stroke-opacity=".38" transform="translate(1010 36) rotate(-19)">
-      <ellipse rx="250" ry="69"/><ellipse rx="180" ry="49"/><ellipse rx="103" ry="30"/>
-      <path stroke="#8edcfd" d="M-250 0a250 69 0 0 0 81 51"/>
-      <circle cx="-180" r="6" fill="#80efdc" stroke="none"/>
-      <circle cx="103" r="4" fill="#ffd093" stroke="none"/>
-      <circle cy="49" r="12" fill="url(#planet)" stroke="none"/>
+  </g>
+  <!-- Static view of HeadroomOrrery. Orbit colors follow defaultProviderColors. -->
+  <g id="headroom-orrery" transform="translate(972 71)" aria-hidden="true">
+    <ellipse rx="149" ry="92" fill="url(#core-halo)"/>
+    <g fill="none" stroke-width="1.2" opacity=".22">
+      <path d="M-117 0A117 32 0 0 1 117 0" stroke="#ff996c" transform="rotate(18)"/>
+      <path d="M-143 0A143 30 0 0 1 143 0" stroke="#eaeaea" transform="rotate(-16)"/>
+      <path d="M-170 0A170 45 0 0 1 170 0" stroke="#d7b3ff" transform="rotate(-9)"/>
+      <path d="M-198 0A198 48 0 0 1 198 0" stroke="#629dff" transform="rotate(10)"/>
     </g>
+    <g id="orrery-globe">
+      <circle r="60" fill="url(#globe-shade)"/>
+      <g transform="rotate(-16)" fill="none" stroke="#77c4ff" opacity=".23" stroke-width=".85">
+        <path d="M0 -60C-52 -46 -52 46 0 60 M0 -60C-11 -39 -11 39 0 60 M0 -60C36 -45 36 45 0 60"/>
+        <path d="M-51 -31Q-4 -11 51 -31 M-56 21Q-4 46 56 21"/>
+      </g>
+      <!-- HeadroomOrrery projection (src/scene.tsx). Yaw -0.6, pitch 0.4, ZW angle 1.36 radians.
+           The fourth coordinate blends aqua into blue. Receding edges are dimmer. -->
+      <g id="tesseract">
+        <g stroke-width="1.65" stroke-linecap="round">
+          <path d="M1.11 12.16L14.93 19.65" stroke="#58d9cf" opacity="0.39"/>
+          <path d="M1.11 12.16L5.63 -12.02" stroke="#58d9cf" opacity="0.39"/>
+          <path d="M1.11 12.16L-23.44 10.63" stroke="#58d9cf" opacity="0.39"/>
+          <path d="M5.63 -12.02L19.92 -8.64" stroke="#58d9cf" opacity="0.39"/>
+          <path d="M5.63 -12.02L-17.78 -17.1" stroke="#58d9cf" opacity="0.39"/>
+          <path d="M-23.44 10.63L-17.78 -17.1" stroke="#5ad7d1" opacity="0.4"/>
+          <path d="M14.41 -23.07L5.63 -12.02" stroke="#63c9df" opacity="0.44"/>
+          <path d="M6.95 17.88L1.11 12.16" stroke="#65c5e2" opacity="0.45"/>
+          <path d="M-27.13 -35.71L-17.78 -17.1" stroke="#68c0e7" opacity="0.47"/>
+          <path d="M-38.29 16.61L-23.44 10.63" stroke="#6abdea" opacity="0.48"/>
+          <path d="M6.95 17.88L14.41 -23.07" stroke="#73aff8" opacity="0.52"/>
+          <path d="M14.41 -23.07L44.32 -20.09" stroke="#74aef9" opacity="0.52"/>
+          <path d="M6.95 17.88L35.59 34.23" stroke="#76abfc" opacity="0.53"/>
+          <path d="M14.41 -23.07L-27.13 -35.71" stroke="#75adfa" opacity="0.53"/>
+          <path d="M6.95 17.88L-38.29 16.61" stroke="#77a9fe" opacity="0.54"/>
+          <path d="M-38.29 16.61L-27.13 -35.71" stroke="#78a8ff" opacity="0.54"/>
+          <path d="M14.93 19.65L19.92 -8.64" stroke="#58d9cf" opacity="0.71"/>
+          <path d="M19.92 -8.64L-5.48 -14.11" stroke="#59d8d0" opacity="0.72"/>
+          <path d="M-17.78 -17.1L-5.48 -14.11" stroke="#5ad6d2" opacity="0.73"/>
+          <path d="M14.93 19.65L-11.97 19.17" stroke="#5bd4d4" opacity="0.74"/>
+          <path d="M-23.44 10.63L-11.97 19.17" stroke="#5cd3d5" opacity="0.75"/>
+          <path d="M-11.97 19.17L-5.48 -14.11" stroke="#5dd2d6" opacity="0.75"/>
+          <path d="M44.32 -20.09L19.92 -8.64" stroke="#66c4e4" opacity="0.83"/>
+          <path d="M35.59 34.23L14.93 19.65" stroke="#68c1e7" opacity="0.85"/>
+          <path d="M-3.39 -37.06L-5.48 -14.11" stroke="#6bbcec" opacity="0.88"/>
+          <path d="M-18.4 39.28L-11.97 19.17" stroke="#6db8ef" opacity="0.9"/>
+          <path d="M35.59 34.23L44.32 -20.09" stroke="#76aafd" opacity="0.98"/>
+          <path d="M35.59 34.23L-18.4 39.28" stroke="#78a8ff" opacity="0.99"/>
+          <path d="M44.32 -20.09L-3.39 -37.06" stroke="#78a8ff" opacity="0.99"/>
+          <path d="M-38.29 16.61L-18.4 39.28" stroke="#78a8ff" opacity="0.99"/>
+          <path d="M-18.4 39.28L-3.39 -37.06" stroke="#78a8ff" opacity="0.99"/>
+          <path d="M-27.13 -35.71L-3.39 -37.06" stroke="#78a8ff" opacity="0.99"/>
+        </g>
+        <g fill="#bbe6ff">
+          <circle cx="6.95" cy="17.88" r="2.02" opacity="0.95"/>
+          <circle cx="35.59" cy="34.23" r="2.09" opacity="0.98"/>
+          <circle cx="14.41" cy="-23.07" r="1.97" opacity="0.93"/>
+          <circle cx="44.32" cy="-20.09" r="2.04" opacity="0.96"/>
+          <circle cx="1.11" cy="12.16" r="1.34" opacity="0.68"/>
+          <circle cx="14.93" cy="19.65" r="1.41" opacity="0.7"/>
+          <circle cx="5.63" cy="-12.02" r="1.29" opacity="0.66"/>
+          <circle cx="19.92" cy="-8.64" r="1.36" opacity="0.68"/>
+          <circle cx="-38.29" cy="16.61" r="2.14" opacity="1"/>
+          <circle cx="-18.4" cy="39.28" r="2.21" opacity="1"/>
+          <circle cx="-27.13" cy="-35.71" r="2.09" opacity="0.98"/>
+          <circle cx="-3.39" cy="-37.06" r="2.16" opacity="1"/>
+          <circle cx="-23.44" cy="10.63" r="1.46" opacity="0.72"/>
+          <circle cx="-11.97" cy="19.17" r="1.53" opacity="0.75"/>
+          <circle cx="-17.78" cy="-17.1" r="1.41" opacity="0.7"/>
+          <circle cx="-5.48" cy="-14.11" r="1.48" opacity="0.73"/>
+        </g>
+      </g>
+      <circle r="60" fill="url(#globe-glass)" stroke="url(#globe-rim)" stroke-width="1.4"/>
+      <path d="M-49 -28A56.5 56.5 0 0 1 -14 -54.75" fill="none" stroke="#d2f7ff" stroke-opacity=".5" stroke-linecap="round" stroke-width="1.6"/>
+    </g>
+    <g fill="none" stroke-width="1.4" opacity=".56">
+      <path d="M-117 0A117 32 0 0 0 117 0" stroke="#ff996c" transform="rotate(18)"/>
+      <path d="M-143 0A143 30 0 0 0 143 0" stroke="#eaeaea" transform="rotate(-16)"/>
+      <path d="M-170 0A170 45 0 0 0 170 0" stroke="#d7b3ff" transform="rotate(-9)"/>
+      <path d="M-198 0A198 48 0 0 0 198 0" stroke="#629dff" transform="rotate(10)"/>
+    </g>
+    <use id="anthropic-orb" href="#orb" color="#d97757" transform="rotate(18) translate(-111 -10.12)"/>
+    <use id="openai-orb" href="#orb" color="#eaeaea" transform="rotate(-16) translate(131 -12.03) scale(.92)"/>
+    <use id="warp-orb" href="#orb" color="#d7b3ff" transform="rotate(-9) translate(-145 23.49) scale(.92)"/>
+    <use id="antigravity-orb" href="#orb" color="#4285f4" transform="rotate(10) translate(188 15.06) scale(1.12)"/>
   </g>
   <svg x="40" y="33" width="25" height="25" xmlns="http://www.w3.org/2000/svg" viewBox="1.5 1.5 21 21" fill="none" stroke="#b7f25c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
   <path d="M20.341 6.484A10 10 0 0 1 10.266 21.85"/>
