@@ -2036,6 +2036,7 @@ await test("efficiency signal opens a focused comparison and preserves filters",
     await waitFor(() => Boolean(document.querySelector(".top-finding-panel a")), "No experiment");
     const panel = document.querySelector(".top-finding-panel")!;
     assert(panel.textContent?.includes("4 of 10 sessions used at least 50,000 input tokens"), "Wrong checkpoint count");
+    assert(panel.textContent?.includes("assistant usage events each,"), "Missing space after the event unit on Overview");
     const target = panel.querySelector("a")!.hash;
     assert(/^#pattern-[a-f0-9]{16}$/.test(target), "Invalid comparison id");
     assert(overviewRequests === 1, "Initial status caused a duplicate insights request");
@@ -2056,6 +2057,7 @@ await test("efficiency signal opens a focused comparison and preserves filters",
     assert(link.search.includes("range=7") && link.search.includes("cache=0"), "Session link dropped global filters");
     assert(document.querySelectorAll(".pattern-examples .session-verdict").length === 2, "Missing verdict controls");
     const comparison = document.querySelector<HTMLElement>(target)!;
+    assert(comparison.textContent?.includes("assistant usage events each,"), "Missing space after the event unit in Data");
     comparison.style.width = "310px";
     assert(comparison.scrollWidth <= comparison.clientWidth + 1, "Comparison overflowed at narrow width");
     assert(getComputedStyle(comparison.querySelector(".pattern-examples")!).gridTemplateColumns.split(" ").length === 1, "Examples did not stack");

@@ -23,8 +23,8 @@ export function PatternExplanation({ pattern }: { pattern: EfficiencyPattern }) 
       <p>
         Median input was <b>{compactTokens.format(input.median)}</b> tokens in these sessions
         and <b>{compactTokens.format(input.baseline)}</b> across all {pattern.sessions}.
-        {workflow && <> These sessions had a median of {workflow.high.events} {unit}
-          each, compared with {workflow.rest.events} in the remaining sessions.
+        {workflow && <> These sessions had a median of {workflow.high.events} {unit} each,
+          compared with {workflow.rest.events} in the remaining sessions.
           Median input per event was {compactTokens.format(workflow.high.perEvent)} versus {compactTokens.format(workflow.rest.perEvent)} tokens.</>}
       </p>
       {input.checkpoint ? (
