@@ -5,6 +5,33 @@ All notable changes to AI Usage Observatory are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.43.0] - 2026-12-13
+
+### Added
+
+- Compare the same days in **Separate**, **Overlay**, or **By agent**. Pin a day or hour to see total tokens, provider totals across projects, and each project's input, output, cache reads, and cache writes. Expand the model and API cost details for the same selection.
+- Choose a rolling period, a historical day, a Monday–Sunday week, a month, or a custom date range. A single day shows sessions by their last active hour.
+- Follow **Efficiency Signal** from Overview to a matching comparison in Data. Compare high-input and typical sessions side by side, open either example, and rate the outcome. A checkpoint suggestion requires repeated high input and supporting activity records. Cost comparisons require matching price data.
+
+### Changed
+
+- The **UI overhaul** brings split five-hour and weekly gauges, reported subscription tiers, and redesigned quota details to Overview. Quick Quota Overview uses the same arcs and a responsive grid. The 3D orrery stays on the dashboard.
+- **Google Antigravity** shows its reported plan beside the gauges and separates model limits from the main windows in Quick Quota Overview. Daily activity keeps Antigravity quota history in scope even on days without tokens. Gemini activity from other agents stays separate.
+- Activity bars share a baseline. Numbered quota markers reveal the matching event card. Explorer and Projects place details below the charts. Effort bars group levels by model, and project session lists scroll independently.
+- Data now shows the evidence behind three session review rules. Cache hit rates include recorded writes in the denominator. Chart layout, measure, and headroom selection persist locally. Both headroom windows start enabled for all agents, and summary averages start collapsed.
+
+### Fixed
+
+- Keep agent filters when changing dates and restore Data filters and pagination when returning from an example session.
+- Preserve API costs when cache tokens are hidden. Keep hourly sessions and project token breakdowns when a daily total is missing. Handle malformed session dates and shorter activity histories safely.
+- Keep last-known balances separate from refresh errors, distinguish fractional balances from empty or full windows, and prevent info popovers from flashing in the corner.
+
+### Removed
+
+- Removed speculative savings, estimated turns, inferred context sizes, and comparisons of session flag rates from experimental analytics. Retired the `missed-clear`, `output-starved`, and `model-tier-mismatch` rules and the cache amortization advice.
+
+[View the v1.43.0 screenshots](docs/screenshots/releases/v1.43.0), including all three 14-day activity layouts, Antigravity details, and Data comparisons.
+
 ## [1.42.0] - 2026-12-11
 
 ### Added
@@ -1330,6 +1357,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - Correct path- and date-filtered totals, session extraction, navigation and
   modal behavior, project controls, and accessibility focus states.
 
+[1.43.0]: https://github.com/anobjectn/ai-usage-observatory/compare/v1.42.0...v1.43.0
 [1.42.0]: https://github.com/anobjectn/ai-usage-observatory/compare/v1.41.0...v1.42.0
 [1.17.0]: https://github.com/anobjectn/ai-usage-observatory/compare/v1.16.2...v1.17.0
 [1.16.2]: https://github.com/anobjectn/ai-usage-observatory/compare/v1.16.1...v1.16.2
