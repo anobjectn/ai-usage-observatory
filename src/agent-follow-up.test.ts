@@ -76,6 +76,27 @@ describe("investigation prompts", () => {
     expect(url.hash).toBe("");
   });
 
+  test("copied links keep a safe provider union or omit the entire filter", () => {
+    const copy = (...selection: string[]) => {
+      const source = new URL(page);
+      source.searchParams.delete("agent");
+      for (const entry of selection) source.searchParams.append("agent", entry);
+      const prompt = investigationPrompt({ group, finding }, source);
+      const link = new URL(prompt.split("\n").find(line => line.startsWith("http"))!);
+      expect(link.searchParams.get("session")).toBe(group.sessionId);
+      expect(link.searchParams.get("from")).toBe("2026-07-01");
+      expect(link.searchParams.get("cache")).toBe("0");
+      expect(link.href).not.toMatch(/secret|private|password/);
+      return link.searchParams.getAll("agent");
+    };
+    const providers = ["agent:codex", "agent:antigravity"];
+    expect(copy(...providers)).toEqual(providers);
+    expect(copy("agent:codex", "antigravity:gemini-example")).toEqual([]);
+    expect(copy("agent:antigravity", "model:private")).toEqual([]);
+    expect(copy("agent:codex")).toEqual([]);
+    expect(copy("model:private")).toEqual([]);
+  });
+
   test("cost examples retain the price comparison and encode each ID as one parameter", () => {
     const text = investigationPrompt({ range: null, pattern: {
       provider: "codex", family: "gpt-example", project: "private", id: "unused", sessions: 10,

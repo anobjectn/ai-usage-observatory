@@ -59,6 +59,13 @@ export function writeUrlFilters(params: URLSearchParams, filters: UrlFilters) {
   if (!filters.showCache) params.set("cache", "0");
 }
 
+/** Open session and copied investigation links use the same route and encoding. */
+export function sessionSearch(sessionId: string, filters: UrlFilters) {
+  const params = new URLSearchParams({ view: "sessions", session: sessionId });
+  writeUrlFilters(params, filters);
+  return "?" + params.toString();
+}
+
 /** Copies only the filter keys, for links that rebuild the rest of the query string. */
 export function carryUrlFilters(from: URLSearchParams, to: URLSearchParams) {
   writeUrlFilters(to, parseUrlFilters(from));

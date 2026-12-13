@@ -1,7 +1,7 @@
 import type { EfficiencyPattern } from "../../types";
 import type { DateRange } from "../../time-range";
-import { parseUrlFilters, writeUrlFilters } from "../../url-filters";
-import { percent, providerLabel, type FindingGroup } from "./insights";
+import { parseUrlFilters, sessionSearch } from "../../url-filters";
+import { percent, providerLabel, type FindingGroup, type Provider } from "./insights";
 
 export type Investigation =
   | { pattern: EfficiencyPattern; range: DateRange | null }
@@ -13,15 +13,16 @@ export function exampleLabel(kind: "input" | "cost", index: number) {
 
 // Build from an allowlist. Do not share the current hash, path tags, arbitrary query
 // parameters or credentials. Keep the reporting window and cache display setting.
-function sessionLink(id: string, page: URL) {
+function sessionLink(id: string, page: URL, provider: Provider) {
   if (!id || /[/\\\p{C}]/u.test(id)) return "Session link omitted.";
-  const link = new URL("/", page.origin);
-  link.searchParams.set("view", "sessions");
-  link.searchParams.set("session", id);
   const filters = parseUrlFilters(page.searchParams);
-  writeUrlFilters(link.searchParams, {
-    ...filters, pathTag: "all", agent: filters.agent.filter(value => /^agent:(claude|codex|antigravity)$/.test(value)),
-  });
+  // Agent selections form a union. Dropping only the private model entries could
+  // leave a filter that excludes the linked session. Keep safe selections whole.
+  const agent = provider === "anthropic" ? "claude" : provider;
+  const keepAgents = filters.agent.includes(`agent:${agent}`) &&
+    filters.agent.every(value => /^agent:(claude|codex|antigravity)$/.test(value));
+  const link = new URL("/", page.origin);
+  link.search = sessionSearch(id, { ...filters, pathTag: "all", agent: keepAgents ? filters.agent : [] });
   return link.href;
 }
 
@@ -57,7 +58,7 @@ function patternEvidence(pattern: EfficiencyPattern, range: DateRange | null, pa
       `${number.format(example.input)} input tokens`, `${number.format(example.output)} output tokens`];
     if (example.events !== null) facts.push(`${example.events} ${unit}${example.events === 1 ? "" : "s"}`);
     if (example.share !== undefined) facts.push(`${percent(example.share, 1)} of estimated cost for input`);
-    lines.push("", facts.join(" · "), sessionLink(example.id, page));
+    lines.push("", facts.join(" · "), sessionLink(example.id, page, provider));
   }
   return lines;
 }
@@ -96,7 +97,7 @@ export function investigationPrompt(evidence: Investigation, page: URL) {
       lines.push(`Token counts · Uncached input ${number.format(tokens.inputTokens)} · Output ${number.format(tokens.outputTokens)} · Cache reads ${number.format(tokens.cacheReadTokens)}` +
         (tokens.cacheCreationTokens ? ` · Cache writes ${number.format(tokens.cacheCreationTokens)}` : ""));
     }
-    lines.push(sessionLink(group.sessionId, page));
+    lines.push(sessionLink(group.sessionId, page, group.provider));
   }
   return [...lines, "", "Cite the evidence for each conclusion. Suggest one check for the next similar task."].join("\n");
 }

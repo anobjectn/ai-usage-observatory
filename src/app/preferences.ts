@@ -3,7 +3,7 @@ import { Activity, Atom, FolderGit2, Gauge, Layers3, Orbit } from "lucide-react"
 import { type ProviderColors, type SceneEffects } from "../scene";
 import type { HeadroomProvider } from "../quota-headroom";
 import type { DashboardData, Session, SessionDetail } from "../types";
-import { carryUrlFilters } from "../url-filters";
+import { carryUrlFilters, parseUrlFilters, sessionSearch } from "../url-filters";
 
 export type View =
   "overview" | "explorer" | "sessions" | "projects" | "models" | "sources";
@@ -443,11 +443,7 @@ function clearSearchKeepingFilters(url: URL) {
 
 export function sessionHref(sessionId: string) {
   const url = new URL(typeof window === "undefined" ? "http://localhost/" : window.location.href);
-  const filters = clearSearchKeepingFilters(url);
-  url.searchParams.set("view", "sessions");
-  url.searchParams.set("session", sessionId);
-  carryUrlFilters(filters, url.searchParams);
-  return `${url.pathname}${url.search}`;
+  return url.pathname + sessionSearch(sessionId, parseUrlFilters(url.searchParams));
 }
 
 export function viewHref(view: View) {

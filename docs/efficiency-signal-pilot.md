@@ -40,6 +40,10 @@ Open **Data → Recurring patterns**. Compare the goals and the results of the t
 
 The investigation includes the provider, model, dates and measurements for the observation. It links to one session for a finding or both examples for a comparison. Links contain session IDs. An agent with access to this app can open those records. The copied text excludes transcripts, notes, ratings, project names, path tags and unrelated URL parameters. Agents without access can use the measurements and report what they cannot verify.
 
+Copied links keep the date and cache settings. They keep the agent filter only if it contains supported whole agents and includes the linked session’s agent. If you select a model, the link omits the entire agent filter. This keeps model filters private and prevents a partial selection from excluding the session.
+
+Each individual finding supplies its own token counts. A dashboard refresh cannot replace those counts while the earlier finding is visible. High-read prompts show the session’s cache reads per output token and the group median.
+
 Each practice link opens the provider’s guide for that observation without a referrer. A card with both input and cost evidence includes both guides. Antigravity cost links use the model vendor’s rate guide where available. Mixed or uncertain cache traffic links to Antigravity token accounting. A cost share describes the mix of tokens at pay-as-you-go rates. It cannot establish savings.
 
 ## Reproduction
