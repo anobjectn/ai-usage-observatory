@@ -434,11 +434,11 @@ export function Overview({
           {showAverages ? "Hide averages" : "Show daily, weekday and weekend averages"}
         </button>
         <article className="panel usage-trajectory-panel">
-          {spanDays === 1 && daily.length === 1 ? (
+          {spanDays === 1 && dateRange ? (
             <HourlyProviderTimeline
               key={timelineKey}
               agent={agent}
-              date={daily[0].period}
+              date={dateRange.from}
               sessions={sessions}
               quotaHistory={data.quotas.history}
               timeZone={data.timeZone}
@@ -448,6 +448,8 @@ export function Overview({
           ) : (
             <ProviderTimeline
               key={timelineKey}
+              dateRange={dateRange ?? availableRange}
+              agent={agent}
               rows={daily}
               projectActivity={projectActivity}
               activeProvider={selectionProvider(agent)}

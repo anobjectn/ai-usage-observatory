@@ -1,7 +1,7 @@
 import { createRoot } from "react-dom/client";
 import { useCallback } from "react";
 import { App } from "../../src/App";
-import { activityDisplayStorageKey } from "../../src/app/preferences";
+import { withoutCacheMetricRow } from "../../src/app/analytics";
 import { quotaRetryDelaysMs, useSessionQuotaContexts } from "../../src/hooks/use-session-quota-contexts";
 import { useUpdate } from "../../src/hooks/use-update";
 import { UpdateControl } from "../../src/components/update-control";
@@ -18,6 +18,7 @@ import "../../src/styles/index.css";
 const ready = await fetch("/__browser-test/ready").then((response) => response.json()).catch(() => null);
 if (ready?.isolatedFixture !== true) throw new Error("Start bun run test:browser before opening this page");
 
+const activityDisplayStorageKey = "usage-observatory:activity-display";
 const result = { passed: [] as string[], failed: [] as string[] };
 const rootElement = document.getElementById("root")!;
 let root = createRoot(rootElement);
@@ -1331,6 +1332,70 @@ await test("provider bars share a floor and quiet days retain quota events on sm
     const [a, , b] = bars();
     assert(a.height.baseVal.value === b.height.baseVal.value, "Equal usage should have equal height across agent rows");
     assert(doc.documentElement.scrollWidth <= 391, "The chart widened the mobile viewport");
+  } finally {
+    fixtureRoot.unmount();
+    remove();
+    localStorage.removeItem(activityDisplayStorageKey);
+  }
+});
+
+await test("refreshing a shorter timeline clears stale hover and keeps quota-only providers and quiet edges", async () => {
+  const { doc, root: fixtureRoot, remove } = frameRoot(1000);
+  const now = Date.parse("2026-07-12T14:00:00Z");
+  const days = antigravityDailyRows(now).map(day => ({
+    ...day, agent: "codex", agents: day.agents!.map(row => ({ ...row, agent: "codex" })),
+  }));
+  const show = (rows: typeof days, bounded = false, codexOnly = false) => fixtureRoot.render(
+    <ProviderTimeline rows={rows} projectActivity={[]} activeProvider={codexOnly ? "codex" : null}
+      dateRange={bounded ? { from: days[0].period, to: days[3].period } : null}
+      quotaHistory={antigravityQuotaHistory(now)} timeZone="UTC" emptyText="No activity" headroomOverlay />,
+  );
+  try {
+    show(days);
+    const plot = () => doc.querySelector<SVGSVGElement>(".activity-plot svg");
+    await waitFor(() => plot()?.getAttribute("aria-valuemax") === "4", "Missing days");
+    const edge = plot()!.getBoundingClientRect().right - 2;
+    plot()!.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: edge, pointerType: "mouse" }));
+    await waitFor(() => plot()?.getAttribute("aria-valuenow") === "4", "Last day did not preview");
+    show(days.slice(0, 2));
+    await waitFor(() => plot()?.getAttribute("aria-valuemax") === "2", "Shorter series did not render");
+    assert(plot()?.getAttribute("aria-valuenow") === "0", "Removed day stayed active");
+    const lines = () => doc.querySelectorAll('g[data-window][data-provider="antigravity"]').length;
+    for (const rows of [days.slice(0, 2), days.slice(-1), []]) {
+      show(rows, true);
+      await waitFor(() => doc.querySelectorAll('rect[data-provider]').length === rows.length &&
+        plot()?.getAttribute("aria-valuemax") === "4", "Selected period lost its quiet days");
+      assert(lines() === 2 && !!doc.querySelector("[data-event]"), "A quota-only provider disappeared");
+    }
+    show(days, true, true);
+    await waitFor(() => lines() === 0 && !doc.querySelector("[data-event]"), "Filtered provider retained quotas");
+  } finally {
+    fixtureRoot.unmount();
+    remove();
+  }
+});
+
+await test("hiding cache preserves cache-only costs in the graph and pinned provider detail", async () => {
+  const { doc, root: fixtureRoot, remove } = frameRoot(1000);
+  const day = antigravityDailyRows()[0];
+  const base = { ...day.agents![0], modelBreakdowns: [], outputTokens: 0 };
+  const cache = { ...base, agent: "claude", inputTokens: 0, cacheReadTokens: 1_000_000, totalTokens: 1_000_000, totalCost: 0.30 };
+  const codex = { ...base, agent: "codex", inputTokens: 100_000, cacheReadTokens: 0, totalTokens: 100_000, totalCost: 0.20 };
+  localStorage.setItem(activityDisplayStorageKey, JSON.stringify({ cost: true }));
+  try {
+    for (const agents of [[cache, codex], [cache]]) {
+      const inputTokens = agents.length === 2 ? 100_000 : 0;
+      const totalCost = agents.length === 2 ? 0.50 : 0.30;
+      const row = withoutCacheMetricRow({ ...cache, agents, inputTokens, totalTokens: inputTokens + 1_000_000, totalCost });
+      fixtureRoot.render(<ProviderTimeline rows={[row]} projectActivity={[]} activeProvider={null}
+        quotaHistory={undefined} timeZone="UTC" emptyText="No activity" />);
+      const amount = "$" + totalCost.toFixed(2);
+      await waitFor(() => doc.querySelector(".activity-reading b")?.textContent === amount, "Lost cache costs in chart");
+      doc.querySelector(".activity-plot svg")!.dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true }));
+      await waitFor(() => doc.querySelector(".activity-models .tooltip-columns:nth-child(2)")?.textContent?.includes(amount) === true,
+        "Lost cache costs in pinned provider detail");
+      assert(doc.querySelector(".activity-total strong")?.textContent === inputTokens.toLocaleString() + " tokens", "Hidden tokens were counted");
+    }
   } finally {
     fixtureRoot.unmount();
     remove();

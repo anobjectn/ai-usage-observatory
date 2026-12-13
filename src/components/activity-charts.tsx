@@ -39,9 +39,9 @@ import type {
 } from "../types";
 import { dailyQuotaMarkers, hourlyQuotaMarkers, markerProviderNames } from "../quota-markers";
 import { Empty, Segmented } from "../views/chrome";
-import { agentSelectionParams, selectAgentRow, type AgentSelection } from "../agent-filter";
+import { agentSelectionParams, selectionProvider, selectAgentRow, type AgentSelection } from "../agent-filter";
 import { familyOf } from "../model-family";
-import { shiftDateKey, type DateRange } from "../time-range";
+import { rangeLength, shiftDateKey, type DateRange } from "../time-range";
 import { PinnableChartTooltip, useChartTooltipHold } from "./chart-pins";
 import { TooltipMoreDisclosure } from "./tooltip-disclosure";
 import { PieGlyph } from "./pie-glyph";
@@ -826,7 +826,7 @@ function timelineProviderEntries(
       tokens: row?.[provider.key] ?? 0,
       cost: row?.costs?.[provider.key] ?? 0,
     }))
-    .filter((entry) => entry.tokens > 0);
+    .filter((entry) => entry.tokens > 0 || entry.cost > 0);
 }
 
 /** The providers with quota history, in the order charts and tooltips list them. */
@@ -1365,8 +1365,42 @@ function ActivityDetail({
   );
 }
 
+function activityDates(
+  periods: string[], dateRange: DateRange | null | undefined, timeZone: string, quotaHistory: DashboardData["quotas"]["history"],
+) {
+  // Include quiet days at either end too. A URL can span millennia, so for
+  // unusually wide ranges only pad between recorded activity and quota dates.
+  let from = dateRange?.from ?? periods[0];
+  let to = dateRange?.to ?? periods.at(-1);
+  const today = dateKeyInTimeZone(new Date(), timeZone);
+  if (to && today && to > today && dateRange) to = today;
+  const maxPaddedDays = 3660;
+  if (from && to && rangeLength({ from, to }) > maxPaddedDays) {
+    const observed = [
+      ...(quotaHistory?.series ?? []).map((point) => point.capturedAt),
+      ...(quotaHistory?.windows ?? []).flatMap((window) => window.reachedAt),
+      ...(quotaHistory?.codexBankedResets.used ?? []).map((reset) => reset.usedAt),
+    ].map((time) => dateKeyInTimeZone(new Date(time), timeZone));
+    const start = from;
+    const end = to;
+    const bounds = [...new Set([...periods, ...observed])].filter((day): day is string =>
+      !!day && day >= start && day <= end).sort();
+    from = bounds[0];
+    to = bounds.at(-1);
+    if (from && to && rangeLength({ from, to }) > maxPaddedDays) return bounds;
+  }
+  const dates: string[] = [];
+  for (let day = from; day && to && day <= to; day = shiftDateKey(day, 1)) {
+    dates.push(day);
+    if (day === to) break;
+  }
+  return dates;
+}
+
 export function ProviderTimeline({
   rows,
+  dateRange,
+  agent,
   projectActivity,
   activeProvider,
   quotaHistory,
@@ -1375,6 +1409,8 @@ export function ProviderTimeline({
   headroomOverlay = false,
 }: {
   rows: MetricRow[];
+  dateRange?: DateRange | null;
+  agent?: AgentSelection;
   projectActivity: TimelineProject[];
   activeProvider: (typeof providerSeries)[number]["key"] | null;
   quotaHistory: DashboardData["quotas"]["history"];
@@ -1393,10 +1429,7 @@ export function ProviderTimeline({
   // Keep an empty day on the time axis so a quiet day cannot compress the
   // distance between spikes or remove an observed quota event.
   const series = new Map(rows.map((row) => [row.period, row]));
-  const dates: string[] = [];
-  for (let day = rows[0]?.period; day && day <= rows.at(-1)!.period; day = shiftDateKey(day, 1)) {
-    dates.push(day);
-  }
+  const dates = activityDates([...series.keys()], dateRange, timeZone, quotaHistory);
   const data = dates.map((period) => {
     const row = series.get(period);
     const values = { anthropic: 0, codex: 0, warp: 0, antigravity: 0 };
@@ -1444,14 +1477,15 @@ export function ProviderTimeline({
       }),
     };
   });
-  return <ActivityPlot data={data} activeProvider={activeProvider} quotaHistory={quotaHistory}
+  return <ActivityPlot data={data} agent={agent} activeProvider={activeProvider} quotaHistory={quotaHistory}
     timeZone={timeZone} emptyText={emptyText} headroomOverlay={headroomOverlay} />;
 }
 
 function ActivityPlot({
-  data, activeProvider, quotaHistory, timeZone, emptyText, headroomOverlay, hourlyDate,
+  data, agent, activeProvider, quotaHistory, timeZone, emptyText, headroomOverlay, hourlyDate,
 }: {
   data: Array<TimelineTooltipRow & GraphPoint>;
+  agent?: AgentSelection;
   activeProvider: ProjectActivity["provider"] | null;
   quotaHistory: DashboardData["quotas"]["history"];
   timeZone: string;
@@ -1460,29 +1494,44 @@ function ActivityPlot({
   hourlyDate?: string;
 }) {
   const [focus, setFocus] = useState<ActivityFocus>(null);
-  const [hover, setHover] = useState(-1);
+  const [hoveredPoint, setHoveredPoint] = useState<string>();
   const { rows, markers, providers } = useMemo(() => {
     const periods = data.map((row) => row.period ?? row.hour!);
-    const history = headroomOverlay ? quotaHistory : undefined;
+    // Scope observations by the explicit selection, independent of token traffic.
+    const selected = activeProvider ? [activeProvider] : agent?.map((entry) => selectionProvider([entry]));
+    const scope = selected?.length && !selected.includes(null) ? new Set(selected) : null;
+    const history = !headroomOverlay ? undefined : scope && quotaHistory
+      ? { ...quotaHistory, series: quotaHistory.series?.filter((point) => scope.has(point.provider)) }
+      : quotaHistory;
     const weekly = timelineHeadroomSeries(history, periods, timeZone, "weekly", hourlyDate);
     const short = timelineHeadroomSeries(history, periods, timeZone, "fiveHour", hourlyDate);
     const rows = data.map((row, i) => ({
       ...row, headroom: weekly.get(periods[i]), fiveHourHeadroom: short.get(periods[i]),
     }));
-    const markers = hourlyDate
+    const events = hourlyDate
       ? hourlyQuotaMarkers(quotaHistory, hourlyDate, activeProvider, timeZone)
       : dailyQuotaMarkers(quotaHistory, periods, activeProvider, timeZone);
+    const markers = scope ? events.filter((marker) => scope.has(marker.provider)) : events;
     const totals = providerSeries.map((provider) => ({
       ...provider, value: data.reduce((sum, row) => sum + row[provider.key], 0),
+      // Hiding cache tokens does not remove their API cost. A provider
+      // can also have quota readings on days with no local activity.
+      hasCost: data.some((row) => (row.costs?.[provider.key] ?? 0) > 0),
+      hasQuota: provider.key !== "warp" && rows.some(({ headroom, fiveHourHeadroom }) =>
+        headroom?.[provider.key] != null || fiveHourHeadroom?.[provider.key] != null),
     }));
     return {
       rows,
-      markers: markers.sort((a, b) => hourlyDate ? Number(a.x) - Number(b.x) : a.x.localeCompare(b.x)),
-      providers: totals.filter((p) => p.value > 0).sort((a, b) => b.value - a.value),
+      markers,
+      providers: totals.filter((p) => p.value > 0 || p.hasCost || p.hasQuota ||
+        markers.some((marker) => marker.provider === p.key))
+        .sort((a, b) => b.value - a.value),
     };
-  }, [data, headroomOverlay, quotaHistory, hourlyDate, activeProvider, timeZone]);
+  }, [data, headroomOverlay, quotaHistory, hourlyDate, activeProvider, agent, timeZone]);
   if (!providers.length) return <><h2>{hourlyDate ? "Hourly activity" : "Daily activity"}</h2><Empty text={emptyText} /></>;
   const pinned = focus && rows.some((row) => (row.period ?? row.hour) === focus.point) ? focus : null;
+  const hover = hoveredPoint == null ? -1 : rows.findIndex((row) => (row.period ?? row.hour) === hoveredPoint);
+  const setHover = (index: number) => setHoveredPoint(rows[index]?.period ?? rows[index]?.hour);
   const preview = !pinned && rows[hover];
   return (
     <ActivityGraph rows={rows} providers={providers} markers={markers} timeZone={timeZone} hourlyDate={hourlyDate}
@@ -1629,7 +1678,7 @@ export function HourlyProviderTimeline({
         .sort((a, b) => b.tokens - a.tokens);
     }),
   );
-  return <ActivityPlot data={data} activeProvider={activeProvider} quotaHistory={quotaHistory}
+  return <ActivityPlot data={data} agent={agent} activeProvider={activeProvider} quotaHistory={quotaHistory}
     timeZone={timeZone} emptyText={emptyText} headroomOverlay hourlyDate={date} />;
 }
 

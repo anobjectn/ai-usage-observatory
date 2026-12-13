@@ -189,7 +189,7 @@ export function ActivityGraph({
 }) {
   const { layout, setLayout, cost, setCost, events, setEvents, headroom: choice, setHeadroom } = useActivitySettings();
   const [shown, setShown] = useState(savedHeadroomLines);
-  const active = focus ? rows.findIndex((row) => pointKey(row) === focus.point) : hover;
+  const active = focus ? rows.findIndex((row) => pointKey(row) === focus.point) : rows[hover] ? hover : -1;
   const pinned = !!focus && active >= 0;
   const activeMarker = markers.find((marker) => marker.key === focus?.marker);
   const selectedEvent = events && rows[active] && (activeMarker?.x === pointKey(rows[active])

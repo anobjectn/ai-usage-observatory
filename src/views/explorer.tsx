@@ -7,7 +7,7 @@ import type { DashboardData, MetricRow, Session } from "../types";
 import { Empty, PageTitle, Segmented } from "./chrome";
 import { selectionProvider, type AgentSelection } from "../agent-filter";
 import { filterEmptyMessage } from "../filter-summary";
-import { metricRangeSpanDays, type DateRange, type MetricRange } from "../time-range";
+import { availableDateRange, metricRangeSpanDays, type DateRange, type MetricRange } from "../time-range";
 import { type Metric } from "../app/preferences";
 import { modelDistribution } from "../app/analytics";
 import {
@@ -95,11 +95,11 @@ export function Explorer({
         description="Activity beside observed weekly headroom, so a spike can be read against what it did to the allowance. Global agent and path filters stay linked across the workspace."
       />
       <section className="panel explorer-main usage-trajectory-panel">
-        {singleDay && rows.length === 1 ? (
+        {singleDay && dateRange ? (
           <HourlyProviderTimeline
             key={timelineKey}
             agent={agent}
-            date={rows[0].period}
+            date={dateRange.from}
             sessions={sessions}
             quotaHistory={data.quotas.history}
             timeZone={data.timeZone}
@@ -109,6 +109,8 @@ export function Explorer({
         ) : (
           <ProviderTimeline
             key={timelineKey}
+            dateRange={dateRange ?? availableDateRange(data.daily)}
+            agent={agent}
             rows={rows}
             projectActivity={projectActivity}
             activeProvider={selectionProvider(agent)}
