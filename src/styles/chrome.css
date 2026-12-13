@@ -716,18 +716,6 @@ main {
   position: relative;
   min-width: 0;
 }
-.time-range-segmented {
-  white-space: nowrap;
-}
-.time-range-select {
-  display: none;
-}
-/* The select drops its own outline (primitives.css), so its segmented frame carries the ring. */
-.time-range-segmented:has(.time-range-select:focus-visible) {
-  outline: 2px solid var(--color-accent);
-  outline-offset: 2px;
-}
-
 /* Filters tray. Above 900px it dissolves into the topbar row; below, the Filters button opens it. */
 .filters-button {
   display: none;
@@ -739,27 +727,62 @@ main {
 .cache-control-slot--tray {
   display: none;
 }
-.time-range-segmented .time-range-custom {
-  display: flex;
+.time-range-custom {
+  display: inline-flex;
   align-items: center;
-  gap: var(--space-1);
+  justify-content: center;
+  gap: var(--space-2);
+  height: var(--control-height);
+  max-width: 100%;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-control);
+  background: var(--gradient-panel);
+  color: var(--color-text);
+  font: var(--text-xs) var(--font-label);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color .15s, background-color .15s;
+}
+.time-range-custom:is(:hover,[aria-expanded=true]) {
+  border-color: var(--color-accent);
+  background: var(--color-surface-raised);
 }
 .time-range-custom svg {
-  width: 13px;
-  height: 13px;
+  flex: none;
+  width: 15px;
+  height: 15px;
+  color: var(--color-text-muted);
+}
+.time-range-custom[aria-expanded=true] svg:last-child {
+  transform: rotate(180deg);
+}
+.time-range-custom span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.time-range-short {
+  display: none;
 }
 .date-range-popover {
   position: absolute;
   right: 0;
   top: calc(100% + 8px);
   z-index: 55;
-  width: 310px;
+  width: min(360px,100vw - 26px);
+  max-height: calc(100dvh - 140px);
+  overflow-y: auto;
   padding: var(--space-3-5);
   border: 1px solid var(--color-border-strong);
   border-radius: var(--radius-card);
   background: color-mix(in srgb,var(--color-surface-overlay) 96%,var(--color-bg-deep));
   box-shadow: var(--shadow-xl);
   animation: detail-action-menu-in .14s ease-out both;
+}
+.date-range-popover[data-above=true] {
+  top: auto;
+  bottom: calc(100% + 8px);
 }
 .date-range-popover__head {
   display: flex;
@@ -773,10 +796,11 @@ main {
 }
 .date-range-fields {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2,minmax(0,1fr));
   gap: var(--space-2);
 }
 .date-range-fields label {
+  min-width: 0;
   height: auto;
   padding: 0;
   border: 0;
@@ -794,6 +818,7 @@ main {
   text-transform: uppercase;
 }
 .date-range-fields input {
+  min-width: 0;
   width: 100%;
   height: var(--control-height);
   padding: 0 var(--space-2);
@@ -808,6 +833,22 @@ main {
   border-color: var(--color-accent);
   outline: 2px solid color-mix(in srgb,var(--color-accent) var(--tint-bold),transparent);
   outline-offset: 1px;
+}
+.date-range-fields label:only-child {
+  grid-column: 1 / -1;
+}
+.date-range-popover__head .segmented {
+  margin-block: var(--space-2);
+}
+.date-range-popover__head .segmented button {
+  flex: 1;
+  padding-inline: var(--space-1);
+}
+.date-range-preview {
+  display: block;
+  font: var(--text-xs)/1.5 var(--font-body);
+  margin-top: var(--space-2);
+  color: var(--color-text-muted);
 }
 .date-range-error {
   display: block;
@@ -1658,7 +1699,7 @@ main {
 
 @media (min-width:901px) and (max-width:1640px) {
   /* Clipped, not `display: none`: the text is still the accessible name of Path and Show cache. */
-  .global-controls label span {
+  .global-controls label:not(.date-range-fields label) span {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -1727,16 +1768,11 @@ main {
   .benchmark-split-pill {
     display: none;
   }
-  .time-range-segmented button {
-    padding-left: var(--space-1);
-    padding-right: var(--space-1);
-    font-size: var(--text-2xs);
-  }
-  .date-range-popover {
+  .topbar .date-range-popover {
     position: fixed;
     left: 13px;
     right: 13px;
-    top: 78px;
+    top: calc(100% + 4px);
     width: auto;
   }
   .date-range-fields {
@@ -2771,10 +2807,6 @@ main {
   .cache-control-slot--bar {
     display: none;
   }
-  .time-range-segmented button {
-    padding-left: var(--space-2);
-    padding-right: var(--space-2);
-  }
   .headroom-orrery {
     position: absolute;
     right: -70px;
@@ -2844,21 +2876,10 @@ main {
   }
 }
 
-/* Seven presets do not fit beside the other controls below this width; the select carries them
-   and the calendar button stays. */
-@media (max-width:1360px) {
-  .time-range-segmented>button:not(.time-range-custom) {
-    display: none;
-  }
-  .time-range-control {
-    flex: 0 0 auto;
-  }
-  .time-range-select {
-    display: block;
-    height: 100%;
-    padding-right: var(--space-5-5);
-    font: var(--text-xs) var(--font-label);
-  }
+@media (min-width:441px) and (max-width:1360px) {
+  .topbar .time-range-custom span:first-of-type { display: none; }
+  .topbar .time-range-short { display: inline; }
+  .topbar .time-range-custom { padding-inline: var(--space-2); gap: var(--space-1); }
 }
 
 /* Phones. The icon-only actions are square. Below 440px the bar cannot hold every control in one
@@ -2895,12 +2916,8 @@ main {
     order: 1;
     flex: 1 0 100%;
   }
-  .time-range-segmented {
-    display: flex;
-    height: var(--control-height);
-  }
-  .time-range-select {
-    flex: 1;
+  .time-range-custom {
+    width: 100%;
   }
 }
 
@@ -3219,11 +3236,8 @@ aside > * {
   .benchmark-split-pill :is(button,a) {
     width: 40px;
   }
-  .time-range-segmented {
+  .time-range-custom,.date-range-popover__head .segmented {
     height: var(--control-height-touch);
-  }
-  .time-range-segmented .time-range-custom {
-    width: var(--control-height-touch);
   }
 }
 

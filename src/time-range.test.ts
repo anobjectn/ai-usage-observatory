@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  calendarPeriod,
   metricRangeRows,
   resolvedDateRange,
   validDateKey,
@@ -35,4 +36,12 @@ describe("time ranges", () => {
     expect(validDateKey("2026-02-30")).toBe(false);
     expect(validDateRange({ from: "2026-07-20", to: "2026-07-10" })).toBe(false);
   });
+});
+
+test("calendar periods include the picked day across DST, year and leap boundaries", () => {
+  expect(calendarPeriod("2026-03-08", "day")).toEqual({ from: "2026-03-08", to: "2026-03-08" });
+  expect(calendarPeriod("2026-03-08", "week")).toEqual({ from: "2026-03-02", to: "2026-03-08" });
+  expect(calendarPeriod("2025-12-29", "week")).toEqual({ from: "2025-12-29", to: "2026-01-04" });
+  expect(calendarPeriod("2024-02-17", "month")).toEqual({ from: "2024-02-01", to: "2024-02-29" });
+  expect(calendarPeriod("2025-02-29", "month")).toBeNull();
 });

@@ -19,7 +19,6 @@ import { warpQuotaSummary } from "../warp-quota";
 import { type QuotaNotice } from "../quota-notice";
 import type { DashboardData, QuotaReach, QuotaProvider } from "../types";
 import { ChartTooltipContext } from "./chart-pins";
-import { PieGlyph } from "./pie-glyph";
 import {
   formatDuration,
   formatDate,
@@ -416,13 +415,13 @@ function dialStateLabel(state: string): string {
   return state;
 }
 
-/* The glance names each window in a character or two; its info popover spells the window out.
+/* The glance keeps the plan window readable; its info popover spells the window out.
    A window named in several words (Antigravity's model windows) carries a short form of its own,
    since one letter would not tell "Claude and GPT models (5h)" from "Claude and GPT models (weekly)". */
 function glanceWindowLabel(bucket: Pick<QuotaBucket, "windowLabel" | "compactLabel">): string {
   if (bucket.compactLabel) return bucket.compactLabel;
   if (bucket.windowLabel === "5-hour") return "5h";
-  return bucket.windowLabel.charAt(0).toLowerCase();
+  return bucket.windowLabel.replace(/ bucket$/, "");
 }
 
 /* Whole hours past the first hour: the glance answers "how long, roughly"; the popover is exact.
@@ -447,8 +446,67 @@ function expiryStage(ms: number): ExpiryStage {
 
 /** Headroom the glance may present as current; an expired window's old percentage is not. */
 function glanceLeft(bucket: QuotaBucket): number | null {
-  if (bucket.usedPercent === null || bucket.state === "expired") return null;
+  if (bucket.usedPercent === null || (bucket.state !== "ok" && bucket.state !== "stale")) return null;
   return Math.max(0, Math.min(100, 100 - bucket.usedPercent));
+}
+
+function remainingLabel(left: number) {
+  return left > 0 && left < 1 ? "<1%" : left.toFixed(0) + "%";
+}
+
+function arcPoint(angle: number) {
+  const radians = angle * Math.PI / 180;
+  return [80 * Math.sin(radians), -80 * Math.cos(radians)];
+}
+
+function arcPath(from: number, to: number) {
+  return `M${arcPoint(from)} A80 80 0 ${Math.abs(to - from) > 180 ? 1 : 0} ${to > from ? 1 : 0} ${arcPoint(to)}`;
+}
+
+function primaryWindows(card: QuotaCard) {
+  return card.buckets.filter((bucket) =>
+    (bucket.historyWindow || card.provider === "warp") && bucket.state !== "suspended",
+  );
+}
+
+function SplitArc({ card }: { card: QuotaCard }) {
+  const windows = primaryWindows(card);
+  const split = windows.length === 2;
+  return (
+    <svg className="quota-arc" viewBox="-135 -115 270 181" fill="none" aria-hidden="true">
+      {windows.map((bucket, i) => {
+        const left = glanceLeft(bucket);
+        const from = i ? 123 : -123;
+        const to = split ? (i ? 4 : -4) : 123;
+        const steps = split ? 36 : 76;
+        const end = from + (to - from) * (left ?? 0) / 100;
+        const [x, y] = arcPoint(end);
+        const track = "var(--color-border)";
+        const color = left === 0 ? "var(--color-danger)" :
+          split && !i ? "var(--color-text)" : "var(--provider-color)";
+        return (
+          <g key={bucket.id} data-window={bucket.historyWindow ?? "pool"}>
+            {Array.from({ length: steps + 1 }, (_, tick) => (
+              <line key={tick} y1={-102} y2={tick % 6 ? -89 : -85}
+                transform={`rotate(${from + (to - from) * tick / steps})`}
+                stroke={left && tick / steps <= left / 100 ? color : track}
+                strokeWidth={3.5} strokeLinecap="round" />
+            ))}
+            <path d={arcPath(from, to)} stroke={track} strokeWidth={2} />
+            {left !== null && left > 0 && <path d={arcPath(from, end)} stroke={color} strokeWidth={2} />}
+            {left !== null && <circle cx={x} cy={y} r={4} fill={color} />}
+            <g textAnchor="middle" transform={`translate(${split ? (i ? 40 : -40) : 0} 0)`}>
+              <text fill={left === 0 ? color : "var(--color-text)"} fontSize={split ? 26 : 42} fontWeight={550} letterSpacing="-1">
+                {left === null ? "—" : remainingLabel(left)}
+              </text>
+              <text y={23} fontSize={14} fill="var(--color-text-muted)">{bucket.windowLabel}</text>
+            </g>
+          </g>
+        );
+      })}
+      {split && <path d="M0 -24V24" stroke="var(--color-border)" />}
+    </svg>
+  );
 }
 
 /** Label/value rows for a glance popover; the popover sizes to its longest row. */
@@ -496,21 +554,22 @@ function GlanceBucket({
     left !== null && bucket.resetAt !== null && bucket.resetAt > Date.now()
       ? bucket.resetAt - Date.now()
       : null;
-  const summary = `${bucket.windowLabel}: ${left === null ? bucket.state : `${left.toFixed(0)}% left`}${
+  const summary = `${bucket.windowLabel}: ${left === null ? bucket.state : `${remainingLabel(left)} left`}${
     untilReset === null ? "" : `, ${bucket.resetVerb} in ${glanceCountdown(untilReset, " ")}`
   }`;
   const resetLabel = bucket.resetVerb === "renews" ? "Renews" : "Resets";
   return (
     <span
+      role="group"
+      aria-label={summary}
       className={`quota-glance__bucket ${bucket.state}${left !== null && left < 20 ? " is-low" : ""}`}
     >
       <b>{glanceWindowLabel(bucket)}</b>
-      <PieGlyph share={(left ?? 0) / 100} label={summary} />
       {left === null ? (
         <small>{dialStateLabel(bucket.state)}</small>
       ) : (
         <>
-          <span className="quota-glance__pct" aria-hidden="true">{left.toFixed(0)}%</span>
+          <span className="quota-glance__pct">{remainingLabel(left)}</span>
           {untilReset !== null && (
             <small className="quota-glance__reset">
               <Clock3 aria-hidden="true" />
@@ -529,8 +588,8 @@ function GlanceBucket({
             rows={[
               left === null
                 ? ["Status", bucket.detail]
-                : ["Left", `${left.toFixed(0)}% · ${(100 - left).toFixed(0)}% used`],
-              left !== null && bucket.detail !== `${left.toFixed(0)}% left` && ["Used", bucket.detail],
+                : ["Left", `${remainingLabel(left)} · ${(100 - left).toFixed(0)}% used`],
+              left !== null && bucket.detail !== `${remainingLabel(left)} left` && ["Used", bucket.detail],
               Boolean(bucket.scope) && ["Limits", bucket.scope!.replace(/^Limits: /, "")],
               bucket.state === "suspended"
                 ? ["Status", "Rate limit temporarily suspended"]
@@ -643,7 +702,7 @@ export function QuotaDials({
     <section className="quota-panel panel">
       {/* One heading line: the title and the toggle for the full provider cards. */}
       <div className="quota-panel__heading">
-        <h2>Subscription windows · quota left</h2>
+        <h2>Quota remaining</h2>
         <button
           type="button"
           className="quota-details-toggle"
@@ -661,19 +720,20 @@ export function QuotaDials({
           <ChevronRight aria-hidden="true" />
         </button>
       </div>
-      {/* Every provider's current headroom in a line or two: a pie, a short window name and the
-          time to its reset, with the full reading behind each info button. Providers and the
-          banked-reset group flow inline and wrap as whole groups. */}
       <dl className="quota-glance">
         {cards.map((card) => (
           <div className={`quota-glance__provider ${card.provider}`} key={card.provider}>
             <dt>
               {card.providerLabel}
+              {primaryWindows(card).some((bucket) => bucket.state === "ok" && glanceLeft(bucket) === 0) && (
+                <small className="quota-glance__reached">Limit reached</small>
+              )}
               {card.state === "stale" && (
                 <small className="quota-glance__state">{card.stateLabel}</small>
               )}
             </dt>
             <dd>
+              <SplitArc card={card} />
               {card.buckets.map((bucket) => (
                 <GlanceBucket card={card} bucket={bucket} trackingSince={trackingSince} key={bucket.id} />
               ))}
@@ -715,7 +775,7 @@ export function QuotaDials({
                     <div
                       className={`quota-bucket ${bucket.state}`}
                       key={bucket.id}
-                      aria-label={`${card.providerLabel} ${bucket.windowLabel}: ${left === null ? bucket.state : `${left.toFixed(0)}% left`}`}
+                      aria-label={`${card.providerLabel} ${bucket.windowLabel}: ${left === null ? bucket.state : `${remainingLabel(left)} left`}`}
                     >
                       <div
                         className="quota-dial"
@@ -727,7 +787,7 @@ export function QuotaDials({
                       >
                         <div>
                           <strong>
-                            {left === null ? "—" : `${left.toFixed(0)}%`}
+                            {left === null ? "—" : remainingLabel(left)}
                           </strong>
                           <span>
                             {left === null ? dialStateLabel(bucket.state) : "left"}

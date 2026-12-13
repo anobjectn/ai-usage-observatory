@@ -1,6 +1,12 @@
-import { Fragment, useLayoutEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useLayoutEffect, useId, useMemo, useRef, useState } from "react";
+import { useActivityCache } from "./activity-settings";
+import { ActivityGraph, type ActivityFocus, type GraphPoint } from "./activity-graph";
+import {
+  activityTotals, addProviderTokens, addTokens, emptyTokens,
+  type ProjectTotal, type ProviderTokens, type TimelineProject, type TokenCounts,
+} from "../activity-detail";
 import { buildEffortDaySeries } from "../effort-model";
-import { dateKeyInTimeZone, hourInTimeZone, systemTimeZone } from "../reporting-time";
+import { dateKeyInTimeZone, hourInTimeZone } from "../reporting-time";
 import {
   ComboPill,
   EffortCoverage,
@@ -18,35 +24,10 @@ import {
   useEffortStatus,
   type EffortScopeInput,
 } from "../hooks/use-effort";
-import { ArrowDownRight, ArrowUpRight, ChevronLeft, ChevronRight, Orbit } from "lucide-react";
-import {
-  chartActiveDot,
-  chartAreaOpacity,
-  chartAxisProps,
-  chartBarCursor,
-  chartGridProps,
-  chartLabelRadius,
-  chartLineCursor,
-  chartSolidGridProps,
-  chartTick,
-  chartTickCompact,
-  chartTooltipWrapperStyle,
-} from "./chart-theme";
-import { dailyHeadroomSeries, type DailyHeadroom, type HeadroomProvider } from "../quota-headroom";
+import { ArrowDownRight, ArrowUpRight, ChevronDown, Orbit, Pin, PinOff } from "lucide-react";
+import { DayChart } from "./day-chart";
+import { timelineHeadroomSeries, type DailyHeadroom, type HeadroomProvider } from "../quota-headroom";
 import { modelSignalSlopes, type SlopeMeasure, type SlopeSort } from "../model-slope";
-import {
-  Area,
-  Bar,
-  BarChart,
-  CartesianGrid,
-  ComposedChart,
-  Line,
-  ReferenceLine,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from "recharts";
 import type {
   DashboardData,
   EffortComboBucket,
@@ -56,31 +37,26 @@ import type {
   ProjectActivity,
   Session,
 } from "../types";
-import { dailyQuotaMarkers, hourlyQuotaMarkers, markerProviderNames, quotaMarkersAt, type MarkerProvider, type QuotaMarker } from "../quota-markers";
+import { dailyQuotaMarkers, hourlyQuotaMarkers, markerProviderNames } from "../quota-markers";
 import { Empty, Segmented } from "../views/chrome";
-import { agentSelectionParams, type AgentSelection } from "../agent-filter";
+import { agentSelectionParams, selectAgentRow, type AgentSelection } from "../agent-filter";
 import { familyOf } from "../model-family";
-import { type DateRange } from "../time-range";
-import { ChartTooltipContext, PinnableChartTooltip, useChartTooltipHold } from "./chart-pins";
+import { shiftDateKey, type DateRange } from "../time-range";
+import { PinnableChartTooltip, useChartTooltipHold } from "./chart-pins";
 import { TooltipMoreDisclosure } from "./tooltip-disclosure";
 import { PieGlyph } from "./pie-glyph";
 import { chartTooltipDateLabel } from "../chart-pins";
 import {
-  type HeadroomLineKey,
   type Metric,
   palette,
-  saveHeadroomLines,
-  savedHeadroomLines,
 } from "../app/preferences";
 import {
   formatMoney,
+  tokenCountSuffix,
   formatCompact,
   providerSeries,
   providerKey,
-  ActivityAxisTick,
-  hourTickLabel,
   friendlyProject,
-  periodTickLabel,
 } from "../app/format";
 import { type MetricCardAverage, average, modelDistribution, effortAbsenceReason } from "../app/analytics";
 
@@ -670,6 +646,7 @@ export function useClampedTooltip(active: boolean, coordinate?: { x?: number }) 
 }
 
 type TimelineTooltipRow = {
+  tokenTypes?: ProviderTokens;
   period?: string;
   hour?: string;
   label?: string;
@@ -684,7 +661,7 @@ type TimelineTooltipRow = {
       }>
     >
   >;
-  projectGroups?: Record<string, ProjectActivity[]>;
+  projectGroups?: Record<string, TimelineProject[]>;
   /** Weekly-window headroom observed on this day, when the chart overlays it. */
   headroom?: DailyHeadroom;
   /** Lowest five-hour-window headroom observed on this day, when the chart overlays it. */
@@ -838,9 +815,6 @@ function TooltipProjectEntry({ project, pointTotal }: { project: TooltipProject;
 }
 
 
-/** The providers a row actually recorded, in series order, limited to the
- * series this chart draws. Stepping to another day has to read these off the
- * row itself, since only the hovered point arrives with a Recharts payload. */
 function timelineProviderEntries(
   row: TimelineTooltipRow | undefined,
   keys: Array<(typeof providerSeries)[number]["key"]>,
@@ -855,43 +829,8 @@ function timelineProviderEntries(
     .filter((entry) => entry.tokens > 0);
 }
 
-function TooltipDateStep({
-  label,
-  disabled,
-  onStep,
-  children,
-}: {
-  label: string;
-  disabled: boolean;
-  onStep: () => void;
-  children: ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      className="tooltip-date-step"
-      aria-label={label}
-      disabled={disabled}
-      onClick={onStep}
-    >
-      {children}
-    </button>
-  );
-}
-
-
 /** The providers with quota history, in the order charts and tooltips list them. */
 const quotaProviderOrder: HeadroomProvider[] = ["anthropic", "codex", "antigravity"];
-/** The preference key behind each headroom line. */
-const headroomLineKeyFor: Record<"weekly" | "fiveHour", Record<HeadroomProvider, HeadroomLineKey>> = {
-  weekly: { anthropic: "headroomAnthropic", codex: "headroomCodex", antigravity: "headroomAntigravity" },
-  fiveHour: {
-    anthropic: "fiveHourHeadroomAnthropic",
-    codex: "fiveHourHeadroomCodex",
-    antigravity: "fiveHourHeadroomAntigravity",
-  },
-};
-
 function TooltipHeadroom({ label, values }: { label: string; values: DailyHeadroom | undefined }) {
   const shown = quotaProviderOrder.filter((provider) => values?.[provider] != null);
   if (!values || shown.length === 0) return null;
@@ -905,32 +844,11 @@ function TooltipHeadroom({ label, values }: { label: string; values: DailyHeadro
   );
 }
 
-/** The card's whole body, driven by whichever day it is currently showing.
- * Holding that day here rather than in the tooltip is what lets a pinned copy —
- * which renders the element captured at pin time, detached from the chart —
- * keep stepping through days on its own. */
-function ActivityDayCard({
-  rows,
-  startIndex,
-  seriesKeys,
-  quotaMarkers,
-  timeZone,
-  fallbackLabel,
-  onStep,
-}: {
-  rows: TimelineTooltipRow[];
-  startIndex: number;
+/** Point detail stays in the document, below the graph and its project table. */
+function ActivityDayCard({ row, seriesKeys }: {
+  row: TimelineTooltipRow;
   seriesKeys: Array<(typeof providerSeries)[number]["key"]>;
-  quotaMarkers: QuotaMarker[];
-  timeZone: string;
-  fallbackLabel: string;
-  onStep?: (index: number) => void;
 }) {
-  const [index, setIndex] = useState(startIndex);
-  const current = Math.min(Math.max(index, 0), Math.max(rows.length - 1, 0));
-  const row = rows[current];
-  const point = row?.period ?? row?.hour ?? fallbackLabel;
-  const dateLabel = timelineRowLabel(row, fallbackLabel);
   const providers = timelineProviderEntries(row, seriesKeys);
   const providerTotal = providers.reduce((sum, provider) => sum + provider.tokens, 0);
   const projects = tooltipProjects(row);
@@ -940,51 +858,18 @@ function ActivityDayCard({
     0,
   );
   const projectCost = projects.reduce((sum, project) => sum + project.cost, 0);
-  /** Project rows are a subset of the point; the larger of the two totals guards a pie against
-   * ever overfilling if the project index runs ahead of the provider totals. */
-  const pointTotal = Math.max(providerTotal, projectTotal);
-  const step = (delta: number) => {
-    const next = current + delta;
-    if (next < 0 || next >= rows.length) return;
-    setIndex(next);
-    onStep?.(next);
-  };
   return (
     <>
       <div className="tooltip-columns">
-        <div className="tooltip-columns__date">
-          {rows.length > 1 && (
-            <TooltipDateStep
-              label={`Show ${timelineRowLabel(rows[current - 1], "the previous point")}`}
-              disabled={current === 0}
-              onStep={() => step(-1)}
-            >
-              <ChevronLeft aria-hidden="true" />
-            </TooltipDateStep>
-          )}
-          <span className="tooltip-date-label">{dateLabel}</span>
-          {rows.length > 1 && (
-            <TooltipDateStep
-              label={`Show ${timelineRowLabel(rows[current + 1], "the next point")}`}
-              disabled={current >= rows.length - 1}
-              onStep={() => step(1)}
-            >
-              <ChevronRight aria-hidden="true" />
-            </TooltipDateStep>
-          )}
-          <ChartTooltipContext
-            label="Activity"
-            description="Tokens and API cost grouped by provider, model, and project for this point in time."
-            className="chart-tooltip__context--inline"
-          />
-        </div>
+        <span>{timelineRowLabel(row, "")}</span>
         <small>Tokens</small>
         <small>API $</small>
       </div>
-      <QuotaReachNotes
-        markers={quotaMarkersAt(quotaMarkers, point)}
-        timeZone={timeZone}
-      />
+      <div className="tooltip-columns">
+        <strong>All providers</strong>
+        <b>{formatCompact(providerTotal)}</b>
+        <b>{formatMoney(providers.reduce((sum, p) => sum + p.cost, 0))}</b>
+      </div>
       <TooltipHeadroom label="Weekly headroom at day's end" values={row?.headroom} />
       <TooltipHeadroom label="Lowest 5-hour headroom" values={row?.fiveHourHeadroom} />
       {providers.map((provider) => {
@@ -994,7 +879,7 @@ function ActivityDayCard({
           <section className="tooltip-provider" key={provider.key}>
             <div className="tooltip-provider__head">
               <PieGlyph
-                share={pointTotal > 0 ? provider.tokens / pointTotal : 0}
+                share={providerTotal > 0 ? provider.tokens / providerTotal : 0}
                 color={provider.color}
               />
               <strong>{provider.label}</strong>
@@ -1032,7 +917,7 @@ function ActivityDayCard({
           </div>
           <ol className="tooltip-project-list">
             {visibleProjects.map((project) => (
-              <TooltipProjectEntry key={project.projectId} project={project} pointTotal={pointTotal} />
+              <TooltipProjectEntry key={project.projectId} project={project} pointTotal={projectTotal} />
             ))}
           </ol>
           {projects.length > visibleProjects.length && (
@@ -1055,7 +940,7 @@ function ActivityDayCard({
                   <TooltipProjectEntry
                     key={project.projectId}
                     project={project}
-                    pointTotal={pointTotal}
+                    pointTotal={projectTotal}
                   />
                 ))}
               </ol>
@@ -1066,94 +951,6 @@ function ActivityDayCard({
     </>
   );
 }
-
-function ProviderChartTooltip({
-  active,
-  payload,
-  label,
-  coordinate,
-  quotaMarkers = [],
-  timeZone = systemTimeZone(),
-  rows,
-}: ChartTooltipProps & {
-  quotaMarkers?: QuotaMarker[];
-  timeZone?: string;
-  /** Every point the chart drew, so the card can step off the hovered one. */
-  rows?: TimelineTooltipRow[];
-}) {
-  const pinSource = useId();
-  const [stepped, setStepped] = useState<{ point: string; index: number } | null>(
-    null,
-  );
-  const liveRow = payload?.[0]?.payload as TimelineTooltipRow | undefined;
-  // Days with no recorded activity still emit a zero-valued payload; showing a
-  // card with nothing but a date in it is noise, so treat them as no hover —
-  // unless a quota marker stands there, which is worth reading on its own.
-  const hasActivity = Boolean(
-    payload?.some((item) => typeof item.value === "number" && item.value > 0),
-  );
-  const point = liveRow?.period ?? liveRow?.hour ?? String(label);
-  const worthShowing = hasActivity || quotaMarkersAt(quotaMarkers, point).length > 0;
-  const claimKey = active && payload?.length && worthShowing ? point : null;
-  const hold = useChartTooltipHold(
-    active && payload?.length && worthShowing
-      ? { payload, label, coordinate }
-      : null,
-    claimKey,
-  );
-  const tooltipRef = useClampedTooltip(
-    Boolean(hold.snapshot),
-    hold.snapshot?.coordinate,
-  );
-  if (!hold.snapshot) return null;
-  const { payload: snapshotPayload, label: snapshotLabel } = hold.snapshot;
-  const row = snapshotPayload[0]?.payload as TimelineTooltipRow | undefined;
-  const fallbackLabel = String(snapshotLabel ?? "");
-  const hovered = row?.period ?? row?.hour ?? fallbackLabel;
-  const seriesKeys = snapshotPayload
-    .map((item) => item.dataKey)
-    .filter((key): key is (typeof providerSeries)[number]["key"] =>
-      providerSeries.some((provider) => provider.key === key),
-    );
-  const series = rows?.length ? rows : row ? [row] : [];
-  const hoveredIndex = Math.max(
-    series.findIndex((item) => (item.period ?? item.hour) === hovered),
-    0,
-  );
-  // A pinned copy renders the element captured here, so a day the card stepped
-  // to has to be part of that element rather than only of the card's own state.
-  const startIndex =
-    stepped?.point === hovered ? stepped.index : hoveredIndex;
-  const shownLabel = timelineRowLabel(series[startIndex], fallbackLabel);
-  return (
-    <PinnableChartTooltip
-      id={`${pinSource}:${hovered}`}
-      ariaLabel={`activity details for ${shownLabel}`}
-      contextLabel="Activity"
-      contextDescription="Tokens and API cost grouped by provider, model, and project for this point in time."
-      contextPlacement="inline"
-      className="provider-tooltip"
-      forwardedRef={tooltipRef}
-      interactionRef={hold.cardRef}
-      retained={hold.retained}
-      interactive={hold.interactive}
-      cardInteractionProps={hold.cardInteractionProps}
-      pinInteractionProps={hold.pinInteractionProps}
-    >
-      <ActivityDayCard
-        key={hovered}
-        rows={series}
-        startIndex={startIndex}
-        seriesKeys={seriesKeys}
-        quotaMarkers={quotaMarkers}
-        timeZone={timeZone}
-        fallbackLabel={fallbackLabel}
-        onStep={(index) => setStepped({ point: hovered, index })}
-      />
-    </PinnableChartTooltip>
-  );
-}
-
 
 /** Rank-based slope (bump) chart connecting each model's standing across
  * tokens, cost, and output. The three columns share one scale — rank within the
@@ -1351,156 +1148,221 @@ export function modelSignalColor(baseColor: string, dominant: string | null) {
   return baseColor;
 }
 
-const quotaMarkerColors: Record<MarkerProvider, string> = {
-  anthropic: "var(--color-provider-anthropic)",
-  codex: "var(--color-provider-openai)",
-  antigravity: "var(--color-provider-antigravity)",
-};
+const tokenFields: Array<{ key: keyof TokenCounts; label: string; color: string }> = [
+  { key: "inputTokens", label: "Input", color: palette[1] },
+  { key: "outputTokens", label: "Output", color: palette[3] },
+  { key: "cacheReadTokens", label: "Cache read", color: palette[0] },
+  { key: "cacheCreationTokens", label: "Cache write", color: palette[2] },
+];
 
-/** The key normally tucks up into the right end of the series legend row. Pass
- * `stacked` when that row already ends with its own items (the headroom
- * checkboxes), so the key takes its own row instead of covering them. */
-export function QuotaMarkerLegend({
-  markers,
-  stacked = false,
-}: {
-  markers: QuotaMarker[];
-  stacked?: boolean;
+function useTokenFields() {
+  return useActivityCache() ? tokenFields : tokenFields.slice(0, 2);
+}
+
+function ActivityTokenTypes({ types, total, warp = 0 }: {
+  types: TokenCounts;
+  total: number;
+  warp?: number;
 }) {
-  if (markers.length === 0) return null;
-  const present = quotaProviderOrder.filter((provider) => markers.some((marker) => marker.provider === provider));
+  const items = [
+    ...useTokenFields().map(({ label, key, color }) => ({ label, color, value: types[key] })),
+    ...(warp ? [{ label: "Warp · unsplit", value: warp, color: "var(--activity-warp)" }] : []),
+  ];
   return (
-    <div
-      className={stacked ? "quota-marker-legend quota-marker-legend--stacked" : "quota-marker-legend"}
-      aria-label="Quota event markers"
-    >
-      {present.map((provider) => (
-        <span key={provider}><i className={provider} />{markerProviderNames[provider]} events</span>
+    <dl className="activity-token-types" aria-label="Tokens by type">
+      {items.map(({ label, value, color }) => (
+        <div key={label}>
+          <dt><i style={{ background: color }} />{label}</dt>
+          <dd>{value.toLocaleString()} <small>{sharePercent(value, total)}</small></dd>
+        </div>
       ))}
-    </div>
+    </dl>
   );
 }
 
-
-/** Restates the quota markers standing at one chart point inside the tooltip
- * card, which opens directly over the marker's own rotated label and hides it. */
-export function QuotaReachNotes({
-  markers,
-  timeZone,
-}: {
-  markers: QuotaMarker[];
-  timeZone: string;
+function ProjectTokenRows({ project, providers }: {
+  project: ProjectTotal;
+  providers: readonly (typeof providerSeries)[number][];
 }) {
-  if (markers.length === 0) return null;
-  return (
-    <section className="tooltip-quota" aria-label="Quota events">
-      {markers.flatMap((marker) => {
-        const name = markerProviderNames[marker.provider];
-        return marker.entries.map((entry) => (
-          <div className="tooltip-quota__row" key={`${marker.key}:${entry.kind}`}>
-            <i style={{ background: quotaMarkerColors[marker.provider] }} />
-            <span>
-              {name} {entry.label}
-              {entry.count > 1 ? ` ×${entry.count}` : ""}
-            </span>
-            <b>
-              {entry.timestamps
-                .map((timestamp) =>
-                  new Date(timestamp).toLocaleTimeString(undefined, {
-                    hour: "numeric",
-                    minute: "2-digit",
-                    timeZone,
-                  }),
-                )
-                .join(", ")}
-            </b>
-          </div>
-        ));
-      })}
-    </section>
-  );
-}
-
-export function QuotaReferenceLines({
-  markers,
-  yAxisId,
-}: {
-  markers: QuotaMarker[];
-  yAxisId?: string;
-}) {
-  return markers.map((marker, markerIndex) => {
-    const sharedXIndex = markers
-      .slice(0, markerIndex)
-      .filter((candidate) => candidate.x === marker.x).length;
-    const providerLabel = markerProviderNames[marker.provider];
-    const resetEntry = marker.entries.find((entry) => entry.kind === "reset");
-    const reachedEntries = marker.entries.filter((entry) => entry.kind !== "reset");
-    const markerLabel = (entries: QuotaMarker["entries"]) => entries
-      .map((entry) => `${providerLabel} ${entry.label}${entry.count > 1 ? ` ×${entry.count}` : ""}`)
-      .join(" · ");
-    const labels = resetEntry && reachedEntries.length > 0
-      ? [
-          { text: markerLabel(reachedEntries), side: "left" as const },
-          { text: markerLabel([resetEntry]), side: "right" as const },
-        ]
-      : [{ text: marker.label, side: "left" as const }];
+  const fields = useTokenFields();
+  const active = providers.filter(({ key }) => project.counts[key]);
+  const available = active.some(({ key }) => project.byProvider[key]);
+  const rows = available ? fields.map(({ key, label, color }) => ({
+    label, color, values: providers.map((provider) => project.byProvider[provider.key]?.[key]),
+  })) : [];
+  const missing = providers.map(({ key }) => {
+    const types = project.byProvider[key];
+    const typed = types ? fields.reduce((sum, field) => sum + types[field.key], 0) : 0;
+    const remainder = (project.counts[key] ?? 0) - typed;
+    return remainder > 0 ? remainder : undefined;
+  });
+  if (missing.some(Boolean)) {
+    const warpOnly = missing.every((value, i) => !value || providers[i].key === "warp");
+    rows.push({
+      label: warpOnly ? "Warp · unsplit" : "Unclassified",
+      color: warpOnly ? "var(--activity-warp)" : "var(--color-text-muted)",
+      values: missing,
+    });
+  }
+  return rows.map(({ label, color, values }) => {
+    const sum = values.reduce<number>((n, value) => n + (value ?? 0), 0);
     return (
-      <ReferenceLine
-        key={marker.key}
-        x={marker.x}
-        yAxisId={yAxisId}
-        stroke={quotaMarkerColors[marker.provider]}
-        strokeWidth={1.5}
-        strokeDasharray="3 3"
-        strokeDashoffset={sharedXIndex * 3}
-        ifOverflow="extendDomain"
-        label={{
-          content: ({ viewBox }) => {
-            if (!viewBox || !("x" in viewBox) || !("y" in viewBox)) return null;
-            const labelY = Number(viewBox.y) + 4;
-            return (
-              <>
-                {labels.map((label) => {
-                  const labelX = Number(viewBox.x) +
-                    (label.side === "right" ? 11 + sharedXIndex * 7 : -2 - sharedXIndex * 7);
-                  // A short phone plot cannot hold the whole rotated label, so it ends in an
-                  // ellipsis inside the plot; the event tooltip keeps the full text.
-                  const plotHeight = "height" in viewBox ? Number(viewBox.height) : Infinity;
-                  const maxChars = Math.max(4, Math.floor((plotHeight - 8) / 5.4));
-                  const text = label.text.length > maxChars
-                    ? `${label.text.slice(0, maxChars - 1).trimEnd()}…`
-                    : label.text;
-                  const labelWidth = text.length * 5.4;
-                  return (
-                    <g key={label.side} transform={`translate(${labelX} ${labelY}) rotate(-90)`}>
-                      <rect
-                        x={-labelWidth - 1}
-                        y={-10}
-                        width={labelWidth + 3}
-                        height={11}
-                        rx={chartLabelRadius}
-                        fill="var(--color-chart-label-backdrop)"
-                      />
-                      <text
-                        x={0}
-                        y={0}
-                        fill={quotaMarkerColors[marker.provider]}
-                        fontSize="var(--chart-text-micro)"
-                        fontFamily="var(--chart-font)"
-                        textAnchor="end"
-                      >
-                        {text}
-                      </text>
-                    </g>
-                  );
-                })}
-              </>
-            );
-          },
-        }}
-      />
+      <tr key={label} className="activity-project-type" data-single={active.length === 1}>
+        <th scope="row">
+          <i style={{ background: color }} />{label} <small>{sharePercent(sum, project.total)}</small>
+        </th>
+        <td>{sum.toLocaleString()}</td>
+        {providers.map((provider, i) => (
+          <td key={provider.key} data-provider={provider.label} data-empty={values[i] == null}>
+            {values[i]?.toLocaleString() ?? "—"}
+          </td>
+        ))}
+      </tr>
     );
   });
+}
+
+function ActivityDetail({
+  rows, providers, focus, setFocus, pinned,
+}: {
+  pinned: boolean;
+  rows: TimelineTooltipRow[];
+  providers: readonly (typeof providerSeries)[number][];
+  focus: ActivityFocus;
+  setFocus: (focus: ActivityFocus) => void;
+}) {
+  const showCache = useActivityCache();
+  const [expandedProjects, setExpandedProjects] = useState<Set<string>>(() => new Set());
+  const hourly = rows[0]?.hour !== undefined;
+  const spansYears = rows[0]?.period?.slice(0, 4) !== rows.at(-1)?.period?.slice(0, 4);
+  const selected = rows.find((row) => (row.period ?? row.hour) === focus?.point);
+  const range = hourly ? "All hours" : "All days";
+  const totals = activityTotals(selected ? [selected] : rows, providers.map(({ key }) => key));
+  const rankedProviders = providers
+    .map(({ key, label }) => ({ key, label, tokens: totals.counts[key] ?? 0 }))
+    .sort((a, b) => b.tokens - a.tokens);
+  const attributed = totals.projects.reduce((sum, project) => sum + project.total, 0);
+  const label = selected ? timelineRowLabel(selected, range) : range;
+  return (
+    <section className="activity-detail" aria-label={`Token breakdown · ${label}`}>
+      <header>
+        <label className="activity-scope">
+          {pinned && <span><Pin aria-hidden="true" />Pinned</span>}
+          <select aria-label={hourly ? "Activity hour" : "Activity day"}
+            value={selected ? focus?.point : ""}
+            onChange={({ target }) => setFocus(target.value ? { point: target.value } : null)}>
+            <option value="">{range}</option>
+            {rows.map((row) => (
+              <option key={row.period ?? row.hour} value={row.period ?? row.hour}>
+                {timelineRowLabel(row, "")}{spansYears && ` ${row.period?.slice(0, 4)}`}
+              </option>
+            ))}
+          </select>
+        </label>
+        <div className="activity-total" aria-live="polite">
+          <strong>{totals.total.toLocaleString()} tokens</strong>
+          <span>{tokenCountSuffix(totals.total)}</span>
+        </div>
+        {!showCache && <small>Cache excluded</small>}
+        {pinned && <button type="button" onClick={() => setFocus(null)}>
+          <PinOff aria-hidden="true" />Show {range.toLowerCase()}
+        </button>}
+      </header>
+      <ActivityTokenTypes types={totals.types} total={totals.total} warp={totals.counts.warp} />
+      <div className="activity-breakdowns">
+        <section className="activity-providers">
+          <h3>By provider <span>All projects</span></h3>
+          <ol aria-label={`Tokens by provider across all projects · ${label}`}>
+            {rankedProviders.map(({ key, label, tokens }) => {
+              const types = totals.byProvider[key];
+              const expandable = types && tokens > 0;
+              const row = (
+                <>
+                  <span>{expandable && <ChevronDown aria-hidden="true" />}{label}</span>
+                  <b>{tokens.toLocaleString()}</b>
+                  <small>{sharePercent(tokens, totals.total)}</small>
+                  <div className="activity-provider-share" aria-hidden="true">
+                    <i style={{
+                      background: `var(--activity-${key})`,
+                      width: totals.total ? `${100 * tokens / totals.total}%` : "0%",
+                    }} />
+                  </div>
+                </>
+              );
+              return (
+                <li key={key}>
+                  {expandable ? (
+                    <details>
+                      <summary className="activity-provider-row">{row}</summary>
+                      <ActivityTokenTypes types={types} total={tokens} />
+                    </details>
+                  ) : <div className="activity-provider-row">{row}</div>}
+                </li>
+              );
+            })}
+          </ol>
+        </section>
+        <section className="activity-projects">
+          <h3>By project <span>{totals.projects.length} {totals.projects.length === 1 ? "project" : "projects"}</span></h3>
+          {totals.projects.length ? (
+            <div className="activity-detail__scroll" key={focus?.point ?? "all"}>
+              <table aria-label={`Tokens by project and provider · ${label}`}>
+                <thead>
+                  <tr>
+                    <th scope="col">Project</th>
+                    <th scope="col">Total tokens</th>
+                    {providers.map((p) => <th key={p.key} scope="col"><i style={{ background: `var(--activity-${p.key})` }} />{p.label}</th>)}
+                  </tr>
+                </thead>
+                <tbody>
+                  {totals.projects.map((project) => {
+                    const expanded = expandedProjects.has(project.id);
+                    const name = project.name || friendlyProject(project.id);
+                    return (
+                      <Fragment key={project.id}>
+                        <tr className="activity-project-row" data-expanded={expanded}>
+                          <th scope="row" title={project.id}>
+                            <button type="button" aria-expanded={expanded}
+                              aria-label={`Token breakdown for ${name}`}
+                              onClick={() => setExpandedProjects((previous) => {
+                                const next = new Set(previous);
+                                if (expanded) next.delete(project.id);
+                                else next.add(project.id);
+                                return next;
+                              })}>
+                              <ChevronDown aria-hidden="true" /><span>{name}</span>
+                            </button>
+                          </th>
+                          <td>{project.total.toLocaleString()}</td>
+                          {providers.map(({ key, label }) => <td key={key} data-provider={label}>{project.counts[key]?.toLocaleString() ?? "—"}</td>)}
+                        </tr>
+                        {expanded && <ProjectTokenRows project={project} providers={providers} />}
+                      </Fragment>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          ) : <p className="caption">No project activity recorded for this period.</p>}
+          {attributed !== totals.total && (
+            <p className="caption">
+              Projects account for {attributed.toLocaleString()} tokens{tokenCountSuffix(attributed)}.{" "}
+              {hourly ? "Sessions without a project still count toward the total."
+                : "Projects count each session on its last active day. Sessions that span days or lack a project can make totals differ."}
+            </p>
+          )}
+        </section>
+      </div>
+      {selected && (
+        <details className="activity-models">
+          <summary>Models and API costs by provider and project</summary>
+          <div className="activity-models__body">
+            <ActivityDayCard row={selected} seriesKeys={providers.map((p) => p.key)} />
+          </div>
+        </details>
+      )}
+    </section>
+  );
 }
 
 export function ProviderTimeline({
@@ -1513,34 +1375,30 @@ export function ProviderTimeline({
   headroomOverlay = false,
 }: {
   rows: MetricRow[];
-  projectActivity: ProjectActivity[];
+  projectActivity: TimelineProject[];
   activeProvider: (typeof providerSeries)[number]["key"] | null;
   quotaHistory: DashboardData["quotas"]["history"];
   timeZone: string;
   emptyText: string;
-  /** Overlay observed weekly (dash-dot) and five-hour (dotted) headroom on a
-   * 0–100% right axis, so a token spike can be read against what it did to the
-   * allowance. Legend checkboxes choose which headroom lines show. */
+  /** Include the observed weekly close and lowest five-hour balance. */
   headroomOverlay?: boolean;
 }) {
-  const [shownHeadroomLines, setShownHeadroomLines] = useState(savedHeadroomLines);
-  const toggleHeadroomLine = (key: HeadroomLineKey, shown: boolean) => {
-    setShownHeadroomLines((current) => {
-      const next = shown
-        ? [...current.filter((item) => item !== key), key]
-        : current.filter((item) => item !== key);
-      saveHeadroomLines(next);
-      return next;
-    });
-  };
-  const projectsByDay = new Map<string, Record<string, ProjectActivity[]>>();
+  const projectsByDay = new Map<string, Record<string, TimelineProject[]>>();
   projectActivity.forEach((project) => {
-    if (activeProvider && project.provider !== activeProvider) return;
+    // The selection has already been applied, including families run by more than one agent.
     const day = projectsByDay.get(project.date) ?? {};
     day[project.provider] = [...(day[project.provider] ?? []), project];
     projectsByDay.set(project.date, day);
   });
-  const data = rows.map((row) => {
+  // Keep an empty day on the time axis so a quiet day cannot compress the
+  // distance between spikes or remove an observed quota event.
+  const series = new Map(rows.map((row) => [row.period, row]));
+  const dates: string[] = [];
+  for (let day = rows[0]?.period; day && day <= rows.at(-1)!.period; day = shiftDateKey(day, 1)) {
+    dates.push(day);
+  }
+  const data = dates.map((period) => {
+    const row = series.get(period);
     const values = { anthropic: 0, codex: 0, warp: 0, antigravity: 0 };
     const costs = { anthropic: 0, codex: 0, warp: 0, antigravity: 0 };
     const modelMaps = {
@@ -1549,46 +1407,19 @@ export function ProviderTimeline({
       warp: new Map<string, { tokens: number; cost: number }>(),
       antigravity: new Map<string, { tokens: number; cost: number }>(),
     };
-    if (row.agents?.length) {
-      row.agents.forEach((item) => {
-        const key = providerKey(item.agent);
-        if (!key) return;
-        values[key] += item.totalTokens;
-        costs[key] += item.totalCost;
-        item.modelBreakdowns.forEach((model) => {
-          const total =
-            model.inputTokens +
-            model.outputTokens +
-            model.cacheReadTokens +
-            model.cacheCreationTokens;
-          const current = modelMaps[key].get(model.modelName) ?? {
-            tokens: 0,
-            cost: 0,
-          };
-          current.tokens += total;
-          current.cost += model.cost;
-          modelMaps[key].set(model.modelName, current);
-        });
-      });
-    } else {
-      const key = providerKey(row.agent);
-      if (key) {
-        values[key] = row.totalTokens;
-        costs[key] = row.totalCost;
-        row.modelBreakdowns.forEach((model) => {
-          const total =
-            model.inputTokens +
-            model.outputTokens +
-            model.cacheReadTokens +
-            model.cacheCreationTokens;
-          const current = modelMaps[key].get(model.modelName) ?? {
-            tokens: 0,
-            cost: 0,
-          };
-          current.tokens += total;
-          current.cost += model.cost;
-          modelMaps[key].set(model.modelName, current);
-        });
+    const tokenTypes: ProviderTokens = {};
+    const sources = row?.agents?.length ? row.agents : row ? [row] : [];
+    for (const item of sources) {
+      const key = providerKey(item.agent);
+      if (!key) continue;
+      values[key] += item.totalTokens;
+      costs[key] += item.totalCost;
+      addProviderTokens(tokenTypes, key, item);
+      for (const model of item.modelBreakdowns) {
+        const current = modelMaps[key].get(model.modelName) ?? { tokens: 0, cost: 0 };
+        current.tokens += model.inputTokens + model.outputTokens + model.cacheReadTokens + model.cacheCreationTokens;
+        current.cost += model.cost;
+        modelMaps[key].set(model.modelName, current);
       }
     }
     const models = Object.fromEntries(
@@ -1599,244 +1430,73 @@ export function ProviderTimeline({
           .sort((a, b) => b.tokens - a.tokens),
       ]),
     );
-    const projectGroups = projectsByDay.get(row.period) ?? {};
+    const projectGroups = projectsByDay.get(period) ?? {};
     return {
       ...values,
-      period: row.period,
+      period,
+      tokenTypes,
       costs,
       models,
       projectGroups,
-      label: new Date(`${row.period}T12:00:00`).toLocaleDateString(undefined, {
+      label: new Date(`${period}T12:00:00`).toLocaleDateString(undefined, {
         month: "short",
         day: "numeric",
       }),
     };
   });
-  const periods = rows.map((row) => row.period);
-  const headroomByDay = headroomOverlay
-    ? dailyHeadroomSeries(quotaHistory ?? undefined, periods, timeZone)
-    : new Map<string, DailyHeadroom>();
-  const fiveHourHeadroomByDay = headroomOverlay
-    ? dailyHeadroomSeries(quotaHistory ?? undefined, periods, timeZone, "fiveHour")
-    : new Map<string, DailyHeadroom>();
-  // Hidden lines read as null so the tooltip lists only the lines on the chart.
-  const shown = (key: HeadroomLineKey, value: number | null | undefined) =>
-    shownHeadroomLines.includes(key) ? value ?? null : null;
-  const chartData = data.map((row) => {
-    const weekly = headroomByDay.get(row.period);
-    const fiveHour = fiveHourHeadroomByDay.get(row.period);
-    const pick = (keys: Record<HeadroomProvider, HeadroomLineKey>, day: DailyHeadroom | undefined) =>
-      Object.fromEntries(quotaProviderOrder.map((provider) => [provider, shown(keys[provider], day?.[provider])])) as DailyHeadroom;
-    const headroom = pick(headroomLineKeyFor.weekly, weekly);
-    const fiveHourHeadroom = pick(headroomLineKeyFor.fiveHour, fiveHour);
+  return <ActivityPlot data={data} activeProvider={activeProvider} quotaHistory={quotaHistory}
+    timeZone={timeZone} emptyText={emptyText} headroomOverlay={headroomOverlay} />;
+}
+
+function ActivityPlot({
+  data, activeProvider, quotaHistory, timeZone, emptyText, headroomOverlay, hourlyDate,
+}: {
+  data: Array<TimelineTooltipRow & GraphPoint>;
+  activeProvider: ProjectActivity["provider"] | null;
+  quotaHistory: DashboardData["quotas"]["history"];
+  timeZone: string;
+  emptyText: string;
+  headroomOverlay: boolean;
+  hourlyDate?: string;
+}) {
+  const [focus, setFocus] = useState<ActivityFocus>(null);
+  const [hover, setHover] = useState(-1);
+  const { rows, markers, providers } = useMemo(() => {
+    const periods = data.map((row) => row.period ?? row.hour!);
+    const history = headroomOverlay ? quotaHistory : undefined;
+    const weekly = timelineHeadroomSeries(history, periods, timeZone, "weekly", hourlyDate);
+    const short = timelineHeadroomSeries(history, periods, timeZone, "fiveHour", hourlyDate);
+    const rows = data.map((row, i) => ({
+      ...row, headroom: weekly.get(periods[i]), fiveHourHeadroom: short.get(periods[i]),
+    }));
+    const markers = hourlyDate
+      ? hourlyQuotaMarkers(quotaHistory, hourlyDate, activeProvider, timeZone)
+      : dailyQuotaMarkers(quotaHistory, periods, activeProvider, timeZone);
+    const totals = providerSeries.map((provider) => ({
+      ...provider, value: data.reduce((sum, row) => sum + row[provider.key], 0),
+    }));
     return {
-      ...row,
-      headroom,
-      fiveHourHeadroom,
-      ...Object.fromEntries(quotaProviderOrder.flatMap((provider) => [
-        [headroomLineKeyFor.weekly[provider], headroom[provider]],
-        [headroomLineKeyFor.fiveHour[provider], fiveHourHeadroom[provider]],
-      ])),
+      rows,
+      markers: markers.sort((a, b) => hourlyDate ? Number(a.x) - Number(b.x) : a.x.localeCompare(b.x)),
+      providers: totals.filter((p) => p.value > 0).sort((a, b) => b.value - a.value),
     };
-  });
-  // Weekly lines first, then five-hour lows, each in provider order. A line with readings on only
-  // one day has no segment to draw, so it shows as a dot instead.
-  const headroomLines = (["weekly", "fiveHour"] as const)
-    .flatMap((window) => quotaProviderOrder.map((provider) => {
-      const byDay = window === "weekly" ? headroomByDay : fiveHourHeadroomByDay;
-      return {
-        key: headroomLineKeyFor[window][provider],
-        provider,
-        label: `${markerProviderNames[provider]} ${window === "weekly" ? "weekly" : "5-hour low"}`,
-        window,
-        days: [...byDay.values()].filter((entry) => entry[provider] !== null).length,
-      };
-    }))
-    .filter((line) => line.days >= 1);
-  const visibleHeadroomLines = headroomLines.filter((line) =>
-    shownHeadroomLines.includes(line.key),
-  );
-  const totals = providerSeries.map((provider) => ({
-    ...provider,
-    value: data.reduce((sum, row) => sum + row[provider.key], 0),
-  }));
-  const visibleProviders = totals.filter((provider) => provider.value > 0);
-  const quotaMarkers = dailyQuotaMarkers(
-    quotaHistory,
-    rows.map((row) => row.period),
-    activeProvider,
-    timeZone,
-  );
-  if (visibleProviders.length === 0) return <Empty text={emptyText} />;
-  const legendTotal = visibleProviders.reduce((sum, provider) => sum + provider.value, 0);
+  }, [data, headroomOverlay, quotaHistory, hourlyDate, activeProvider, timeZone]);
+  if (!providers.length) return <><h2>{hourlyDate ? "Hourly activity" : "Daily activity"}</h2><Empty text={emptyText} /></>;
+  const pinned = focus && rows.some((row) => (row.period ?? row.hour) === focus.point) ? focus : null;
+  const preview = !pinned && rows[hover];
   return (
-    <>
-      <div className="provider-legend" aria-label="Activity providers">
-        {visibleProviders.map((provider) => (
-          <div key={provider.key}>
-            <PieGlyph share={legendTotal > 0 ? provider.value / legendTotal : 0} color={provider.color} />
-            <span>{provider.label}</span>
-            <b>{formatCompact(provider.value)}</b>
-          </div>
-        ))}
-        {headroomLines.length > 0 && (
-          <fieldset className="provider-legend__headroom-group">
-            <legend>Headroom</legend>
-            {headroomLines.map((line) => {
-              const color = providerSeries.find(
-                (provider) => provider.key === line.provider,
-              )?.color;
-              return (
-                <label key={line.key} className="provider-legend__headroom">
-                  <input
-                    type="checkbox"
-                    checked={shownHeadroomLines.includes(line.key)}
-                    onChange={(event) => toggleHeadroomLine(line.key, event.target.checked)}
-                  />
-                  <i
-                    className={line.window === "weekly" ? "provider-legend__dash" : "provider-legend__dots"}
-                    style={{ background: color }}
-                  />
-                  <span>{line.label}</span>
-                </label>
-              );
-            })}
-          </fieldset>
-        )}
-      </div>
-      <QuotaMarkerLegend markers={quotaMarkers} stacked={headroomLines.length > 0} />
-      <div
-        className="chart-wrap provider-chart"
-        aria-label="Token usage by day, split into Claude, Codex, Warp, and Antigravity sections"
-        role="img"
-      >
-        <ResponsiveContainer width="100%" height="100%">
-          <ComposedChart
-            data={chartData}
-            margin={{ top: 10, right: visibleHeadroomLines.length > 0 ? 2 : 8, left: -18, bottom: 0 }}
-          >
-            <defs>
-              {visibleProviders.map((provider) => (
-                <linearGradient
-                  key={provider.key}
-                  id={`${provider.key}Area`}
-                  x1="0"
-                  y1="0"
-                  x2="0"
-                  y2="1"
-                >
-                  <stop
-                    offset="0%"
-                    stopColor={provider.color}
-                    stopOpacity={chartAreaOpacity.top}
-                  />
-                  <stop
-                    offset="100%"
-                    stopColor={provider.color}
-                    stopOpacity={chartAreaOpacity.bottom}
-                  />
-                </linearGradient>
-              ))}
-            </defs>
-            <CartesianGrid {...chartGridProps} vertical={false} />
-            <XAxis
-              dataKey="period"
-              tick={(props) => {
-                const row = data.find(
-                  (item) => item.period === String(props.payload?.value ?? ""),
-                );
-                return (
-                  <ActivityAxisTick
-                    {...props}
-                    tokens={visibleProviders.map((provider) => ({
-                      color: provider.color,
-                      value: row?.[provider.key] ?? 0,
-                    }))}
-                  />
-                );
-              }}
-              {...chartAxisProps}
-              minTickGap={30}
-              height={64}
-            />
-            <YAxis
-              domain={[0, "auto"]}
-              tickFormatter={formatCompact}
-              tick={chartTick}
-              {...chartAxisProps}
-            />
-            {visibleHeadroomLines.length > 0 && (
-              <YAxis
-                yAxisId="headroom"
-                orientation="right"
-                domain={[0, 100]}
-                ticks={[0, 50, 100]}
-                tickFormatter={(value: number) => `${value}%`}
-                tick={chartTickCompact}
-                {...chartAxisProps}
-                width={40}
-              />
-            )}
-            <Tooltip
-              content={
-                <ProviderChartTooltip
-                  rows={chartData}
-                  quotaMarkers={quotaMarkers}
-                  timeZone={timeZone}
-                />
-              }
-              cursor={chartLineCursor}
-              offset={0}
-              isAnimationActive={false}
-              wrapperStyle={chartTooltipWrapperStyle}
-            />
-            <QuotaReferenceLines markers={quotaMarkers} />
-            {visibleProviders.map((provider) => (
-              <Area
-                key={provider.key}
-                type="monotone"
-                dataKey={provider.key}
-                name={provider.label}
-                stroke={provider.color}
-                strokeWidth={1.8}
-                fill={`url(#${provider.key}Area)`}
-                activeDot={chartActiveDot(provider.color)}
-              />
-            ))}
-            {visibleHeadroomLines.map((line) => {
-              const color = providerSeries.find(
-                (provider) => provider.key === line.provider,
-              )?.color;
-              return (
-                <Line
-                  key={line.key}
-                  yAxisId="headroom"
-                  type="monotone"
-                  dataKey={line.key}
-                  name={line.label}
-                  stroke={color}
-                  {...(line.window === "weekly"
-                    ? { strokeWidth: 1.4, strokeDasharray: "1 3 7 3" }
-                    : { strokeWidth: 2, strokeDasharray: "0 7" })}
-                  strokeLinecap="round"
-                  strokeOpacity={0.85}
-                  dot={line.days === 1 ? { r: 2.5, fill: color, stroke: "none", fillOpacity: 0.85 } : false}
-                  activeDot={false}
-                  connectNulls
-                  isAnimationActive={false}
-                />
-              );
-            })}
-          </ComposedChart>
-        </ResponsiveContainer>
-      </div>
-    </>
+    <ActivityGraph rows={rows} providers={providers} markers={markers} timeZone={timeZone} hourlyDate={hourlyDate}
+      focus={pinned} setFocus={setFocus} hover={hover} setHover={setHover}>
+      <ActivityDetail rows={rows} providers={providers} setFocus={setFocus} pinned={!!pinned}
+        focus={preview ? { point: preview.period ?? preview.hour! } : pinned} />
+    </ActivityGraph>
   );
 }
 
 export function HourlyProviderTimeline({
   date,
   sessions,
+  agent,
   quotaHistory,
   timeZone,
   activeProvider,
@@ -1844,12 +1504,18 @@ export function HourlyProviderTimeline({
 }: {
   date: string;
   sessions: Session[];
+  agent: AgentSelection;
   quotaHistory: DashboardData["quotas"]["history"];
   timeZone: string;
   activeProvider: (typeof providerSeries)[number]["key"] | null;
   emptyText: string;
 }) {
+  type HourlyProject = Omit<ProjectActivity, "provider" | "date" | "models"> & {
+    tokenTypes: TokenCounts;
+    models: Map<string, { tokens: number; cost: number }>;
+  };
   const data = Array.from({ length: 24 }, (_, hour) => ({
+    tokenTypes: {} as ProviderTokens,
     anthropic: 0,
     codex: 0,
     warp: 0,
@@ -1867,41 +1533,12 @@ export function HourlyProviderTimeline({
       warp: new Map<string, { tokens: number; cost: number }>(),
       antigravity: new Map<string, { tokens: number; cost: number }>(),
     },
-    projectGroups: {} as Record<string, ProjectActivity[]>,
+    projectGroups: {} as Record<string, TimelineProject[]>,
     projectMaps: {
-      anthropic: new Map<
-        string,
-        {
-          projectId: string;
-          projectName: string;
-          tokens: number;
-          cost: number;
-          sessions: number;
-          models: Map<string, { tokens: number; cost: number }>;
-        }
-      >(),
-      codex: new Map<
-        string,
-        {
-          projectId: string;
-          projectName: string;
-          tokens: number;
-          cost: number;
-          sessions: number;
-          models: Map<string, { tokens: number; cost: number }>;
-        }
-      >(),
-      antigravity: new Map<
-        string,
-        {
-          projectId: string;
-          projectName: string;
-          tokens: number;
-          cost: number;
-          sessions: number;
-          models: Map<string, { tokens: number; cost: number }>;
-        }
-      >(),
+      anthropic: new Map<string, HourlyProject>(),
+      codex: new Map<string, HourlyProject>(),
+      antigravity: new Map<string, HourlyProject>(),
+      warp: new Map<string, HourlyProject>(),
     },
     hour: String(hour),
     label: new Date(Date.UTC(2000, 0, 1, hour)).toLocaleTimeString(undefined, {
@@ -1909,14 +1546,17 @@ export function HourlyProviderTimeline({
       timeZone: "UTC",
     }),
   }));
-  sessions.forEach((session) => {
-    const activity = session.metadata?.lastActivity;
+  sessions.forEach((source) => {
+    const activity = source.metadata?.lastActivity;
     if (typeof activity !== "string" || dateKeyInTimeZone(activity, timeZone) !== date) return;
+    const session = selectAgentRow(source, agent);
+    if (!session) return;
     const hour = hourInTimeZone(activity, timeZone);
     const provider = providerKey(session.agent);
     if (!provider || hour === null) return;
     const bucket = data[hour];
     bucket[provider] += session.totalTokens;
+    addProviderTokens(bucket.tokenTypes, provider, session);
     bucket.costs[provider] += session.totalCost;
     session.modelBreakdowns.forEach((model) => {
       const tokens =
@@ -1932,17 +1572,19 @@ export function HourlyProviderTimeline({
       current.cost += model.cost;
       bucket.modelMaps[provider].set(model.modelName, current);
     });
-    if (session.cwd && provider !== "warp") {
-      const projectId = session.cwd.replace(/\/+$/, "");
+    if (source.cwd) {
+      const projectId = source.cwd.replace(/\/+$/, "");
       const project = bucket.projectMaps[provider].get(projectId) ?? {
         projectId,
         projectName: projectId.split("/").at(-1) ?? projectId,
+        tokenTypes: emptyTokens(),
         tokens: 0,
         cost: 0,
         sessions: 0,
         models: new Map<string, { tokens: number; cost: number }>(),
       };
       project.tokens += session.totalTokens;
+      addTokens(project.tokenTypes, session);
       project.cost += session.totalCost;
       project.sessions++;
       session.modelBreakdowns.forEach((model) => {
@@ -1972,7 +1614,7 @@ export function HourlyProviderTimeline({
     }),
   );
   data.forEach((bucket) =>
-    (["anthropic", "codex", "antigravity"] as const).forEach((provider) => {
+    providerSeries.forEach(({ key: provider }) => {
       bucket.projectGroups[provider] = [
         ...bucket.projectMaps[provider].values(),
       ]
@@ -1987,78 +1629,8 @@ export function HourlyProviderTimeline({
         .sort((a, b) => b.tokens - a.tokens);
     }),
   );
-  const totals = providerSeries.map((provider) => ({
-    ...provider,
-    value: data.reduce((sum, bucket) => sum + bucket[provider.key], 0),
-  }));
-  const visibleProviders = totals.filter((provider) => provider.value > 0);
-  const visibleStackedProviders = [...visibleProviders].reverse();
-  const quotaMarkers = hourlyQuotaMarkers(quotaHistory, date, activeProvider, timeZone);
-  if (visibleProviders.length === 0) return <Empty text={emptyText} />;
-  const legendTotal = visibleProviders.reduce((sum, provider) => sum + provider.value, 0);
-  return (
-    <>
-      <div className="provider-legend" aria-label="Activity providers">
-        {visibleProviders.map((provider) => (
-          <div key={provider.key}>
-            <PieGlyph share={legendTotal > 0 ? provider.value / legendTotal : 0} color={provider.color} />
-            <span>{provider.label}</span>
-            <b>{formatCompact(provider.value)}</b>
-          </div>
-        ))}
-      </div>
-      <QuotaMarkerLegend markers={quotaMarkers} />
-      <div
-        className="chart-wrap provider-chart"
-        aria-label="Session token usage by last activity hour, split into Claude, Codex, Warp, and Antigravity sections"
-        role="img"
-      >
-        <ResponsiveContainer width="100%" height="100%">
-          <BarChart
-            data={data}
-            margin={{ top: 10, right: 8, left: -18, bottom: 0 }}
-          >
-            <CartesianGrid {...chartGridProps} vertical={false} />
-            <XAxis
-              dataKey="hour"
-              tickFormatter={hourTickLabel}
-              interval={2}
-              tick={chartTick}
-              {...chartAxisProps}
-            />
-            <YAxis
-              tickFormatter={formatCompact}
-              tick={chartTick}
-              {...chartAxisProps}
-            />
-            <Tooltip
-              content={
-                <ProviderChartTooltip
-                  quotaMarkers={quotaMarkers}
-                  timeZone={timeZone}
-                />
-              }
-              cursor={chartBarCursor}
-              offset={0}
-              isAnimationActive={false}
-              wrapperStyle={chartTooltipWrapperStyle}
-            />
-            <QuotaReferenceLines markers={quotaMarkers} />
-            {visibleStackedProviders.map((provider) => (
-              <Bar
-                key={provider.key}
-                dataKey={provider.key}
-                name={provider.label}
-                stackId="providers"
-                fill={provider.color}
-                maxBarSize={26}
-              />
-            ))}
-          </BarChart>
-        </ResponsiveContainer>
-      </div>
-    </>
-  );
+  return <ActivityPlot data={data} activeProvider={activeProvider} quotaHistory={quotaHistory}
+    timeZone={timeZone} emptyText={emptyText} headroomOverlay hourlyDate={date} />;
 }
 
 const effortBasisLabel = { tokens: "tokens", observations: "observations" } as const;
@@ -2069,13 +1641,9 @@ type EffortDayMode = "combo" | "effort";
 /** Project and path tag are session-derived proxies for the user's task, so this block is
  * labelled "Session context": not every event in a multi-day transcript was directly attributed
  * to the project or tag shown here. */
-type EffortDayContext = { title: string; items: Array<{ label: string; tokens: number }>; more: number };
-
 type EffortDayContextSource =
   | { kind: "project"; activity: ProjectActivity[] }
   | { kind: "pathTag"; sessions: Session[] };
-
-const CONTEXT_LIMIT = 3;
 
 function buildSessionContextByDay(source: EffortDayContextSource, timeZone: string) {
   const byDay = new Map<string, Map<string, number>>();
@@ -2093,20 +1661,9 @@ function buildSessionContextByDay(source: EffortDayContextSource, timeZone: stri
       for (const tag of session.pathTags) add(date, tag, session.totalTokens);
     }
   }
-  const title = source.kind === "project" ? "Top projects" : "Top path tags";
-  return new Map(
-    [...byDay.entries()].map(([date, totals]) => {
-      const ranked = [...totals.entries()]
-        .map(([label, tokens]) => ({ label, tokens }))
-        .sort((a, b) => b.tokens - a.tokens || a.label.localeCompare(b.label));
-      return [date, { title, items: ranked.slice(0, CONTEXT_LIMIT), more: Math.max(0, ranked.length - CONTEXT_LIMIT) }] as const;
-    }),
-  );
+  return byDay;
 }
 
-
-/** One row of the drawn stack, in either mode. Keeping both modes on one shape is what lets the
- * tooltip, the `sr-only` summary, and the bars stay in lockstep with the active mode. */
 type EffortDayViewPoint = {
   date: string;
   suppressed: boolean;
@@ -2139,6 +1696,7 @@ export function EffortByDay({
   timeZone: string;
   emptyText: string;
 }) {
+  const selection = useState<ActivityFocus>(null);
   const [mode, setMode] = useState<EffortDayMode>("combo");
   const [basis, setBasis] = useState<"tokens" | "observations">("tokens");
   // Combo days are fetched in both modes: effort-only rows still name the model families that
@@ -2193,7 +1751,6 @@ export function EffortByDay({
   const seriesLabel = (key: string) => (isCombo ? comboSeriesLabel(key) : effortLabel(key));
   const seriesColor = (key: string) => (isCombo ? comboSeriesColor(key) : effortColor(key));
 
-  const chartData = points.map((point) => ({ date: point.date, ...point.values, __point: point }));
   const drawable = points.some((point) => point.total > 0);
   const contextByDay = useMemo(
     () => buildSessionContextByDay(contextSource, timeZone),
@@ -2239,48 +1796,33 @@ export function EffortByDay({
         <EffortState status={status} summary={coverageState ? { coverageState } : null}>
         {drawable ? (
           <>
-            <div className="bar-chart effort-day-chart" style={{ height: 280 }}>
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={chartData} margin={{ left: 10, right: 16 }}>
-                  <CartesianGrid {...chartSolidGridProps} vertical={false} />
-                  <XAxis
-                    dataKey="date"
-                    tick={chartTickCompact}
-                    {...chartAxisProps}
-                    tickFormatter={(value: string) => periodTickLabel(value)}
-                  />
-                  <YAxis
-                    tick={chartTickCompact}
-                    {...chartAxisProps}
-                    tickFormatter={(value: number) => formatCompact(value)}
-                  />
-                  <Tooltip
-                    content={
-                      <EffortDayTooltip
-                        mode={mode}
-                        basis={basis}
-                        keys={keys}
-                        providerLabel={providerLabel}
-                        contextByDay={contextByDay}
-                      />
-                    }
-                    cursor={chartBarCursor}
-                    isAnimationActive={false}
-                    wrapperStyle={chartTooltipWrapperStyle}
-                  />
-                  {keys.map((key) => (
-                    <Bar
-                      key={key}
-                      dataKey={key}
-                      stackId="effort"
-                      name={seriesLabel(key)}
-                      fill={seriesColor(key)}
-                      isAnimationActive={false}
-                    />
-                  ))}
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
+            <DayChart
+              selection={selection}
+              label="Model × effort"
+              unit={basis === "tokens" ? "Tokens" : "Observations"}
+              points={points}
+              stacked
+              series={keys.map((key) => ({ key, color: seriesColor(key) }))}
+              summary={(rows) => {
+                if (rows.every((row) => row.suppressed)) return "Day excluded · derived tokens exceed the day total";
+                const total = rows.reduce((sum, row) => sum + row.total, 0);
+                const attributed = rows[0].tokenCoverage;
+                return (
+                  <>
+                    <strong>{total.toLocaleString()} {basis}</strong>
+                    {basis === "tokens" && <span>{tokenCountSuffix(total)}</span>}
+                    <span> · {providerLabel}</span>
+                    {rows.length === 1 && <span> · {attributed == null ? "Coverage unavailable" : `${Math.round(attributed * 100)}% of tokens attributed`}</span>}
+                    {rows.length > 1 && suppressedDays > 0 && <span> · Excludes {suppressedDays} {suppressedDays === 1 ? "day" : "days"}</span>}
+                  </>
+                );
+              }}
+            >
+              {(rows) => (
+                <EffortDayDetails rows={rows} keys={keys} mode={mode} basis={basis}
+                  contextByDay={contextByDay} contextLabel={contextSource.kind === "project" ? "Projects" : "Path tags"} />
+              )}
+            </DayChart>
             <p className="sr-only">
               {`${isCombo ? "Model and effort" : "Effort"} by ${effortBasisLabel[basis]} per day for ${providerLabel}. `}
               {points
@@ -2338,128 +1880,84 @@ function familySubline(buckets: EffortComboBucket[], basis: "tokens" | "observat
   return `Mostly ${shown.join(", ")}${more > 0 ? ` (+${more})` : ""}`;
 }
 
-function EffortDayTooltip({
-  active,
-  payload,
-  label,
-  coordinate,
-  mode,
-  basis,
-  keys,
-  providerLabel,
-  contextByDay,
-}: {
-  active?: boolean;
-  payload?: Array<{ payload: { __point: EffortDayViewPoint } }>;
-  label?: string;
-  coordinate?: { x?: number };
+function EffortDayDetails({ rows, keys, mode, basis, contextByDay, contextLabel }: {
+  rows: EffortDayViewPoint[];
+  keys: string[];
   mode: EffortDayMode;
   basis: "tokens" | "observations";
-  keys: string[];
-  providerLabel: string;
-  contextByDay: Map<string, EffortDayContext>;
+  contextByDay: Map<string, Map<string, number>>;
+  contextLabel: string;
 }) {
-  const pinSource = useId();
-  const livePoint = payload?.[0]?.payload.__point;
-  // Mode and basis are part of the claim: a held or pinned snapshot must not keep showing rows
-  // from the breakdown the user just switched away from.
-  const claimKey = active && livePoint ? `${livePoint.date}:${mode}:${basis}` : null;
-  const hold = useChartTooltipHold(
-    active && livePoint ? { point: livePoint, label, coordinate } : null,
-    claimKey,
-  );
-  const tooltipRef = useClampedTooltip(
-    Boolean(hold.snapshot),
-    hold.snapshot?.coordinate,
-  );
-  if (!hold.snapshot) return null;
-  const { point } = hold.snapshot;
-  const isCombo = mode === "combo";
-  const dateLabel = chartTooltipDateLabel(point.date);
-  // Heaviest first: the tooltip reads top-down in the order the stack reads bottom-up.
-  const entries = keys
-    .filter((key) => (point.values[key] ?? 0) > 0)
-    .sort((a, b) => point.values[b] - point.values[a] || keys.indexOf(a) - keys.indexOf(b));
-  const context = contextByDay.get(point.date);
-  const subline = isCombo ? null : familySubline(point.buckets, basis);
-  const reasoningByKey = new Map(
-    point.buckets.filter((bucket) => bucket.effort).map((bucket) => [comboKey(bucket), bucket.reasoningShare]),
-  );
-  const coverage =
-    point.tokenCoverage === null
-      ? "coverage unavailable"
-      : `${Math.round(point.tokenCoverage * 100)}% of tokens attributed`;
-  const description = isCombo
-    ? "Model family and provider-recorded effort for this day, with session context below when available."
-    : "Provider-recorded effort for this day, aggregated across models, with session context below when available.";
+  const visible = rows.filter((point) => !point.suppressed);
+  if (!visible.length) return null;
+  const combo = mode === "combo";
+  const total = visible.reduce((sum, point) => sum + point.total, 0);
+  const entries = keys.map((key) => ({
+    key, amount: visible.reduce((sum, point) => sum + (point.values[key] ?? 0), 0),
+  })).filter(({ amount }) => amount > 0).sort((a, b) => b.amount - a.amount);
+  const buckets = visible.flatMap((point) => point.buckets);
+  const subline = combo ? null : familySubline(buckets, basis);
+  const context = new Map<string, number>();
+  for (const point of visible) {
+    for (const [name, tokens] of contextByDay.get(point.date) ?? []) {
+      context.set(name, (context.get(name) ?? 0) + tokens);
+    }
+  }
+  // Sum the reported counts before taking a share. Each day and session kind can
+  // contribute a different number of output tokens to the same combination.
+  const reasoning = new Map<string, { reported: number; output: number; reasoning: number }>();
+  if (combo) for (const bucket of buckets) {
+    const key = comboKey(bucket);
+    const item = reasoning.get(key) ?? { reported: 0, output: 0, reasoning: 0 };
+    item.reported += bucket.reasoningReportedEvents;
+    item.output += bucket.outputTokens;
+    item.reasoning += bucket.reasoningOutputTokens;
+    reasoning.set(key, item);
+  }
   return (
-    <PinnableChartTooltip
-      id={`${pinSource}:${point.date}:${mode}:${basis}`}
-      ariaLabel={`${isCombo ? "model and effort" : "effort"} details for ${dateLabel}`}
-      contextLabel={isCombo ? "Model × effort" : "Reasoning effort"}
-      contextDescription={description}
-      contextPlacement="inline"
-      className="provider-tooltip effort-day-tooltip"
-      forwardedRef={tooltipRef}
-      interactionRef={hold.cardRef}
-      retained={hold.retained}
-      interactive={hold.interactive}
-      cardInteractionProps={hold.cardInteractionProps}
-      pinInteractionProps={hold.pinInteractionProps}
-    >
-      <div className="tooltip-effort-head">
-        <span className="tooltip-date-label">{dateLabel}</span>
-        <ChartTooltipContext
-          label={isCombo ? "Model × effort" : "Reasoning effort"}
-          description={description}
-          className="chart-tooltip__context--inline"
-        />
-        <small>
-          {providerLabel} · {coverage}
-        </small>
+    <div className="day-chart__tables">
+      <div>
+        <div className="activity-detail__scroll">
+          <table className="day-chart__effort" aria-label="Daily effort breakdown">
+            <thead><tr>
+              <th>{combo ? "Model × effort" : "Effort"}</th>
+              <th>{basis === "tokens" ? "Tokens" : "Observations"}</th><th>Share</th>
+              {combo && <th>Reasoning</th>}
+            </tr></thead>
+            <tbody>
+              {entries.map(({ key, amount }) => {
+                const pair = combo ? parseComboKey(key) : null;
+                const item = reasoning.get(key);
+                return (
+                  <tr key={key}>
+                    <th scope="row">
+                      <i style={{ background: combo ? comboSeriesColor(key) : effortColor(key) }} />
+                      {pair ? <ComboPill combo={pair} /> : combo ? comboSeriesLabel(key) : effortLabel(key)}
+                    </th>
+                    <td>{amount.toLocaleString()}</td>
+                    <td data-label="Share">{sharePercent(amount, total)}</td>
+                    {combo && <td data-label="Reasoning">{item?.reported && item.output ? sharePercent(item.reasoning, item.output) : "—"}</td>}
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+        {subline && <p className="effort-coverage">{subline}</p>}
       </div>
-      {entries.map((key) => {
-        const amount = point.values[key];
-        const combo = isCombo ? parseComboKey(key) : null;
-        const reasoning = combo ? reasoningByKey.get(key) ?? null : null;
-        return (
-          <div key={key} className={combo ? "tooltip-combo-row" : "tooltip-effort-row"}>
-            {combo ? (
-              <>
-                <PieGlyph share={point.total > 0 ? amount / point.total : 0} color={comboSeriesColor(key)} />
-                <ComboPill combo={combo} />
-              </>
-            ) : (
-              <>
-                <PieGlyph
-                  share={point.total > 0 ? amount / point.total : 0}
-                  color={isCombo ? comboSeriesColor(key) : effortColor(key)}
-                />
-                <span>{isCombo ? comboSeriesLabel(key) : effortLabel(key)}</span>
-              </>
-            )}
-            <b>
-              {formatCompact(amount)} {effortBasisLabel[basis]}
-            </b>
-            <em>{sharePercent(amount, point.total)}</em>
-            {reasoning !== null && <small>{Math.round(reasoning * 100)}% reasoning</small>}
-          </div>
-        );
-      })}
-      {subline && <p className="tooltip-effort-subline">{subline}</p>}
-      {context && context.items.length > 0 && (
-        <div className="tooltip-day-context">
-          <span className="overline">Session context · {context.title}</span>
-          {context.items.map((item) => (
-            <div className="tooltip-day-model" key={item.label}>
-              <span>{item.label}</span>
-              <b>{formatCompact(item.tokens)}</b>
-            </div>
-          ))}
-          {context.more > 0 && <small>{context.more} more</small>}
+      {context.size > 0 && (
+        <div className="activity-detail__scroll">
+          <table className="day-chart__context" aria-label={`Session context · ${contextLabel}`}>
+            <thead><tr><th>Session context · {contextLabel}</th><th>Tokens</th></tr></thead>
+            <tbody>
+              {[...context].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([name, tokens]) => (
+                <tr key={name}><th scope="row" title={name}>{name}</th><td>{tokens.toLocaleString()}</td></tr>
+              ))}
+            </tbody>
+          </table>
         </div>
       )}
-    </PinnableChartTooltip>
+    </div>
   );
 }
 

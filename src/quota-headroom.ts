@@ -1,4 +1,4 @@
-import { dateKeyInTimeZone, systemTimeZone } from "./reporting-time";
+import { dateKeyInTimeZone, hourInTimeZone, systemTimeZone } from "./reporting-time";
 import type { DashboardData, QuotaHistory, QuotaProvider, WindowQuotaSnapshot } from "./types";
 
 export type ProviderHeadroom = {
@@ -40,15 +40,29 @@ export function dailyHeadroomSeries(
   timeZone = systemTimeZone(),
   window: "weekly" | "fiveHour" = "weekly",
 ): Map<string, DailyHeadroom> {
+  return timelineHeadroomSeries(history, periods, timeZone, window);
+}
+
+/** For a single day, use the same reporting-zone hours as session activity and quota events. */
+export function timelineHeadroomSeries(
+  history: QuotaHistory | undefined,
+  periods: string[],
+  timeZone: string,
+  window: "weekly" | "fiveHour",
+  hourlyDate?: string,
+): Map<string, DailyHeadroom> {
   const result = new Map<string, DailyHeadroom>();
   if (!history?.series?.length || periods.length === 0) return result;
   const wanted = new Set(periods);
   const chosen = new Map<string, { capturedAt: number; usedPercent: number }>();
   for (const point of history.series) {
     if (point.window !== window) continue;
-    const day = dateKeyInTimeZone(new Date(point.capturedAt).toISOString(), timeZone);
-    if (!day || !wanted.has(day)) continue;
-    const key = `${point.provider}\0${day}`;
+    const instant = new Date(point.capturedAt);
+    const day = dateKeyInTimeZone(instant, timeZone);
+    if (!day || (hourlyDate && hourlyDate !== day)) continue;
+    const period = hourlyDate ? String(hourInTimeZone(instant, timeZone)) : day;
+    if (!wanted.has(period)) continue;
+    const key = `${point.provider}\0${period}`;
     const current = chosen.get(key);
     const replaces = !current
       || (window === "weekly"

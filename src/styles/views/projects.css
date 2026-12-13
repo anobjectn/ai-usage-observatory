@@ -180,6 +180,7 @@
 }
 .project-detail__grid {
   display: grid;
+  align-items: start;
   grid-template-columns: minmax(0,1.65fr) minmax(280px,1fr);
   gap: var(--space-3);
   margin-top: var(--space-3);
@@ -190,10 +191,6 @@
   border-radius: var(--radius-control);
   background: var(--color-surface-inset);
   padding: var(--space-4);
-}
-.project-viz--daily {
-  display: flex;
-  flex-direction: column;
 }
 .project-viz__head {
   display: flex;
@@ -232,31 +229,6 @@
 .project-viz__legend span:last-child i {
   background: var(--color-highlight);
   border-radius: var(--radius-circle);
-}
-.project-chart {
-  height: 235px;
-  margin-top: var(--space-2);
-}
-.project-viz--daily .project-chart {
-  flex: 1;
-  min-height: 235px;
-}
-.project-day-tooltip {
-  min-width: 210px;
-}
-.project-day-tooltip>div {
-  display: grid;
-  grid-template-columns: 8px 1fr auto;
-}
-.project-day-tooltip .project-day-model {
-  grid-template-columns: 1fr auto;
-  padding-left: var(--space-3);
-  color: var(--color-text-subtle);
-}
-.project-day-model span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .project-model-list {
   display: flex;
@@ -525,10 +497,21 @@
   color: var(--color-danger);
 }
 .project-session-list {
+  max-height: clamp(14rem, 32dvh, 19rem);
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  scrollbar-gutter: stable;
   list-style: none;
   margin: var(--space-3) 0 0;
   padding: 0;
   border-top: 1px solid var(--color-border);
+}
+.project-session-list:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+.project-session-list[data-remainder="more"] {
+  mask-image: linear-gradient(black calc(100% - 1.5rem),transparent);
 }
 .project-session-list li {
   display: grid;
@@ -988,14 +971,11 @@
   .project-detail__summary>div:nth-child(3) {
     grid-column: auto;
   }
+  .project-viz__head {
+    flex-wrap: wrap;
+  }
   .project-viz__legend {
-    display: none;
-  }
-  .project-chart {
-    height: 210px;
-  }
-  .project-viz--daily .project-chart {
-    min-height: 210px;
+    justify-content: flex-start;
   }
 }
 

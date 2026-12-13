@@ -14,6 +14,9 @@ export const formatTokensShort = (value: number) =>
     maximumFractionDigits: 2,
   }).format(value);
 
+/** Keep exact totals readable at a glance without repeating small counts. */
+export const tokenCountSuffix = (value: number) => value >= 1000 ? ` (${formatTokensShort(value)})` : "";
+
 export const formatMoney = (value: number) =>
   `$${value.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 

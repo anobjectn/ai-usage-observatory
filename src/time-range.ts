@@ -3,6 +3,22 @@ import type { MetricRow } from "./types";
 export type PresetMetricRange = "1" | "3" | "7" | "14" | "30" | "120" | "all";
 export type MetricRange = PresetMetricRange | "custom";
 export type DateRange = { from: string; to: string };
+export type CalendarPeriod = "day" | "week" | "month";
+
+/** The calendar date comes from a date input, not an instant in the browser's zone. */
+export function calendarPeriod(date: string, period: CalendarPeriod): DateRange | null {
+  if (!validDateKey(date)) return null;
+  if (period === "day") return { from: date, to: date };
+  if (period === "week") {
+    const weekday = new Date(`${date}T00:00:00Z`).getUTCDay();
+    const from = shiftDateKey(date, -((weekday + 6) % 7));
+    return { from, to: shiftDateKey(from, 6) };
+  }
+  const from = date.slice(0, 8) + "01";
+  const last = new Date(`${from}T00:00:00Z`);
+  last.setUTCMonth(last.getUTCMonth() + 1, 0);
+  return { from, to: last.toISOString().slice(0, 10) };
+}
 
 const datePattern = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -88,7 +104,8 @@ export function numericDate(value: string, includeYear = false) {
 export function dateRangeLabel(range: DateRange | null) {
   if (!range) return "No dates selected";
   if (range.from === range.to) return readableDate(range.from, true);
-  return `${readableDate(range.from)}–${readableDate(range.to, true)}`;
+  const crossesYear = range.from.slice(0, 4) !== range.to.slice(0, 4);
+  return `${readableDate(range.from, crossesYear)}–${readableDate(range.to, true)}`;
 }
 
 export function metricRangeLabel(range: MetricRange, customRange: DateRange | null) {

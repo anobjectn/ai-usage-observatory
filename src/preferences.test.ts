@@ -40,18 +40,18 @@ test("both Google colours are adjustable and survive a reload", () => {
   });
 });
 
-test("Antigravity's weekly headroom line is on by default and its five-hour line off", () => {
+test("both windows are visible by default in the separate headroom panel", () => {
   withStorage(() => {
     expect(savedHeadroomLines()).toEqual(defaultHeadroomLines);
     expect(defaultHeadroomLines).toContain("headroomAntigravity");
-    expect(defaultHeadroomLines).not.toContain("fiveHourHeadroomAntigravity");
+    expect(defaultHeadroomLines).toContain("fiveHourHeadroomAntigravity");
   });
 });
 
 test("a choice saved before Antigravity's lines existed keeps its own lines and gives the new ones their default", () => {
   withStorage((stored) => {
     stored.set(headroomLinesStorageKey, JSON.stringify(["headroomAnthropic", "fiveHourHeadroomCodex"]));
-    expect(savedHeadroomLines()).toEqual(["headroomAnthropic", "headroomAntigravity", "fiveHourHeadroomCodex"]);
+    expect(savedHeadroomLines()).toEqual(["headroomAnthropic", "headroomAntigravity", "fiveHourHeadroomCodex", "fiveHourHeadroomAntigravity"]);
   });
 });
 

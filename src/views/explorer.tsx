@@ -1,3 +1,4 @@
+import { timelineProjects } from "../activity-detail";
 import { useMemo, useState } from "react";
 import { useEffortAggregate, useEffortRefreshOnIndexChange, useEffortStatus } from "../hooks/use-effort";
 import { DEFAULT_SLOPE_SORT, nextSlopeSort, type SlopeSort } from "../model-slope";
@@ -6,7 +7,7 @@ import type { DashboardData, MetricRow, Session } from "../types";
 import { Empty, PageTitle, Segmented } from "./chrome";
 import { selectionProvider, type AgentSelection } from "../agent-filter";
 import { filterEmptyMessage } from "../filter-summary";
-import { dateRangeLabel, type DateRange, type MetricRange } from "../time-range";
+import { metricRangeSpanDays, type DateRange, type MetricRange } from "../time-range";
 import { type Metric } from "../app/preferences";
 import { modelDistribution } from "../app/analytics";
 import {
@@ -80,25 +81,12 @@ export function Explorer({
       color: modelSignalColor(row.color, effort?.dominant ?? null),
     };
   });
-  const projectActivity = useMemo(() => {
-    if (pathTag === "all") return data.projectActivity;
-    const projectIds = new Set(
-      sessions
-        .map((session) => session.cwd?.replace(/\/+$/, ""))
-        .filter(Boolean),
-    );
-    return data.projectActivity.filter((activity) =>
-      projectIds.has(activity.projectId),
-    );
-  }, [data.projectActivity, pathTag, sessions]);
-  const rangeLabel =
-    metricRange === "all"
-      ? "ALL-TIME FIELD"
-      : metricRange === "custom"
-        ? dateRangeLabel(customRange).toUpperCase()
-      : metricRange === "1"
-        ? "LATEST DAY"
-        : `${metricRange}-DAY FIELD`;
+  const singleDay = metricRangeSpanDays(metricRange, customRange) === 1;
+  const projectActivity = useMemo(
+    () => timelineProjects(data.projectActivity, agent, pathTag, sessions, data.timeZone),
+    [data.projectActivity, agent, pathTag, sessions, data.timeZone],
+  );
+  const timelineKey = JSON.stringify([dateRange, agent, pathTag]);
   return (
     <div className="view-stack page-enter">
       <PageTitle
@@ -107,20 +95,10 @@ export function Explorer({
         description="Activity beside observed weekly headroom, so a spike can be read against what it did to the allowance. Global agent and path filters stay linked across the workspace."
       />
       <section className="panel explorer-main usage-trajectory-panel">
-        <div className="panel-heading">
-          <div>
-            <span className="overline">{rangeLabel}</span>
-            <h2>Activity by provider</h2>
-            {metricRange === "1" && (
-              <p>Sessions grouped by their last recorded activity hour.</p>
-            )}
-          </div>
-          <span className="method-chip">
-            <i /> ccusage derived
-          </span>
-        </div>
-        {metricRange === "1" && rows.length === 1 ? (
+        {singleDay && rows.length === 1 ? (
           <HourlyProviderTimeline
+            key={timelineKey}
+            agent={agent}
             date={rows[0].period}
             sessions={sessions}
             quotaHistory={data.quotas.history}
@@ -130,6 +108,7 @@ export function Explorer({
           />
         ) : (
           <ProviderTimeline
+            key={timelineKey}
             rows={rows}
             projectActivity={projectActivity}
             activeProvider={selectionProvider(agent)}

@@ -1,3 +1,4 @@
+import { selectAgentRow, type AgentSelection } from "../agent-filter";
 import { dateKeyInTimeZone, systemTimeZone } from "../reporting-time";
 import { providerFromAgent, type ActivityProvider } from "../provider";
 import { type ModelRowInput } from "../token-types";
@@ -673,6 +674,17 @@ function combineMetricRows(
     modelsUsed: [...models.keys()],
     modelBreakdowns: [...models.values()],
   };
+}
+
+/** Use the same source and model selection for a period and its preceding comparison.
+ * The sessions have already been restricted to the selected path by the app. */
+export function selectedDailyRows(
+  rangeRows: MetricRow[], sessions: Session[], pathTag: string, agent: AgentSelection, timeZone: string,
+) {
+  const rows = pathTag === "all"
+    ? rangeRows
+    : pathFilteredRows(sessions, new Set(rangeRows.map((row) => row.period)), timeZone);
+  return rows.map((row) => selectAgentRow(row, agent)).filter((row) => row !== null);
 }
 
 export function pathFilteredRows(sessions: Session[], periods: Set<string>, timeZone = systemTimeZone()) {

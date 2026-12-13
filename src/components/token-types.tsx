@@ -8,7 +8,7 @@ import {
   type TokenTypeSummary,
 } from "../token-types";
 import type { RateCardSummary } from "../types";
-import { formatTokensShort } from "../app/format";
+import { formatTokensShort, tokenCountSuffix } from "../app/format";
 import { PieGlyph } from "./pie-glyph";
 
 /** Same hues the Explorer composition bar assigns to these four types, so a reader can carry
@@ -73,7 +73,7 @@ export function TokenTypeTable({
           <h4>{title}</h4>
         </div>
         <span className="token-types__totals">
-          <b>{summary.totalTokens.toLocaleString()}</b> tokens
+          <b>{summary.totalTokens.toLocaleString()}</b> tokens{tokenCountSuffix(summary.totalTokens)}
           {summary.costAvailable && summary.totalCost !== null ? (
             <>
               {" · "}
@@ -163,7 +163,7 @@ export function TokenTypesByModel({
             <b>
               {model}
               <small>
-                {summary.totalTokens.toLocaleString()} tokens
+                {summary.totalTokens.toLocaleString()} tokens{tokenCountSuffix(summary.totalTokens)}
                 {summary.costAvailable && summary.totalCost !== null ? ` · ${formatCostCell(summary.totalCost)}` : " · cost withheld"}
               </small>
             </b>

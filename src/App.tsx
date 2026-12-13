@@ -22,7 +22,7 @@ import {
   type ProviderColors,
   type SceneEffects,
 } from "./scene";
-import type { MetricRow, Session } from "./types";
+import type { Session } from "./types";
 import { AgentFilter, InformationSources, TimeRangeControl, type AgentFilterGroup } from "./views/chrome";
 import {
   branchState,
@@ -32,7 +32,6 @@ import {
   matchesAgentSelection,
   familyEntry,
   modelEntry,
-  selectAgentRow,
   toggleBranch,
   toggleFamilyEntry,
   toggleModel,
@@ -48,6 +47,7 @@ import {
 } from "./time-range";
 import { parseUrlFilters, writeUrlFilters } from "./url-filters";
 import { type DataFacets } from "./views/data/insights";
+import { ActivitySettingsProvider } from "./components/activity-settings";
 import { ChartPinProvider } from "./components/chart-pins";
 import {
   type View,
@@ -95,7 +95,7 @@ import {
   nav,
 } from "./app/preferences";
 import { providerSeries } from "./app/format";
-import { withoutCacheDashboardData, pathFilteredRows, sessionDate } from "./app/analytics";
+import { withoutCacheDashboardData, selectedDailyRows, sessionDate } from "./app/analytics";
 import { useDashboard } from "./hooks/use-dashboard";
 import { useUpdate } from "./hooks/use-update";
 import { UpdateControl } from "./components/update-control";
@@ -248,6 +248,12 @@ export function App() {
     } catch {}
   }, [accent]);
   useEffect(() => {
+    // The chart uses lighter shades over its dark grid until a custom provider hue is chosen.
+    for (const name of ["anthropic", "openai", "warp", "antigravity"] as const) {
+      const token = `--activity-${name === "openai" ? "codex" : name}`;
+      if (providerColors[name] === defaultProviderColors[name]) document.documentElement.style.removeProperty(token);
+      else document.documentElement.style.setProperty(token, providerColors[name]);
+    }
     document.documentElement.style.setProperty(
       "--color-provider-anthropic",
       providerColors.anthropic,
@@ -484,11 +490,7 @@ export function App() {
   );
   const daily = useMemo(() => {
     if (!data) return [];
-    if (pathTag === "all")
-      return rangeRows
-        .map((row) => selectAgentRow(row, agent))
-        .filter(Boolean) as MetricRow[];
-    return pathFilteredRows(sessions, new Set(rangeRows.map((row) => row.period)), data.timeZone);
+    return selectedDailyRows(rangeRows, sessions, pathTag, agent, data.timeZone);
   }, [data, agent, pathTag, rangeRows, sessions]);
   const rangeSessions = useMemo(() => {
     if (!data) return [];
@@ -862,8 +864,9 @@ export function App() {
             {data.unpricedModels.length > 1 ? "these models" : "this model"}.
           </div>
         )}
-        <ChartPinProvider key={view}>
-          <div className="content">
+        <ActivitySettingsProvider scope={JSON.stringify(agent)} showCache={showCache}>
+          <ChartPinProvider key={view}>
+            <div className="content">
           <Suspense fallback={<div className="empty" role="status">Loading view…</div>}>
           {view === "overview" && (
             <Overview
@@ -964,8 +967,9 @@ export function App() {
             />
           )}
           </Suspense>
-          </div>
-        </ChartPinProvider>
+            </div>
+          </ChartPinProvider>
+        </ActivitySettingsProvider>
         <InformationSources data={data} />
       </main>
       <Suspense fallback={<div className="modal-backdrop" role="status">Loading dialog…</div>}>

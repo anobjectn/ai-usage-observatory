@@ -12,8 +12,8 @@
   /* ---- 1. Palette ---- */
   --palette-black: #000;
   --palette-white: #fff;
-  --palette-ink: #07100f;
-  --palette-paper: #ecf2ef;
+  --palette-ink: #0b1220;
+  --palette-paper: #ebf1fb;
   --palette-blue: #78a8ff;
   --palette-lime: #b7f25c;
   --palette-aqua: #58d9cf;
@@ -121,6 +121,10 @@
   --color-family-fallback-6: var(--palette-fern);
   /* Charts (components/chart-theme.ts). Axis labels sit between subtle and muted text so small
      numerals stay legible; category labels (model names) read brighter. */
+  --activity-anthropic: #ffad87;
+  --activity-antigravity: #75baff;
+  --activity-codex: #78e6d1;
+  --activity-warp: #f4d58e;
   --color-chart-grid: var(--color-border);
   --color-chart-label: color-mix(in srgb, var(--color-text) 56%, var(--color-bg));
   --color-chart-label-strong: color-mix(in srgb, var(--color-text) 72%, var(--color-bg));
@@ -256,7 +260,8 @@
   --shadow-modal: 0 35px 100px color-mix(in srgb, var(--color-shadow) 60%, transparent);
   --shadow-inset: inset 0 1px 2px color-mix(in srgb, var(--color-shadow) 25%, transparent);
   /* Panel and card fill: a raised-to-sunken sheen over the scene. */
-  --gradient-panel: linear-gradient(145deg, color-mix(in srgb, var(--color-surface-raised) 93%, transparent), color-mix(in srgb, var(--color-surface-sunken) 94%, transparent));
+  --gradient-sky: radial-gradient(ellipse 70% 560px at 62% 0%, #1f3a55, transparent);
+  --gradient-panel: linear-gradient(145deg, #1b293cea, #111c2ef5);
   /* Motion. */
   --ease-standard: cubic-bezier(.4,0,.2,1);
   --ease-decelerate: cubic-bezier(0,0,.2,1);

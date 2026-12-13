@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { averageMetricSlices, currentFiveHourWindows, currentWindowSessions, effortAbsenceReason, metricRowCacheShare, observedTermini, pathFilteredRows, projectDayRows, projectModelSessionRows, projectSummaryInRange, projectTrendRowsInRange, sessionModelNames, sessionQuotaBalanceItems, sessionQuotaEvents, quotaRangeSpanLabel, quotaRemainingRangeItems, quotaRemainingRanges, quotaResetBoundaries, quotaResourceApplies, sessionQuotaImpacts, recentFloorLabel, recentSessionFloor, recentSessionRows, reportedTermini, sessionRangeLabel, shareStructure, withoutCacheMetricRow } from "./app/analytics";
+import { averageMetricSlices, currentFiveHourWindows, currentWindowSessions, effortAbsenceReason, metricRowCacheShare, observedTermini, pathFilteredRows, selectedDailyRows, projectDayRows, projectModelSessionRows, projectSummaryInRange, projectTrendRowsInRange, sessionModelNames, sessionQuotaBalanceItems, sessionQuotaEvents, quotaRangeSpanLabel, quotaRemainingRangeItems, quotaRemainingRanges, quotaResetBoundaries, quotaResourceApplies, sessionQuotaImpacts, recentFloorLabel, recentSessionFloor, recentSessionRows, reportedTermini, sessionRangeLabel, shareStructure, withoutCacheMetricRow } from "./app/analytics";
 import { SessionDetailPanel, SessionMixGroupBreakdown, sessionProviderMix, SessionQuotaBalanceCell } from "./components/session-detail";
 import { periodTickLabel } from "./app/format";
 import { normalizeTextScale, textScaleBounds } from "./app/preferences";
@@ -304,6 +304,21 @@ test("a session with no readable activity time does not place a terminus", () =>
       row.kind === "session" ? row.session.sessionId : row.terminus.key,
     ),
   ).toEqual(["undated", "codex-current", "older"]);
+});
+
+test("path and model selections use the same scope in the current and previous periods", () => {
+  const dates = ["2026-07-17", "2026-07-18"];
+  const sessions = dates.map((period, index) => session({
+    period, totalTokens: 99,
+    modelBreakdowns: [
+      { ...session({}).modelBreakdowns[0], modelName: "o3", inputTokens: index + 1 },
+      ...session({}).modelBreakdowns,
+    ],
+  }));
+  const compare = (period: string) => selectedDailyRows(
+    [session({ period, totalTokens: 500 })], sessions, "observatory", ["model:o3"], "UTC",
+  )[0].totalTokens;
+  expect(dates.map(compare)).toEqual([26, 27]);
 });
 
 test("pathFilteredRows combines matching sessions only within the selected periods", () => {

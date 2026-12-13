@@ -5,9 +5,10 @@ import { quotaRetryDelaysMs, useSessionQuotaContexts } from "../../src/hooks/use
 import { useUpdate } from "../../src/hooks/use-update";
 import { UpdateControl } from "../../src/components/update-control";
 import { Sessions } from "../../src/views/sessions";
+import { TimeRangeControl } from "../../src/views/chrome";
 import { QuotaDials } from "../../src/components/quota-cards";
 import { antigravityDailyRows, antigravityQuotaFixture, antigravityQuotaHistory, antigravitySessionFixture, dashboardFixture } from "../fixtures/dashboard";
-import { ProviderTimeline } from "../../src/components/activity-charts";
+import { EffortByDay, ProviderTimeline } from "../../src/components/activity-charts";
 import { ChartPinProvider } from "../../src/components/chart-pins";
 import type { DashboardData, Session, UpdateCheck, UpdateJob, UpdateStatus } from "../../src/types";
 import "../../src/styles/index.css";
@@ -79,10 +80,34 @@ const triggerBackgroundPoll = () => {
 };
 
 root.render(<App />);
+await test("a custom day stays hourly across views and returns to the rolling range", async () => {
+  await waitFor(() => Boolean(document.querySelector(".metric-range .time-range-custom")), "Overview date picker missing");
+  const calendar = () => document.querySelector<HTMLButtonElement>(".time-range-custom")!;
+  const hourly = () => Boolean(document.querySelector('select[aria-label="Activity hour"]'));
+  calendar().click();
+  await waitFor(() => document.querySelectorAll(".date-range-fields input").length === 2, "Date picker did not open");
+  const date = document.querySelector<HTMLInputElement>(".date-range-fields label:last-child input")!.value;
+  enter(".date-range-fields input", date);
+  await waitFor(() => document.querySelector<HTMLInputElement>(".date-range-fields input")?.value === date, "Start did not change");
+  click(".date-range-actions .primary-button");
+  await waitFor(() => hourly() && location.search.includes("range=custom"), "Custom day did not produce hourly activity");
+  const params = new URLSearchParams(location.search);
+  assert(params.get("from") === date && params.get("to") === date, "Day did not round-trip through the URL");
+  click('aside nav button[aria-label="Explorer"]');
+  await waitFor(() => Boolean(document.querySelector(".explorer-main")) && hourly(), "Explorer lost the hourly selection");
+  calendar().click();
+  await waitFor(() => Boolean(document.querySelector(".time-range-segmented")), "Explorer did not open the presets");
+  const preset = [...document.querySelectorAll<HTMLButtonElement>(".time-range-segmented button")].find((b) => b.textContent === "30d")!;
+  preset.click();
+  await waitFor(() => !hourly() && !location.search.includes("from=") && !location.search.includes("to="), "Rolling range kept a custom bound");
+  click('aside nav button[aria-label="Overview"]');
+  await waitFor(() => Boolean(document.querySelector(".metric-range")), "Could not return to Overview");
+});
+
 await test("all six views load without a runtime error", async () => {
   await waitFor(() => Boolean(document.querySelector("aside nav")), "App did not load");
   const views = [
-    ["Overview", "Activity"], ["Explorer", "Usage explorer"], ["Sessions", "Trace sessions"],
+    ["Overview", "Daily activity"], ["Explorer", "Usage explorer"], ["Sessions", "Trace sessions"],
     ["Projects", "Where the work happened"], ["Models", "Model mix and efficiency"],
     ["Data", "Usage intelligence & provenance."],
   ];
@@ -317,7 +342,7 @@ await test("an older quota-phase dashboard read finishing after full refresh doe
 });
 await test("a late quota commit updates quotas without clearing a failed full refresh banner", async () => {
   click('aside nav button[aria-label="Overview"]');
-  await waitFor(() => document.querySelector("main .content")?.textContent?.includes("Activity") === true, "Overview did not load");
+  await waitFor(() => document.querySelector("main .content")?.textContent?.includes("Daily activity") === true, "Overview did not load");
   const originalFetch = window.fetch;
   let releaseQuotaPost!: () => void;
   const quotaPostHeld = new Promise<void>((resolve) => { releaseQuotaPost = resolve; });
@@ -524,6 +549,83 @@ await test("a late save acknowledgment does not replace a newer note", async () 
   }
 });
 root.unmount();
+
+await test("date changes keep global agents and the chosen headroom through missing readings and hourly activity", async () => {
+  const originalFetch = window.fetch;
+  const originalUrl = location.href;
+  const data = dashboardFixture();
+  const now = Date.parse(data.collectedAt);
+  const codex = data.daily[0]!;
+  data.daily = antigravityDailyRows(now).map((day) => ({
+    ...day, agents: [...day.agents!, { ...codex, period: day.period }],
+  }));
+  const quota = antigravityQuotaHistory(now);
+  // The latest day has usage for both agents but only Antigravity has readings.
+  quota.series!.push(...quota.series!.slice(0, -2).map((point) => ({ ...point, provider: "codex" as const })));
+  data.quotas.history = quota;
+  window.fetch = (async (input, init) => String(input).startsWith("/api/dashboard")
+    ? Response.json(data) : originalFetch(input, init)) as typeof window.fetch;
+  window.history.replaceState(null, "", "?view=overview&agent=agent:codex&agent=agent:antigravity");
+  const appRoot = createRoot(rootElement);
+  const button = (label: string) => [...document.querySelectorAll<HTMLButtonElement>(".activity-graph button, .time-range-segmented button")]
+    .find((node) => node.textContent === label);
+  const active = (label: string) => button(label)?.getAttribute("aria-pressed") === "true";
+  const changeRange = async (preset: string) => {
+    click(".time-range-custom");
+    await waitFor(() => !!button(preset), "Missing date preset");
+    button(preset)!.click();
+    await waitFor(() => !document.querySelector(".date-range-popover") &&
+      new URLSearchParams(location.search).get("range") === preset.slice(0, -1), "Range did not apply");
+    assert(new URLSearchParams(location.search).getAll("agent").join() === "agent:codex,agent:antigravity", "Date change replaced Agent filters");
+  };
+  try {
+    appRoot.render(<App />);
+    await waitFor(() => !!button("Codex"), "Missing second headroom provider");
+    button("Codex")!.click();
+    button("Overlay")!.click();
+    button("Cost")!.click();
+    await waitFor(() => active("Codex") && active("Overlay") && active("Cost"), "Could not set chart preferences");
+    await changeRange("3d");
+    assert(active("Codex") && active("Cost") && active("Overlay"), "A rolling period reset chart controls");
+    click(".activity-events button");
+    await waitFor(() => active("Antigravity"), "The event did not highlight its provider");
+    await changeRange("1d");
+    await waitFor(() => Boolean(document.querySelector('select[aria-label="Activity hour"]')), "Latest day was not hourly");
+    assert(active("Codex") && Boolean(document.querySelector(".activity-tools [role=status]")), "Missing headroom silently switched agents");
+    const hourPicker = document.querySelector<HTMLSelectElement>('select[aria-label="Activity hour"]')!;
+    hourPicker.value = String(new Date(data.collectedAt).getUTCHours());
+    hourPicker.dispatchEvent(new Event("change", { bubbles: true }));
+    await waitFor(() => !!document.querySelector(".activity-pin"), "Picking an hour did not pin the chart");
+    assert(document.querySelector(".activity-detail > .activity-token-types dd")?.firstChild?.textContent === (4100).toLocaleString(), "Hourly input was not scoped to sessions");
+    click(".activity-project-row button");
+    await waitFor(() => document.querySelectorAll(".activity-project-type").length === 4, "Missing hourly project breakdown");
+    assert(document.querySelector(".activity-project-type td")?.textContent === (4000).toLocaleString(), "Wrong project input");
+    click(".cache-control-slot--bar input");
+    await waitFor(() => document.querySelectorAll(".activity-detail > .activity-token-types dd").length === 2, "Cache toggle did not hide cache counts");
+    assert(document.querySelectorAll(".activity-project-type").length === 2, "Project row still showed cache");
+    assert(document.querySelector(".activity-total strong")?.textContent === (5050).toLocaleString() + " tokens", "Hourly total included hidden cache");
+    click(".cache-control-slot--bar input");
+    await waitFor(() => document.querySelectorAll(".activity-detail > .activity-token-types dd").length === 4, "Cache toggle did not restore cache counts");
+    assert(!document.querySelector(".activity-plot [data-window]"), "Wrong provider's readings replaced missing ones");
+    await changeRange("7d");
+    assert(active("Codex") && !!document.querySelector('.activity-plot [data-window][data-provider="codex"]'), "Headroom did not return");
+    click(".time-range-custom");
+    await waitFor(() => !!document.querySelector(".date-range-fields input"), "Missing date fields");
+    enter(".date-range-fields input", "2020-01-01");
+    enter(".date-range-fields label:last-child input", "2020-01-01");
+    click(".date-range-actions .primary-button");
+    await waitFor(() => !document.querySelector(".activity-graph") && location.search.includes("range=custom"), "Empty period did not clear data");
+    await changeRange("3d");
+    assert(active("Codex") && active("Overlay") && active("Cost"), "Empty period discarded chart settings");
+    button("All agents")!.click();
+    await changeRange("14d");
+    assert(active("All agents"), "Combined headroom was reset");
+  } finally {
+    appRoot.unmount();
+    window.history.replaceState(null, "", originalUrl);
+    window.fetch = originalFetch;
+  }
+});
 
 await test("compact session sorting returns to page one for field and direction changes", async () => {
   const data = dashboardFixture();
@@ -781,11 +883,11 @@ await test("an Antigravity detail whose database cannot be read keeps its metada
   }
 });
 
-await test("the Projects diff trail shows an Antigravity session's recorded effort", async () => {
+await test("Projects pins daily details and keeps the scrollable diff trail with recorded effort", async () => {
   const originalFetch = window.fetch;
   let detailReads = 0;
   window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-    if (input === "/api/sessions/antigravity-fixture-conversation/detail") {
+    if (/^\/api\/sessions\/antigravity-fixture-conversation(?:-\d+)?\/detail$/.test(String(input))) {
       detailReads++;
       return Response.json({
         ...antigravityDetailResponse(),
@@ -805,8 +907,14 @@ await test("the Projects diff trail shows an Antigravity session's recorded effo
       const data = await response.json() as DashboardData;
       const session = data.sessions.find((entry) => entry.sessionId === "antigravity-fixture-conversation")!;
       const { sessionId: _id, agent: _agent, period: _period, cwd: _cwd, pathTags: _tags, annotation: _note, metadata: _meta, antigravity: _stats, activityIntervals: _intervals, source: _source, ...totals } = session;
+      for (let i = 1; i < 10; i++) data.sessions.push({ ...session, sessionId: `${session.sessionId}-${i}` });
+      data.projectActivity = [{
+        date: data.daily[0]!.period, projectId: session.cwd!, projectName: "gemini-project", provider: "antigravity",
+        tokens: session.totalTokens, cost: session.totalCost, sessions: 10,
+        models: [{ model: session.modelsUsed[0], tokens: session.totalTokens, cost: session.totalCost }],
+      }];
       data.projects = [{
-        name: "/fixture/gemini-project", tokens: session.totalTokens, cost: session.totalCost, sessions: 1, models: session.modelsUsed,
+        name: "/fixture/gemini-project", tokens: session.totalTokens, cost: session.totalCost, sessions: 10, models: session.modelsUsed,
         trend: [{ ...totals, date: data.daily[0]!.period }],
       }];
       return Response.json(data);
@@ -824,6 +932,22 @@ await test("the Projects diff trail shows an Antigravity session's recorded effo
     const entry = () => [...document.querySelectorAll<HTMLElement>(".project-session-list li")].find((item) => item.querySelector(".agent-pill.antigravity"));
     await waitFor(() => Boolean(entry()), "The Antigravity session was not listed in the diff trail");
     await waitFor(() => entry()!.querySelector(".effort-badge")?.textContent === "High", `The diff trail did not show the recorded effort: "${entry()?.querySelector(".effort-badge")?.textContent}"`);
+    const trail = document.querySelector<HTMLOListElement>(".project-session-list")!;
+    await waitFor(() => trail.dataset.remainder === "more", "The diff trail did not indicate more sessions");
+    assert(trail.children.length === 10 && trail.scrollHeight > trail.clientHeight && trail.clientHeight <= 320,
+      "Project sessions should be contained in a short, scrollable list");
+    assert(getComputedStyle(trail).overscrollBehaviorY === "contain", "Scrolling the diff trail could scroll the page");
+    trail.scrollTop = trail.scrollHeight;
+    await waitFor(() => trail.dataset.remainder === "end", "The last session remained faded");
+    const chart = document.querySelector<HTMLElement>(".project-viz--daily .day-chart")!;
+    const surface = chart.querySelector<SVGSVGElement>('[role="slider"]')!;
+    assert(surface.getBoundingClientRect().height < 350, "Project graph grew to match the model list");
+    surface.dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true }));
+    await waitFor(() => !!chart.querySelector(".activity-pin"), "Single project day did not pin");
+    assert(chart.querySelector(".activity-detail table")?.textContent?.includes("gemini-4-neon"), "Provider model detail missing");
+    assert(chart.querySelector(".activity-total")?.textContent?.includes("10 runs"), "Missing selected project run count");
+    surface.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await waitFor(() => !chart.querySelector(".activity-pin"), "Project selection did not clear");
     assert(detailReads > 0, "The diff trail did not read the session's detail");
     assert(entry()!.textContent!.includes("1 file"), `The diff trail did not count the session's file: "${entry()!.textContent}"`);
     assert(entry()!.textContent!.includes("loader.ts"), "The diff trail did not name the session's file");
@@ -845,6 +969,102 @@ function frameRoot(width: number) {
   return { doc, root: createRoot(container), remove: () => frame.remove() };
 }
 
+await test("daily effort links a pinned day to both tables and recomputes across controls", async () => {
+  const { doc, root: fixtureRoot, remove } = frameRoot(390);
+  const original = window.fetch;
+  const status = { phase: "ready", enabled: true, indexVersion: 1 };
+  const summary = {
+    observedObservations: 6, unknownObservations: 0, observationCoverage: 1, eligibleTokens: 4000,
+    attributedTokens: 4000, unknownTokens: 0, tokenCoverage: 1, reconciliationDeltaTokens: 0, coverageState: "complete",
+  };
+  const days = ["2026-03-11", "2026-03-12"].map((key, i) => ({
+    key, coverage: summary, warpTokens: 0, suppressed: false,
+    buckets: [{ family: "gpt-6.3-astra", effort: "high", kind: "interactive", tokens: i ? 3000 : 1000,
+      observations: i ? 4 : 2, outputTokens: i ? 90 : 10, reasoningOutputTokens: i ? 20 : 0, reasoningReportedEvents: 1 }],
+  }));
+  window.fetch = (async (input, init) => {
+    if (input === "/api/effort/status") return Response.json(status);
+    if (String(input).startsWith("/api/effort/combo-days?")) {
+      return Response.json({ status, coverageState: "complete", total: summary, rows: days });
+    }
+    if (String(input).startsWith("/api/effort?")) {
+      return Response.json({ status, total: summary, rows: days.map(({ key, buckets }) => ({ key, summary: { ...summary, levels: buckets } })) });
+    }
+    return original(input, init);
+  }) as typeof window.fetch;
+  const activity = days.map(({ key, buckets }, i) => ({
+    date: key, provider: "codex" as const, projectId: i ? "/fixture/second" : "/fixture/first", projectName: "Fixture",
+    tokens: buckets[0].tokens, cost: 0, sessions: 1, models: [],
+  }));
+  try {
+    fixtureRoot.render(<EffortByDay scope={{}} providerLabel="Codex" hasActivity
+      contextSource={{ kind: "project", activity }} timeZone="UTC" emptyText="No activity" />);
+    const total = () => doc.querySelector(".activity-total strong")?.textContent;
+    const context = () => doc.querySelector(".day-chart__context tbody")?.textContent;
+    const control = (text: string) => [...doc.querySelectorAll("button")].find((node) => node.textContent === text)!;
+    await waitFor(() => total() === `${(4000).toLocaleString()} tokens`, "Missing aggregate effort totals");
+    assert(doc.querySelector(".day-chart__effort td:last-child")?.textContent === "20%", "Reasoning share was not weighted by output");
+    const surface = doc.querySelector<SVGSVGElement>(".activity-plot svg")!;
+    const bounds = surface.getBoundingClientRect();
+    const first = { bubbles: true, clientX: bounds.left + 65, pointerType: "mouse" };
+    surface.dispatchEvent(new PointerEvent("pointermove", first));
+    await waitFor(() => !!context()?.includes("first") && !context()?.includes("second"), "Hover did not scope session context");
+    surface.dispatchEvent(new MouseEvent("click", first));
+    await waitFor(() => !!doc.querySelector(".activity-pin"), "Day was not pinned");
+    surface.dispatchEvent(new PointerEvent("pointermove", { ...first, clientX: bounds.right - 50 }));
+    assert(!doc.querySelector(".chart-tooltip"), "A floating effort tooltip appeared");
+    assert(doc.querySelector(".day-chart__effort td:last-child")?.textContent === "0%", "Reported zero reasoning was lost");
+    assert([...doc.querySelectorAll(".activity-detail__scroll")].every((el) => el.scrollWidth <= el.clientWidth + 1), "Narrow combination table overflowed");
+    control("Observations").click();
+    await waitFor(() => total() === "2 observations", "Changing basis lost the pinned date");
+    control("Effort only").click();
+    await waitFor(() => total() === "2 observations" && !doc.querySelector(".combo-pill"), "Changing breakdown lost the pinned date");
+    assert([...doc.querySelectorAll(".activity-detail__scroll")].every((el) => el.scrollWidth <= el.clientWidth + 1), "Narrow tables overflowed");
+    control("Show all days").click();
+    await waitFor(() => total() === "6 observations" && !!context()?.includes("second"), "Whole-period details were not restored");
+  } finally {
+    fixtureRoot.unmount();
+    remove();
+    window.fetch = original;
+  }
+});
+
+await test("calendar drafts survive a refresh, apply once, and return to rolling presets", async () => {
+  const { doc, root: fixtureRoot, remove } = frameRoot(375);
+  const changes: string[] = [];
+  const render = (last: string) => fixtureRoot.render(
+    <TimeRangeControl value="7" customRange={null} availableRange={null}
+      resolvedRange={{ from: "2026-02-22", to: last }}
+      onChange={(range, dates) => changes.push(dates ? [range, dates.from, dates.to].join("/") : range)} />,
+  );
+  const button = (text: string) => [...doc.querySelectorAll("button")].find((b) => b.textContent === text)!;
+  try {
+    render("2026-02-28");
+    await waitFor(() => Boolean(doc.querySelector(".time-range-custom")), "Missing custom dates");
+    doc.querySelector<HTMLButtonElement>(".time-range-custom")!.click();
+    await waitFor(() => Boolean(button("Day")), "Missing calendar choices");
+    button("Day").click();
+    await waitFor(() => doc.querySelectorAll("input").length === 1, "Day requires one date");
+    const input = doc.querySelector("input")!;
+    Object.getOwnPropertyDescriptor(doc.defaultView!.HTMLInputElement.prototype, "value")!.set!.call(input, "2024-02-12");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    await waitFor(() => doc.querySelector(".date-range-preview")?.textContent?.includes("2024") === true, "Historical day preview missing");
+    render("2026-03-01");
+    button("Month").click();
+    await waitFor(() => button("Month").getAttribute("aria-pressed") === "true", "Month not selected");
+    assert(input.value === "2024-02-12" && !changes.length, "A background update replaced the draft or changed filters");
+    button("Apply range").click();
+    await waitFor(() => !doc.querySelector(".date-range-popover"), "Apply did not close the picker");
+    doc.querySelector<HTMLButtonElement>(".time-range-custom")!.click();
+    await waitFor(() => Boolean(button("7d")), "Rolling periods missing");
+    button("7d").click();
+    assert(changes.join(",") === "custom/2024-02-01/2024-02-29,7", "Inclusive month or returning to presets failed");
+  } finally {
+    fixtureRoot.unmount();
+    remove();
+  }
+});
+
 await test("the Antigravity quota card reads at desktop and narrow widths, and is absent when not reported", async () => {
   for (const width of [1280, 375]) {
     localStorage.removeItem("usage-observatory:quota-details-open");
@@ -854,7 +1074,7 @@ await test("the Antigravity quota card reads at desktop and narrow widths, and i
       const glance = () => doc.querySelector(".quota-glance__provider.antigravity");
       await waitFor(() => Boolean(glance()), `The Antigravity glance did not render at ${width}px`);
       const names = [...glance()!.querySelectorAll(".quota-glance__bucket > b")].map((node) => node.textContent);
-      assert(names.join(",") === "5h,w,Partner w,Partner 5h,Argon w", `Unexpected glance windows at ${width}px: ${names.join(",")}`);
+      assert(names.join(",") === "5h,Weekly,Partner w,Partner 5h,Argon w", `Unexpected glance windows at ${width}px: ${names.join(",")}`);
       // The Gemini subscription is a peer of Anthropic's and OpenAI's: third, before Warp.
       const providers = [...doc.querySelectorAll(".quota-glance__provider")].map((node) => [...node.classList].find((name) => name !== "quota-glance__provider"));
       assert(providers.join(",") === "anthropic,codex,antigravity,warp", `Unexpected glance order at ${width}px: ${providers.join(",")}`);
@@ -890,6 +1110,95 @@ await test("the Antigravity quota card reads at desktop and narrow widths, and i
   }
 });
 
+await test("provider and project rankings follow the same selection and stack on a phone", async () => {
+  for (const width of [1280, 950, 390]) {
+    const { doc, root: fixtureRoot, remove } = frameRoot(width);
+    try {
+      const rows = antigravityDailyRows().slice(0, 2).map((day, i) => ({
+        ...day, agents: [
+          { ...day.agents![0], totalTokens: i ? 80 : 10 },
+          { ...day.agents![0], agent: "codex", totalTokens: i ? 20 : 40 },
+        ],
+      }));
+      const projectActivity = rows.map((day, i) => ({
+        date: day.period, provider: i ? "antigravity" as const : "codex" as const,
+        projectId: String(i), projectName: i ? "Beta" : "Alpha", tokens: i ? 80 : 30,
+        tokenTypes: { inputTokens: 10, outputTokens: 5, cacheReadTokens: i ? 60 : 10, cacheCreationTokens: 5 },
+        cost: 0, sessions: 1, models: [],
+      }));
+      fixtureRoot.render(
+        <div className="panel">
+          <ProviderTimeline rows={rows} projectActivity={projectActivity} activeProvider={null}
+            quotaHistory={undefined} timeZone="UTC" emptyText="No usage" />
+        </div>,
+      );
+      const leading = (selector: string) => doc.querySelector(".activity-providers li " + selector)?.textContent;
+      const project = () => doc.querySelector(".activity-projects tbody th")?.textContent;
+      await waitFor(() => project() === "Beta", "Missing project ranking");
+      assert(leading("span") === "Antigravity" && leading("b") === "90" && leading("small") === "60%", "Provider totals must include usage without a project");
+      const left = doc.querySelector(".activity-providers")!.getBoundingClientRect();
+      const right = doc.querySelector(".activity-projects")!.getBoundingClientRect();
+      assert(width >= 950 ? left.right <= right.left && left.top === right.top : left.bottom <= right.top,
+        "Unexpected ranking layout at " + width);
+      const expand = () => doc.querySelector<HTMLButtonElement>(".activity-project-row button")!;
+      expand().click();
+      await waitFor(() => doc.querySelectorAll(".activity-project-type").length === 4, "Missing project token types");
+      const projectSplit = () => [...doc.querySelectorAll(".activity-project-type td:first-of-type")].map((td) => td.textContent).join();
+      assert(projectSplit() === "10,5,60,5", "Project token types came from the whole chart");
+      assert(doc.documentElement.scrollWidth <= width + 1, "Expanded project row overflowed");
+      expand().click();
+      await waitFor(() => !doc.querySelector(".activity-project-type"), "Project breakdown did not collapse");
+      const picker = doc.querySelector<HTMLSelectElement>(".activity-detail select")!;
+      picker.value = rows[0].period;
+      picker.dispatchEvent(new Event("change", { bubbles: true }));
+      await waitFor(() => project() === "Alpha" && leading("span") === "Codex", "The rankings did not change together");
+      assert(leading("b") === "40" && leading("small") === "80%", "Selected-day provider share incorrect");
+      expand().click();
+      await waitFor(() => projectSplit() === "10,5,10,5", "Project split did not follow the pinned date");
+      assert(doc.documentElement.scrollWidth <= width + 1, "Rankings overflowed the viewport");
+    } finally {
+      fixtureRoot.unmount();
+      remove();
+    }
+  }
+});
+
+await test("provider bars share a floor and quiet days retain quota events on small screens", async () => {
+  const { doc, root: fixtureRoot, remove } = frameRoot(390);
+  try {
+    const now = Date.parse("2026-12-12T14:00:00Z");
+    const days = antigravityDailyRows(now);
+    const rows = [days[0], days[3]].map((row) => ({
+      ...row, agents: [...row.agents!, { ...row.agents![0], agent: "codex" }],
+    }));
+    fixtureRoot.render(
+      <div className="panel">
+        <ProviderTimeline rows={rows} projectActivity={[]} activeProvider={null}
+          quotaHistory={antigravityQuotaHistory(now)} timeZone="UTC" emptyText="No activity" headroomOverlay />
+      </div>,
+    );
+    const bars = () => [...doc.querySelectorAll<SVGRectElement>(".activity-plot rect[data-provider]")];
+    await waitFor(() => bars().length === 4, "Expected two provider bars on each active day");
+    const [first, second] = bars();
+    assert(first.x.baseVal.value !== second.x.baseVal.value, "Provider bars overlap");
+    const floor = (bar: SVGRectElement) => bar.y.baseVal.value + bar.height.baseVal.value;
+    assert(bars().every((bar) => Math.abs(floor(bar) - floor(first)) < 0.01), "Provider bars do not start at the same zero");
+    const event = doc.querySelector<HTMLButtonElement>(".activity-events button");
+    assert(event, "An event on a day without activity disappeared");
+    event.click();
+    await waitFor(() => doc.querySelector(".activity-detail strong")?.textContent === "0 tokens", "Quiet day showed a different day's tokens");
+    const byAgent = [...doc.querySelectorAll<HTMLButtonElement>(".activity-toolbar button")].find((b) => b.textContent === "By agent")!;
+    byAgent.click();
+    await waitFor(() => doc.querySelectorAll(".activity-plot [data-panel]").length === 2 && !!doc.querySelector('[data-panel="codex"]'), "Agents did not get separate rows");
+    const [a, , b] = bars();
+    assert(a.height.baseVal.value === b.height.baseVal.value, "Equal usage should have equal height across agent rows");
+    assert(doc.documentElement.scrollWidth <= 391, "The chart widened the mobile viewport");
+  } finally {
+    fixtureRoot.unmount();
+    remove();
+  }
+});
+
 await test("a headroom line with readings on one day shows as a dot", async () => {
   localStorage.removeItem("usage-observatory:headroom-lines");
   const { doc, root: fixtureRoot, remove } = frameRoot(1280);
@@ -913,10 +1222,8 @@ await test("a headroom line with readings on one day shows as a dot", async () =
         </div>
       </ChartPinProvider>,
     );
-    const toggles = () => [...doc.querySelectorAll<HTMLLabelElement>(".provider-legend__headroom")];
-    await waitFor(() => toggles().length > 0, "A single day of headroom readings offered no headroom toggle");
     await waitFor(
-      () => [...doc.querySelectorAll("circle.recharts-dot")].some((dot) => dot.getAttribute("fill") === "var(--color-provider-antigravity)"),
+      () => Boolean(doc.querySelector('.activity-plot [data-window="headroom"][data-provider="antigravity"] circle')),
       "The single-day Antigravity weekly headroom was not drawn as a dot",
     );
   } finally {
@@ -945,42 +1252,63 @@ await test("Antigravity draws weekly and five-hour headroom lines and reach mark
         </div>
       </ChartPinProvider>,
     );
-    const toggles = () => [...doc.querySelectorAll<HTMLLabelElement>(".provider-legend__headroom")];
-    const toggle = (text: string) => toggles().find((label) => label.textContent === text)?.querySelector("input");
-    await waitFor(() => toggles().length > 0, "The headroom toggles did not render");
-    const names = toggles().map((label) => label.textContent).join(", ");
-    assert(names === "Antigravity weekly, Antigravity 5-hour low", `Unexpected headroom toggles: ${names}`);
-    assert(toggle("Antigravity weekly")?.checked === true, "Antigravity's weekly headroom line was not on by default");
-    assert(toggle("Antigravity 5-hour low")?.checked === false, "Antigravity's five-hour headroom line was on by default");
-    const line = (dash: string) => [...doc.querySelectorAll("path.recharts-curve")].find((path) =>
-      path.getAttribute("stroke") === "var(--color-provider-antigravity)" && path.getAttribute("stroke-dasharray") === dash);
-    await waitFor(() => Boolean(line("1 3 7 3")), "The dash-dot Antigravity weekly headroom line was not drawn");
-    assert(!line("0 7"), "The dotted five-hour line was drawn while switched off");
-    toggle("Antigravity 5-hour low")!.click();
-    await waitFor(() => Boolean(line("0 7")), "Switching on the five-hour line did not draw a dotted Antigravity line");
+    const button = (label: string) => [...doc.querySelectorAll<HTMLButtonElement>(".activity-graph button")]
+      .find((el) => el.textContent === label)!;
+    const line = (key: string) => doc.querySelector(`.activity-plot [data-window="${key}"][data-provider="antigravity"] path`);
+    await waitFor(() => Boolean(line("headroom")), "Weekly line did not render");
+    assert(Boolean(doc.querySelector('[data-panel="headroom"]')), "The default plot did not separate headroom from usage");
+    assert(!line("headroom")!.hasAttribute("stroke-dasharray"), "Weekly line should be solid");
+    assert(line("fiveHourHeadroom")?.getAttribute("stroke-dasharray") === "2 5", "Five-hour line should be dotted");
+    button("5h daily low").click();
+    await waitFor(() => !line("fiveHourHeadroom"), "Five-hour line did not switch off");
+    button("5h daily low").click();
+    await waitFor(() => Boolean(line("fiveHourHeadroom")), "Five-hour line did not switch on");
     const saved = JSON.parse(localStorage.getItem("usage-observatory:headroom-lines") ?? "null");
-    assert(saved?.shown?.includes("fiveHourHeadroomAntigravity") && saved?.known?.includes("headroomAntigravity"), "The headroom choice was not saved with its known lines");
-    // The weekly line's right axis is the 0-100% headroom scale.
-    assert([...doc.querySelectorAll(".provider-chart svg text")].some((tick) => tick.textContent === "100%"), "The headroom axis did not render");
-    // Hovering the last day opens its card, which names Antigravity's headroom beside the tokens.
-    const surface = doc.querySelector<HTMLElement>(".provider-chart .recharts-wrapper")!;
+    assert(saved?.shown?.includes("fiveHourHeadroomAntigravity") && saved?.known?.includes("headroomAntigravity"), "Headroom choice was not saved");
+    assert([...doc.querySelectorAll(".activity-plot text")].some((tick) => tick.textContent === "100%"), "Missing headroom axis");
+    const eventButton = doc.querySelector<HTMLButtonElement>(".activity-events button")!;
+    const detail = () => doc.querySelector(".activity-detail strong")?.textContent;
+    const wholePeriod = detail();
+    assert(wholePeriod === (649000).toLocaleString() + " tokens", "Incorrect overall total");
+    assert(doc.querySelector(".activity-total")?.textContent === wholePeriod + " (649K)", "Compact summary missing");
+    const split = () => [...doc.querySelectorAll(".activity-detail > .activity-token-types dd")]
+      .map((dd) => dd.firstChild?.textContent);
+    assert(split().join("/") === [40000, 9000, 600000, 0].map((n) => n.toLocaleString()).join("/"), "Period type totals incorrect");
+    eventButton.click();
+    await waitFor(() => eventButton.getAttribute("aria-pressed") === "true" && detail() !== wholePeriod, "Event did not focus the day");
+    eventButton.click();
+    await waitFor(() => eventButton.getAttribute("aria-pressed") === "false" && detail() === wholePeriod, "Clicking the same event did not restore all days");
+    const surface = doc.querySelector<SVGSVGElement>(".activity-plot svg")!;
     const box = surface.getBoundingClientRect();
-    const hover = { bubbles: true, clientX: box.right - 50, clientY: box.top + box.height / 2 };
-    surface.dispatchEvent(new MouseEvent("mouseover", hover));
-    surface.dispatchEvent(new MouseEvent("mousemove", hover));
-    await waitFor(() => [...doc.querySelectorAll(".tooltip-headroom")].length === 2, "Hovering the chart did not show the headroom rows");
-    const rows = [...doc.querySelectorAll(".tooltip-headroom")].map((node) => node.textContent);
-    assert(rows[0] === "Weekly headroom at day's end · Antigravity 60%" && rows[1] === "Lowest 5-hour headroom · Antigravity 72%", `Unexpected tooltip headroom: ${rows.join(" | ")}`);
-    surface.dispatchEvent(new MouseEvent("mouseleave", hover));
-    const legend = doc.querySelector(".quota-marker-legend");
-    assert(legend?.textContent?.includes("Antigravity events"), `The marker legend did not name Antigravity: ${legend?.textContent}`);
-    const swatch = legend!.querySelector<HTMLElement>("i.antigravity")!;
-    assert(getComputedStyle(swatch).backgroundColor === "rgb(66, 133, 244)", `The Antigravity marker swatch was not Google Blue: ${getComputedStyle(swatch).backgroundColor}`);
-    await waitFor(
-      () => [...doc.querySelectorAll(".recharts-reference-line line")].some((node) => node.getAttribute("stroke") === "var(--color-provider-antigravity)"),
-      "The Antigravity quota-reach marker was not drawn",
-    );
-    assert([...doc.querySelectorAll(".recharts-reference-line text")].some((node) => node.textContent?.startsWith("Antigravity 5h quota")), "The reach marker label did not name Antigravity");
+    const hover = { bubbles: true, clientX: box.right - 65, clientY: box.top + box.height / 2 };
+    surface.dispatchEvent(new PointerEvent("pointermove", hover));
+    await waitFor(() => detail() === (259600).toLocaleString() + " tokens", "Hover did not update the inline token total");
+    const reading = doc.querySelector(".activity-reading")!.textContent!;
+    assert(reading.includes("Week at close 60%") && reading.includes("5h low 72%"), "Inline headroom values incorrect");
+    assert(!doc.querySelector(".provider-tooltip,.pinnable-chart-tooltip"), "The activity graph opened a floating window");
+    surface.dispatchEvent(new MouseEvent("click", hover));
+    surface.dispatchEvent(new PointerEvent("pointerout", { bubbles: true }));
+    await waitFor(() => Boolean(doc.querySelector(".activity-models")), "A selected point lost its inline model details");
+    assert(!!doc.querySelector(".activity-pin") && doc.querySelector(".activity-scope span")?.textContent === "Pinned", "Missing pin at chart or tables");
+    surface.dispatchEvent(new PointerEvent("pointermove", { ...hover, clientX: box.left + 65 }));
+    await settle(80);
+    assert(detail() === (259600).toLocaleString() + " tokens", "Moving the pointer changed pinned details");
+    assert(split().join("/") === [16000, 3600, 240000, 0].map((n) => n.toLocaleString()).join("/"), "Pinned type totals incorrect");
+    doc.querySelector<HTMLElement>(".activity-provider-row")!.click();
+    assert(!!doc.querySelector(".activity-providers details[open] dd"), "Provider split did not open");
+    surface.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await waitFor(() => detail() === wholePeriod, "Escape did not clear the selection");
+    assert(!doc.querySelector(".activity-pin,.activity-scope span"), "Pin remained after returning to the whole period");
+    assert(doc.querySelector(".activity-plot [data-event] text")?.textContent === "1", "Quota event was not numbered");
+    button("Quota events").click();
+    await waitFor(() => !doc.querySelector(".activity-events,.activity-plot [data-event]"), "Event controls and guides got out of sync");
+    button("Overlay").click();
+    await waitFor(() => Boolean(doc.querySelector('[data-panel="usage"] [data-window]')), "Overlay did not place the lines on the bar chart");
+    button("By agent").click();
+    await waitFor(() => Boolean(doc.querySelector('[data-panel="antigravity"] [data-window]')), "Missing agent chart");
+    button("Cost").click();
+    await waitFor(() => doc.querySelector(".activity-reading b")?.textContent?.startsWith("$") === true, "Cost measure did not update");
+    assert(detail() === wholePeriod, "Cost mode lost the token counts");
   } finally {
     fixtureRoot.unmount();
     remove();

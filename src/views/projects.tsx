@@ -1,9 +1,10 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { systemTimeZone } from "../reporting-time";
+import { useScrollRemainder } from "../hooks/use-scroll-remainder";
 import { EffortBadge, EffortStack, EffortState } from "../components/effort";
 import { PageJump } from "../components/page-jump";
-import { PieGlyph } from "../components/pie-glyph";
+import type { ActivityFocus } from "../components/activity-graph";
+import { DayChart } from "../components/day-chart";
 import {
   TokenTypeTable,
   TokenTypesByModel,
@@ -21,7 +22,6 @@ import {
 } from "../hooks/use-effort";
 import { ArrowUpRight, ChevronLeft, ChevronRight, FileText, Search, Plus, X } from "lucide-react";
 import { mergeEffortSummaries, mergeProjectSummaries, type GroupedProjectSummary } from "../project-grouping";
-import { Area, Bar, CartesianGrid, ComposedChart, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import type {
   DashboardData,
   EffortSummary,
@@ -30,12 +30,10 @@ import type {
   Session,
   SessionDetail,
 } from "../types";
-import { dailyQuotaMarkers, quotaMarkersAt, type QuotaMarker } from "../quota-markers";
+import { dailyQuotaMarkers } from "../quota-markers";
 import { Empty, PageTitle } from "./chrome";
 import { filterEmptyMessage } from "../filter-summary";
 import { type DateRange, type MetricRange } from "../time-range";
-import { ChartTooltipContext, PinnableChartTooltip, useChartTooltipHold } from "../components/chart-pins";
-import { chartTooltipDateLabel } from "../chart-pins";
 import {
   sessionHref,
   type ProjectSummary,
@@ -50,7 +48,7 @@ import {
   formatMoney,
   providerSeries,
   friendlyProject,
-  ActivityAxisTick,
+  tokenCountSuffix,
   formatWarpCredits,
   DateStamp,
 } from "../app/format";
@@ -65,125 +63,60 @@ import {
   projectSummaryInRange,
 } from "../app/analytics";
 import {
-  type ChartTooltipProps,
-  useClampedTooltip,
-  QuotaReachNotes,
-  TooltipModelTail,
-  QuotaMarkerLegend,
-  QuotaReferenceLines,
   EffortByDay,
   timeEffortScope,
 } from "../components/activity-charts";
-import {
-  chartActiveDot,
-  chartAreaOpacity,
-  chartAxisProps,
-  chartBarCursor,
-  chartColumnRadius,
-  chartGridProps,
-  chartLineCursor,
-  chartTickCompact,
-  chartTooltipWrapperStyle,
-} from "../components/chart-theme";
 
-function ProjectDayTooltip({
-  active,
-  payload,
-  coordinate,
-  quotaMarkers = [],
-  timeZone = systemTimeZone(),
-}: ChartTooltipProps & { quotaMarkers?: QuotaMarker[]; timeZone?: string }) {
-  const pinSource = useId();
-  const liveRow = payload?.[0]?.payload as
-    | ReturnType<typeof projectDayRows>[number]
-    | undefined;
-  const hold = useChartTooltipHold(
-    active && liveRow ? { row: liveRow, coordinate } : null,
-    active && liveRow ? liveRow.date : null,
-  );
-  const tooltipRef = useClampedTooltip(
-    Boolean(hold.snapshot),
-    hold.snapshot?.coordinate,
-  );
-  if (!hold.snapshot) return null;
-  const { row } = hold.snapshot;
-  const dateLabel = chartTooltipDateLabel(row.date);
+type ProjectDay = ReturnType<typeof projectDayRows>[number];
+
+function ProjectDayDetails({ rows }: { rows: ProjectDay[] }) {
+  const activity = rows.flatMap((day) => day.providers);
+  const providers = providerSeries.map((provider) => {
+    const models = new Map<string, { tokens: number; cost: number }>();
+    let tokens = 0;
+    let cost = 0;
+    for (const entry of activity) {
+      if (entry.provider !== provider.key) continue;
+      tokens += entry.tokens;
+      cost += entry.cost;
+      for (const model of entry.models) {
+        const value = models.get(model.model) ?? { tokens: 0, cost: 0 };
+        value.tokens += model.tokens;
+        value.cost += model.cost;
+        models.set(model.model, value);
+      }
+    }
+    return { ...provider, tokens, cost, models: [...models].sort((a, b) => b[1].tokens - a[1].tokens) };
+  }).filter((provider) => provider.tokens || provider.cost).sort((a, b) => b.tokens - a.tokens);
+  const unattributed = rows.reduce((sum, day) => sum + day.unattributed, 0);
   return (
-    <PinnableChartTooltip
-      id={`${pinSource}:${row.date}`}
-      ariaLabel={`project activity details for ${dateLabel}`}
-      contextLabel="Project usage"
-      contextDescription="Project tokens and estimated API cost, grouped by provider and model."
-      contextPlacement="inline"
-      className="provider-tooltip"
-      forwardedRef={tooltipRef}
-      interactionRef={hold.cardRef}
-      retained={hold.retained}
-      interactive={hold.interactive}
-      cardInteractionProps={hold.cardInteractionProps}
-      pinInteractionProps={hold.pinInteractionProps}
-    >
-      <div className="tooltip-columns">
-        <div className="tooltip-columns__date">
-          <span className="tooltip-date-label">{dateLabel}</span>
-          <ChartTooltipContext
-            label="Project usage"
-            description="Project tokens and estimated API cost, grouped by provider and model."
-            className="chart-tooltip__context--inline"
-          />
-        </div>
-        <small>Tokens</small>
-        <small>API $</small>
-      </div>
-      <QuotaReachNotes
-        markers={quotaMarkersAt(quotaMarkers, row.date)}
-        timeZone={timeZone}
-      />
-      <section className="tooltip-projects">
-        <div className="tooltip-projects__head">
-          <strong>Total</strong>
-          <b>{formatCompact(row.tokens)}</b>
-          <b>{formatMoney(row.cost)}</b>
-        </div>
-      </section>
-      {row.providers.map((providerActivity) => {
-        const provider = providerSeries.find(
-          (item) => item.key === providerActivity.provider,
-        )!;
-        const visibleModels = providerActivity.models.slice(0, 3);
-        return (
-          <section className="tooltip-provider" key={providerActivity.provider}>
-            <div className="tooltip-provider__head">
-              <PieGlyph
-                share={row.tokens > 0 ? providerActivity.tokens / row.tokens : 0}
-                color={provider.color}
-              />
-              <strong>{provider.label}</strong>
-              <b>{formatCompact(providerActivity.tokens)}</b>
-              <b>{formatMoney(providerActivity.cost)}</b>
-            </div>
-            {visibleModels.length > 0 && (
-              <ul className="tooltip-provider-models">
-                {visibleModels.map((model) => (
-                  <li key={model.model}>
-                    <span>{model.model}</span>
-                    <b>{formatCompact(model.tokens)}</b>
-                    <b>{formatMoney(model.cost)}</b>
-                  </li>
-                ))}
-              </ul>
-            )}
-            <TooltipModelTail
-              models={providerActivity.models
-                .slice(visibleModels.length)
-                .map((model) => ({ ...model, name: model.model }))}
-              listClassName="tooltip-provider-models"
-              className="tooltip-model-more"
-            />
-          </section>
-        );
-      })}
-    </PinnableChartTooltip>
+    <div className="activity-detail__scroll">
+      <table className="day-chart__providers" aria-label="Project activity by provider and model">
+        <thead><tr><th>Provider / model</th><th>Tokens</th><th>API cost</th></tr></thead>
+        {providers.map((provider) => (
+          <tbody key={provider.key}>
+            <tr>
+              <th scope="rowgroup"><i style={{ background: provider.color }} />{provider.label}</th>
+              <td>{provider.tokens.toLocaleString()}</td>
+              <td>{formatMoney(provider.cost)}</td>
+            </tr>
+            {provider.models.map(([name, model]) => (
+              <tr key={name} className="day-chart__model">
+                <th scope="row" title={name}>{name}</th>
+                <td>{model.tokens.toLocaleString()}</td>
+                <td>{formatMoney(model.cost)}</td>
+              </tr>
+            ))}
+          </tbody>
+        ))}
+        {unattributed > 0 && (
+          <tbody><tr>
+            <th scope="row"><i style={{ background: "var(--color-accent)" }} />Unattributed</th>
+            <td>{unattributed.toLocaleString()}</td><td>—</td>
+          </tr></tbody>
+        )}
+      </table>
+    </div>
   );
 }
 
@@ -521,6 +454,7 @@ function ProjectDetails({
       cancelled = true;
     };
   }, [sessions]);
+  const selection = useState<ActivityFocus>(null);
   const days = projectDayRows(project.trend, activity);
   const chartDays = projectDayRows(
     projectTrendRowsInRange(project.trend, daily),
@@ -545,9 +479,10 @@ function ProjectDetails({
     (sum, day) => sum + day.unattributed,
     0,
   );
-  // Like the Overview and Explorer timelines: areas across days, columns for a single day, where
-  // an area has nothing to span.
-  const singleDay = chartDays.length <= 1;
+  const series = [
+    ...projectProviderSeries,
+    ...(unattributedTokens > 0 ? [{ key: "unattributed" as const, color: "var(--color-accent)", label: "Unattributed" }] : []),
+  ];
   const modelTotals = new Map<string, { tokens: number; cost: number }>();
   days.forEach((day) =>
     day.models.forEach((model) => {
@@ -599,6 +534,7 @@ function ProjectDetails({
       String(left.session.metadata?.lastActivity ?? ""),
     ),
   );
+  const [sessionListRef, remainder] = useScrollRemainder<HTMLOListElement>(sessionDetails);
   const changedFiles = new Set(
     sessionDetails.flatMap(({ detail }) =>
       detail.files.map((file) => file.path),
@@ -662,175 +598,40 @@ function ProjectDetails({
               <h4>Runs and tokens by day</h4>
             </div>
             <div className="project-viz__legend" aria-label="Chart series">
-              {projectProviderSeries.map((provider) => (
+              {series.map((provider) => (
                 <span key={provider.key}>
                   <i style={{ background: provider.color }} />
                   {provider.label}
                 </span>
               ))}
-              {unattributedTokens > 0 && (
-                <span>
-                  <i />
-                  Unattributed
-                </span>
-              )}
-              <span>
-                <i />
-                Runs
-              </span>
+              <span><i />Runs</span>
             </div>
           </div>
-          <QuotaMarkerLegend markers={quotaMarkers} />
-          <div
-            className="project-chart"
-            role="img"
-            aria-label={`Daily token usage segmented by provider, with activity records for ${friendlyProject(project.name)}`}
-          >
-            <ResponsiveContainer width="100%" height="100%">
-              <ComposedChart
-                data={chartDays}
-                margin={{ top: 12, right: 4, left: -16, bottom: 0 }}
-              >
-                {!singleDay && (
-                  <defs>
-                    {projectProviderSeries.map((provider) => (
-                      <linearGradient
-                        key={provider.key}
-                        id={`project-${provider.key}-area`}
-                        x1="0"
-                        y1="0"
-                        x2="0"
-                        y2="1"
-                      >
-                        <stop
-                          offset="0%"
-                          stopColor={provider.color}
-                          stopOpacity={chartAreaOpacity.top}
-                        />
-                        <stop
-                          offset="100%"
-                          stopColor={provider.color}
-                          stopOpacity={chartAreaOpacity.bottom}
-                        />
-                      </linearGradient>
-                    ))}
-                  </defs>
-                )}
-                <CartesianGrid {...chartGridProps} vertical={false} />
-                <XAxis
-                  dataKey="date"
-                  tick={(props) => {
-                    const day = chartDays.find(
-                      (item) => item.date === String(props.payload?.value ?? ""),
-                    );
-                    const tokens = day?.providers.length
-                      ? day.providers.map((providerActivity) => ({
-                          color:
-                            providerSeries.find(
-                              (provider) =>
-                                provider.key === providerActivity.provider,
-                            )?.color ?? "var(--color-accent)",
-                          value: providerActivity.tokens,
-                        }))
-                      : [{ color: "var(--color-accent)", value: day?.tokens ?? 0 }];
-                    return <ActivityAxisTick {...props} tokens={tokens} />;
-                  }}
-                  {...chartAxisProps}
-                  minTickGap={24}
-                  height={64}
-                />
-                <YAxis
-                  yAxisId="tokens"
-                  tickFormatter={formatCompact}
-                  tick={chartTickCompact}
-                  {...chartAxisProps}
-                />
-                <YAxis
-                  yAxisId="runs"
-                  orientation="right"
-                  allowDecimals={false}
-                  hide
-                />
-                <Tooltip
-                  content={
-                    <ProjectDayTooltip
-                      quotaMarkers={quotaMarkers}
-                      timeZone={timeZone}
-                    />
-                  }
-                  cursor={singleDay ? chartBarCursor : chartLineCursor}
-                  offset={0}
-                  isAnimationActive={false}
-                  wrapperStyle={chartTooltipWrapperStyle}
-                />
-                <QuotaReferenceLines markers={quotaMarkers} yAxisId="tokens" />
-                {singleDay ? (
+          {chartDays.length ? (
+            <DayChart
+              selection={selection}
+              label="Project activity"
+              unit="Tokens"
+              points={chartDays.map((day) => ({
+                ...day, values: Object.fromEntries(series.map(({ key }) => [key, day[key]])),
+              }))}
+              series={series}
+              events={{ markers: quotaMarkers, timeZone }}
+              summary={(rows) => {
+                const tokens = rows.reduce((sum, day) => sum + day.tokens, 0);
+                const runs = rows.reduce((sum, day) => sum + day.runs, 0);
+                const cost = rows.reduce((sum, day) => sum + day.cost, 0);
+                return (
                   <>
-                    {[...projectProviderSeries].reverse().map((provider) => (
-                      <Bar
-                        key={provider.key}
-                        yAxisId="tokens"
-                        dataKey={provider.key}
-                        name={provider.label}
-                        stackId="providers"
-                        fill={provider.color}
-                        fillOpacity={0.72}
-                        radius={chartColumnRadius}
-                      />
-                    ))}
-                    <Bar
-                      yAxisId="tokens"
-                      dataKey="unattributed"
-                      name="Unattributed"
-                      stackId="providers"
-                      fill="var(--color-accent)"
-                      fillOpacity={0.46}
-                      radius={chartColumnRadius}
-                    />
+                    <strong>{tokens.toLocaleString()} tokens</strong>
+                    <span>{tokenCountSuffix(tokens)} · {runs.toLocaleString()} {runs === 1 ? "run" : "runs"} · {formatMoney(cost)} API</span>
                   </>
-                ) : (
-                  <>
-                    {projectProviderSeries.map((provider) => (
-                      <Area
-                        key={provider.key}
-                        yAxisId="tokens"
-                        type="monotone"
-                        dataKey={provider.key}
-                        name={provider.label}
-                        stroke={provider.color}
-                        strokeWidth={1.8}
-                        fill={`url(#project-${provider.key}-area)`}
-                        activeDot={chartActiveDot(provider.color)}
-                      />
-                    ))}
-                    {unattributedTokens > 0 && (
-                      <Area
-                        yAxisId="tokens"
-                        type="monotone"
-                        dataKey="unattributed"
-                        name="Unattributed"
-                        stroke="var(--color-accent)"
-                        strokeWidth={1.8}
-                        fill="var(--color-accent)"
-                        fillOpacity={chartAreaOpacity.bottom}
-                        activeDot={chartActiveDot("var(--color-accent)")}
-                      />
-                    )}
-                  </>
-                )}
-                <Line
-                  yAxisId="runs"
-                  type="monotone"
-                  dataKey="runs"
-                  name="Activity records"
-                  stroke="var(--color-highlight)"
-                  strokeWidth={2}
-                  dot={false}
-                  activeDot={chartActiveDot("var(--color-highlight)")}
-                />
-              </ComposedChart>
-            </ResponsiveContainer>
-          </div>
+                );
+              }}
+            >
+              {(rows) => <ProjectDayDetails rows={rows} />}
+            </DayChart>
+          ) : <Empty text={rangeEmptyText} />}
         </section>
         <section className="project-viz model-breakdown">
           <div className="project-viz__head">
@@ -964,7 +765,8 @@ function ProjectDetails({
             Reading local session patches…
           </p>
         ) : orderedSessionDetails.length ? (
-          <ol className="project-session-list">
+          <ol className="project-session-list" ref={sessionListRef} aria-label="Project sessions"
+            data-remainder={remainder} tabIndex={remainder === "fits" ? undefined : 0}>
             {orderedSessionDetails.map(({ session, detail }) => (
               <li key={session.sessionId}>
                 <div className="project-session-meta">

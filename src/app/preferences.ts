@@ -132,9 +132,8 @@ export const headroomLineKeys: HeadroomLineKey[] = [
   "fiveHourHeadroomAntigravity",
 ];
 
-/** Weekly headroom is on by default. Five-hour headroom is off by default because its
- * daily low point crowds the chart at long ranges. */
-export const defaultHeadroomLines: HeadroomLineKey[] = ["headroomAnthropic", "headroomCodex", "headroomAntigravity"];
+/** The separate headroom panel starts with both windows for the leading agent. */
+export const defaultHeadroomLines: HeadroomLineKey[] = [...headroomLineKeys];
 
 /** The lines a saved choice from before Antigravity's lines existed could have named. A key
  * missing from such a choice was never offered, so it takes its default instead of reading as

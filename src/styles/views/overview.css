@@ -119,41 +119,32 @@
   gap: var(--space-3);
 }
 
-.metric-summary__heading {
+.metric-summary__heading,.metric-summary__heading>div:first-child {
   display: flex;
-  align-items: flex-end;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+}
+.metric-summary__heading {
   justify-content: space-between;
-  gap: var(--space-6);
   padding: 0 var(--space-0-5);
 }
-
 .metric-summary__heading h2 {
-  margin: var(--space-1) 0 0;
+  margin: 0;
   font-size: var(--text-xl);
   letter-spacing: -.035em;
 }
-
 .metric-summary__heading p {
-  margin: var(--space-1) 0 0;
-  color: var(--color-text-subtle);
-  font: var(--text-2xs) var(--font-label);
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
 }
-
 .metric-range {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
+  margin-left: auto;
 }
-
-.metric-range>span {
-  color: var(--color-text-subtle);
-  font: var(--text-2xs) var(--font-label);
-  text-transform: uppercase;
-  letter-spacing: .1em;
-}
-
-.metric-range .segmented {
-  height: var(--control-height);
+.metric-range .time-range-custom {
+  border-radius: var(--radius-pill);
+  padding-inline: var(--space-3-5);
 }
 
 .metric-grid {
@@ -522,7 +513,11 @@
 }
 
 .quota-panel {
-  padding: var(--space-3-5) var(--space-5);
+  padding: 0;
+  border: none;
+  background: none;
+  box-shadow: none;
+  container-type: inline-size;
 }
 .quota-panel__heading {
   display: flex;
@@ -532,10 +527,8 @@
 }
 .quota-panel__heading h2 {
   margin: 0;
-  color: var(--color-text-subtle);
-  font: var(--weight-medium) var(--text-2xs) var(--font-label);
-  letter-spacing: var(--tracking-label);
-  text-transform: uppercase;
+  font-size: var(--text-lg);
+  letter-spacing: -.025em;
 }
 
 .quota-grid {
@@ -1605,29 +1598,60 @@
   margin-top: var(--space-2);
 }
 
-/* Current headroom stays visible; detailed provider history opens on demand. Providers and
-   the banked-reset group flow inline and wrap as whole groups. */
+/* Keep the primary plan windows on one scale and list model windows below. */
 .quota-glance {
-  display: none;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-1) var(--space-5);
-  margin: var(--space-2) 0 0;
+  display: grid;
+  grid-template-columns: repeat(3,minmax(0,1fr));
+  gap: var(--space-3);
+  margin: var(--space-3) 0 0;
 }
 .quota-glance__provider {
-  display: flex;
-  flex: 0 1 auto;
-  align-items: center;
-  gap: var(--space-2);
   min-width: 0;
-  padding: var(--space-1) 0;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-panel);
+  background: linear-gradient(135deg,color-mix(in srgb,var(--provider-color) 6%,transparent),transparent 72%),var(--gradient-panel);
+  box-shadow: var(--shadow-panel);
 }
 .quota-glance dt {
-  flex: none;
-  color: var(--provider-color,var(--color-text));
-  font: var(--weight-medium) var(--text-2xs) var(--font-label);
-  letter-spacing: var(--tracking-label);
-  text-transform: uppercase;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  font-weight: var(--weight-medium);
+  font-size: var(--text-md);
+}
+.quota-glance dt::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-circle);
+  background: var(--provider-color);
+}
+.quota-arc {
+  display: block;
+  width: min(100%,265px);
+  height: auto;
+  margin: var(--space-2) auto;
+  font-variant-numeric: tabular-nums;
+}
+.quota-glance .quota-glance__reached {
+  color: var(--color-danger);
+  margin-left: auto;
+}
+.quota-glance:has(.quota-glance__provider.warp:nth-child(4)) {
+  grid-template-columns: repeat(4,minmax(0,1fr));
+}
+@container (width < 896px) {
+  .quota-glance:has(.quota-glance__provider.warp:nth-child(4)) {
+    grid-template-columns: repeat(2,minmax(0,1fr));
+  }
+}
+@container (width < 660px) {
+  .quota-glance { grid-template-columns: repeat(2,minmax(0,1fr)); }
+}
+@container (width < 450px) {
+  .quota-glance,.quota-glance:has(.quota-glance__provider.warp:nth-child(4)) { grid-template-columns: minmax(0,1fr); }
 }
 .quota-glance__provider.anthropic {
   --provider-color: var(--color-provider-anthropic);
@@ -1642,34 +1666,29 @@
   --provider-color: var(--color-provider-antigravity);
 }
 .quota-glance dd {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-1) var(--space-2);
   margin: 0;
 }
 .quota-glance__bucket {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  gap: var(--space-1);
+  gap: var(--space-2);
   min-width: 0;
-  white-space: nowrap;
+  padding-block: var(--space-1);
+  border-top: 1px solid var(--color-divider);
 }
-.quota-glance__bucket+.quota-glance__bucket::before {
-  content: "·";
-  margin-right: var(--space-1);
-  color: var(--color-text-subtle);
+.quota-glance__bucket > b {
+  flex: 1;
+  overflow-wrap: anywhere;
 }
-.quota-glance__bucket .pie-glyph {
-  width: 18px;
-  height: 18px;
-  color: var(--provider-color,var(--color-text));
+.quota-glance__resets {
+  grid-column: 1 / -1;
 }
-.quota-glance__bucket.is-low .pie-glyph {
-  color: var(--color-warn-text);
-}
-.quota-glance__bucket:is(.unavailable,.suspended,.stale,.expired) .pie-glyph {
-  color: var(--color-text-subtle);
+.quota-glance__resets,.quota-glance__resets dd,.quota-glance__resets .quota-glance__bucket {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  border: none;
 }
 .quota-glance small {
   color: var(--color-text-subtle);
@@ -1704,7 +1723,7 @@
 }
 .quota-glance__pct {
   color: var(--color-text);
-  font: var(--weight-semibold) var(--text-lg) var(--font-label);
+  font: var(--weight-medium) var(--text-md) var(--font-label);
   font-variant-numeric: tabular-nums;
 }
 .quota-glance__bucket.is-low .quota-glance__pct {
@@ -1834,9 +1853,6 @@
   padding-top: var(--space-2);
   border-top: 1px dashed var(--color-divider);
   color: var(--color-text-subtle);
-}
-.quota-glance {
-  display: flex;
 }
 .quota-details-toggle {
   display: inline-flex;
@@ -2193,32 +2209,17 @@
   }
 }
 
-@media (max-width:760px) {
-  .provider-chart {
-    margin-top: var(--space-2);
-  }
-}
-
 @media (max-width:620px) {
   .metric-summary__heading {
     align-items: flex-start;
     flex-direction: column;
     gap: var(--space-3);
   }
-  .metric-range {
+  .metric-range,.metric-range .time-range-custom {
     width: 100%;
-    align-items: flex-start;
-    flex-direction: column;
   }
-  .metric-range .segmented {
+  .metric-range .date-range-popover {
     width: 100%;
-    overflow-x: auto;
-  }
-  .metric-range .segmented button {
-    flex: 1;
-    white-space: nowrap;
-    padding-left: var(--space-2);
-    padding-right: var(--space-2);
   }
   .metric-grid {
     grid-template-columns: 1fr;
@@ -2291,34 +2292,8 @@
   .session-main small.recent-session__time-inline {
     display: block;
   }
-  /* One provider per row, labels in a shared column so the pies line up. */
-  .quota-glance__provider {
-    flex-basis: 100%;
-    align-items: flex-start;
-  }
-  .quota-glance dt {
-    width: 72px;
-    padding-top: 2px;
-  }
-  .quota-glance dt .quota-glance__state {
-    display: block;
-    margin: 0;
-    white-space: nowrap;
-  }
-  /* Window letters share one column, so pies and percentages line up down the card. */
-  .quota-glance__bucket>b {
-    min-width: 2ch;
-  }
   .quota-details-toggle {
     min-height: var(--control-height-touch);
-  }
-  /* Windows wrap here, so a leading separator would dangle. */
-  .quota-glance__bucket+.quota-glance__bucket::before {
-    content: none;
-  }
-  /* Stacked rows keep their 24px info buttons from overlapping (WCAG 2.5.8 target spacing). */
-  .quota-glance dd {
-    gap: var(--space-2) var(--space-4);
   }
   .recent-session__quota,
   .recent-session__activity,
@@ -2334,11 +2309,6 @@
   }
   .provider-capacity__mix {
     grid-template-columns: 125px minmax(0,1fr);
-  }
-  .provider-legend {
-    justify-content: flex-start;
-    gap: var(--space-2-5);
-    flex-wrap: wrap;
   }
   .source-list>div {
     grid-template-columns: 10px 1fr auto;
@@ -2470,10 +2440,10 @@
 /* The hero is a compact masthead: the quota summary beneath it is the page's first read, so the
    title stays below the summary figures in weight and the orrery carries no legend of its own
    (the summary states the same headroom). */
-.hero-grid { min-height: 0; grid-template-columns: 1fr 150px; }
+.hero-grid { min-height: 0; grid-template-columns: 1fr 220px; }
 .hero-grid .kicker { margin-bottom: var(--space-2); }
-.hero-grid h1 { font-size: var(--text-2xl); line-height: 1.15; }
-.hero-grid .headroom-orrery { height: 96px; width: 150px; }
+.hero-grid h1 { font-size: var(--text-3xl); line-height: 1.15; }
+.hero-grid .headroom-orrery { height: 144px; width: 220px; }
 .hero-grid .headroom-orrery__legend { display: none; }
 .hero-copy { max-width: none; margin: var(--space-1) 0 0; font-size: var(--text-sm); line-height: 1.5; }
 @media (max-width:900px) {
@@ -2493,4 +2463,73 @@
 /* Only the phone row, where the title has the full width, may wrap its words anywhere. */
 @media (max-width:620px) {
   .recent-session .session-main :is(b, small), .recent-session .path-tags i { white-space: normal; overflow: visible; overflow-wrap: anywhere; }
+}
+
+.model-efforts {
+  max-height: 22rem;
+  overflow-y: auto;
+  padding-right: var(--space-2);
+}
+.model-effort {
+  display: grid;
+  gap: var(--space-2);
+  padding-block: var(--space-3);
+  border-top: 1px solid var(--color-divider);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+.model-effort > div,.model-effort ul,.model-effort li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.model-effort > div:first-child {
+  justify-content: space-between;
+}
+.model-effort h3 {
+  margin: 0;
+  font-size: var(--text-md);
+}
+.model-effort .model-effort__bar {
+  height: 8px;
+  border-radius: var(--radius-chip);
+  overflow: hidden;
+  gap: 2px;
+}
+.model-effort__bar i {
+  flex-basis: 0;
+  min-width: 1px;
+  height: 100%;
+}
+.model-effort ul {
+  margin: 0;
+  padding: 0;
+  flex-wrap: wrap;
+  column-gap: var(--space-4);
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+}
+.model-effort li b {
+  color: var(--color-text);
+}
+.model-effort li i {
+  width: 7px;
+  height: 7px;
+  border-radius: var(--radius-circle);
+}
+
+.metric-grid[data-averages=false] :is(.metric-card__averages,.metric-token-table__divider,.metric-token-table__average-row,.metric-token-table__caption) {
+  display: none;
+}
+.averages-toggle {
+  align-self: flex-start;
+  border: none;
+  background: none;
+  color: var(--color-text-muted);
+  padding: var(--space-1) 0;
+  cursor: pointer;
+  font-size: var(--text-sm);
+}
+.averages-toggle:hover {
+  color: var(--color-accent);
 }

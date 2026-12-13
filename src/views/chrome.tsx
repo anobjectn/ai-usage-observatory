@@ -1,10 +1,14 @@
-import { CalendarRange, Check, ChevronDown, Minus, Orbit } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { CalendarDays, Check, ChevronDown, Minus, Orbit } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { DashboardData } from "../types";
 import type { AgentEntry, AgentSelection, BranchState } from "../agent-filter";
 import {
+  calendarPeriod,
   dateRangeLabel,
+  metricRangeLabel,
+  rangeLength,
   validDateRange,
+  type CalendarPeriod,
   type DateRange,
   type MetricRange,
 } from "../time-range";
@@ -86,13 +90,33 @@ export function TimeRangeControl({
   label?: string;
 }) {
   const [open, setOpen] = useState(false);
+  const popover = useRef<HTMLDivElement | null>(null);
+  const [period, setPeriod] = useState<CalendarPeriod | "range">("range");
   const [draft, setDraft] = useState<DateRange>(() =>
     customRange ?? resolvedRange ?? availableRange ?? { from: "", to: "" },
   );
   const root = useRef<HTMLDivElement | null>(null);
   const trigger = useRef<HTMLButtonElement | null>(null);
-  const firstInput = useRef<HTMLInputElement | null>(null);
-  const valid = validDateRange(draft);
+  const presets = useRef<HTMLDivElement | null>(null);
+  const bounds = value === "custom" ? customRange : resolvedRange ?? availableRange;
+  const dates = bounds ? dateRangeLabel(bounds) : metricRangeLabel(value, customRange);
+  const summary = value === "custom" ? "Custom dates" : metricRangeLabel(value, customRange);
+  const selection = period === "range" ? draft : calendarPeriod(draft.from, period);
+  const valid = validDateRange(selection);
+  const days = valid ? rangeLength(selection) : 0;
+  const duration = period === "week" ? "Mon–Sun" : days === 1 ? "1 day" : `${days} days`;
+
+  // Overview can be scrolled near the foot of the viewport. Open toward the
+  // larger space when the menu would extend below the fold.
+  useLayoutEffect(() => {
+    if (!open || !popover.current || !trigger.current) return;
+    const menu = popover.current;
+    const doc = menu.ownerDocument;
+    const rect = trigger.current.getBoundingClientRect();
+    const above = rect.top - (doc.querySelector(".topbar")?.getBoundingClientRect().bottom ?? 0);
+    const below = doc.documentElement.clientHeight - rect.bottom;
+    menu.dataset.above = String(below < menu.offsetHeight + 8 && above > below);
+  }, [open]);
 
   const close = (restoreFocus = false) => {
     setOpen(false);
@@ -101,109 +125,106 @@ export function TimeRangeControl({
 
   useEffect(() => {
     if (!open) return;
-    setDraft(customRange ?? resolvedRange ?? availableRange ?? { from: "", to: "" });
-    const focusTimer = window.setTimeout(() => firstInput.current?.focus(), 0);
+    const owner = root.current!.ownerDocument;
+    const current = presets.current?.querySelector<HTMLButtonElement>("button.active")
+      ?? presets.current?.querySelector("button");
+    current?.focus({ preventScroll: true });
     const onPointerDown = (event: MouseEvent) => {
       if (!root.current?.contains(event.target as Node)) close();
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") close(true);
     };
-    document.addEventListener("mousedown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
+    owner.addEventListener("mousedown", onPointerDown);
+    owner.addEventListener("keydown", onKeyDown);
     return () => {
-      window.clearTimeout(focusTimer);
-      document.removeEventListener("mousedown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
+      owner.removeEventListener("mousedown", onPointerDown);
+      owner.removeEventListener("keydown", onKeyDown);
     };
-  }, [open, customRange, resolvedRange, availableRange]);
+  }, [open]);
 
   return (
     <div className="time-range-control" ref={root}>
-      <div className="segmented time-range-segmented" role="group" aria-label={label}>
-        {/* Narrow screens cannot fit seven presets; CSS swaps the buttons for this select. */}
-        <select
-          className="time-range-select"
-          aria-label={label}
-          value={value}
-          onChange={(event) => {
-            close();
-            onChange(event.target.value as MetricRange);
-          }}
-        >
-          {timeOptions.map((option) => (
-            <option value={option.value} key={option.value}>
-              {option.short}
-            </option>
-          ))}
-          {value === "custom" && (
-            <option value="custom" disabled>
-              Custom
-            </option>
-          )}
-        </select>
-        {timeOptions.map((option) => (
-          <button
-            type="button"
-            key={option.value}
-            className={value === option.value ? "active" : ""}
-            aria-pressed={value === option.value}
-            onClick={() => {
-              close();
-              onChange(option.value);
-            }}
-          >
-            {option.short}
-          </button>
-        ))}
-        <button
-          ref={trigger}
-          type="button"
-          className={`time-range-custom${value === "custom" ? " active" : ""}`}
-          aria-expanded={open}
-          aria-haspopup="dialog"
-          aria-pressed={value === "custom"}
-          aria-label={
-            value === "custom"
-              ? `Custom dates, ${dateRangeLabel(customRange)}`
-              : "Choose custom dates"
+      <button
+        ref={trigger}
+        type="button"
+        className="time-range-custom"
+        aria-expanded={open}
+        aria-haspopup="dialog"
+        aria-label={`${label}, ${summary}, ${dates}`}
+        title={`${summary} · ${dates}`}
+        onClick={() => {
+          if (!open) {
+            setPeriod("range");
+            setDraft(bounds ?? { from: "", to: "" });
           }
-          title={value === "custom" ? dateRangeLabel(customRange) : "Choose custom dates"}
-          onClick={() => setOpen((current) => !current)}
-        >
-          <CalendarRange aria-hidden="true" />
-        </button>
-      </div>
+          setOpen(!open);
+        }}
+      >
+        <CalendarDays aria-hidden="true" />
+        <span>{dates}</span>
+        <span className="time-range-short">{value === "custom" ? "Custom" : summary}</span>
+        <ChevronDown aria-hidden="true" />
+      </button>
       {open && (
-        <div className="date-range-popover" role="dialog" aria-label="Choose custom date range">
+        <div className="date-range-popover" ref={popover} role="dialog" aria-label={label}>
           <div className="date-range-popover__head">
-            <span className="overline">CUSTOM INTERVAL</span>
-            <b>Select inclusive dates</b>
+            <b>Recent activity</b>
+            <div className="segmented time-range-segmented" role="group" aria-label="Rolling periods" ref={presets}>
+              {timeOptions.map((option) => (
+                <button
+                  type="button"
+                  key={option.value}
+                  className={value === option.value ? "active" : ""}
+                  aria-pressed={value === option.value}
+                  title={metricRangeLabel(option.value, null)}
+                  onClick={() => {
+                    onChange(option.value);
+                    close(true);
+                  }}
+                >
+                  {option.short}
+                </button>
+              ))}
+            </div>
+            <b>Calendar dates</b>
+            <Segmented
+              label="Calendar period"
+              options={[
+                { value: "range", label: "Range" },
+                { value: "day", label: "Day" },
+                { value: "week", label: "Week" },
+                { value: "month", label: "Month" },
+              ]}
+              value={period}
+              onChange={(next) => {
+                if (next === "range" && valid) setDraft(selection);
+                setPeriod(next as CalendarPeriod | "range");
+              }}
+            />
           </div>
           <div className="date-range-fields">
             <label>
-              <span>From</span>
+              <span>{period === "range" ? "From" : period === "day" ? "Date" : `Date in ${period}`}</span>
               <input
-                ref={firstInput}
                 type="date"
                 value={draft.from}
-                min={availableRange?.from}
-                max={draft.to || availableRange?.to}
                 onChange={(event) => setDraft((current) => ({ ...current, from: event.target.value }))}
               />
             </label>
-            <label>
+            {period === "range" && <label>
               <span>To</span>
               <input
                 type="date"
                 value={draft.to}
-                min={draft.from || availableRange?.from}
-                max={availableRange?.to}
                 onChange={(event) => setDraft((current) => ({ ...current, to: event.target.value }))}
               />
-            </label>
+            </label>}
           </div>
-          {!valid && <small className="date-range-error">Choose a valid start date on or before the end date.</small>}
+          <small className={valid ? "date-range-preview" : "date-range-error"} aria-live="polite">
+            {valid ? `${dateRangeLabel(selection)} · ${duration}`
+              : period === "range" ? "Choose a valid start date on or before the end date." : "Choose a valid date."}
+          </small>
           <div className="date-range-actions">
             <button type="button" onClick={() => close(true)}>Cancel</button>
             <button
@@ -212,7 +233,7 @@ export function TimeRangeControl({
               disabled={!valid}
               onClick={() => {
                 if (!valid) return;
-                onChange("custom", draft);
+                onChange("custom", selection);
                 close(true);
               }}
             >

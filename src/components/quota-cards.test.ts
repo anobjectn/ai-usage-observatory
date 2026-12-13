@@ -65,7 +65,7 @@ test("the quota strip shortens window names and countdowns", () => {
   const html = renderGlance("ok", Date.now() + 2 * 3_600_000 + 60_000);
   expect(html).toContain("<b>5h</b>");
   expect(html).toContain(">97%</span>");
-  expect(html).toContain("<b>w</b>");
+  expect(html).toContain("<b>Weekly</b>");
   expect(html).toContain("</svg>2h</small>");
   expect(html).toContain("</svg>1d</small>");
 });
@@ -215,4 +215,30 @@ test("capacity and headroom read Antigravity's primary windows only", async () =
   expect(row.highestUsedPercent).toBe(39.6);
   expect(providerHeadroom(quotas).find((entry) => entry.provider === "antigravity")?.percent).toBeCloseTo(60.4, 5);
   expect(providerHeadroom(antigravityQuotas(null)).map((entry) => entry.provider)).toEqual(["anthropic", "openai", "warp"]);
+});
+
+test("a depleted short window is visible beside a healthy week, and a suspended one uses a single arc", () => {
+  const render = (usedPercent: number | null, status: QuotaProvider["status"] = "ok") => {
+    const quotas: DashboardData["quotas"] = {
+      available: true, collectedAt: new Date().toISOString(),
+      usage: { generatedAt: Date.now(), providers: [{
+        provider: "codex", status, source: "test",
+        snapshot: {
+          kind: "window",
+          fiveHour: usedPercent === null ? null : { usedPercent, resetsAt: null },
+          weekly: { usedPercent: 18, resetsAt: null },
+        },
+      }] },
+    };
+    const html = renderToStaticMarkup(createElement(QuotaDials, { quotas, timeZone: "UTC" }));
+    return html.split('class="quota-glance__provider codex"')[1]!.split("</dd>")[0]!;
+  };
+  expect(render(100)).toContain("Limit reached");
+  expect(render(100)).toContain("82%");
+  expect(render(100)).toContain('data-window="fiveHour"');
+  expect(render(100, "stale")).not.toContain("Limit reached");
+  expect(render(99.9)).toContain("&lt;1%");
+  expect(render(99.9)).not.toContain("Limit reached");
+  expect(render(null)).not.toContain('data-window="fiveHour"');
+  expect(render(null)).toContain('data-window="weekly"');
 });

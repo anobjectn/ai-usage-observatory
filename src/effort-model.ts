@@ -1,4 +1,4 @@
-import type { EffortLevelBucket, EffortSummary } from "./types";
+import type { EffortComboDayRow, EffortLevelBucket, EffortSummary } from "./types";
 
 /** Canonical display order. Anything the providers add later sorts alphabetically after these,
  * so an unknown future value is still rendered rather than dropped. */
@@ -170,3 +170,22 @@ export function buildEffortDaySeries(
 
 export const emptyEffortSummary = (quality: EffortSummary["quality"] = "ok"): EffortSummary =>
   foldEffort([], { eligibleTokens: 0, unknownObservations: 0, quality });
+
+/** One row per model family, combining execution kinds and days before ranking. */
+export function effortByModel(rows: EffortComboDayRow[]) {
+  const families = new Map<string, Map<string, number>>();
+  for (const row of rows) {
+    if (row.suppressed) continue;
+    for (const { family, effort, tokens } of row.buckets) {
+      if (!effort || tokens <= 0) continue;
+      const levels = families.get(family) ?? new Map<string, number>();
+      levels.set(effort, (levels.get(effort) ?? 0) + tokens);
+      families.set(family, levels);
+    }
+  }
+  return Array.from(families, ([family, totals]) => {
+    const levels = Array.from(totals, ([effort, tokens]) => ({ effort, tokens }))
+      .sort((a, b) => b.tokens - a.tokens || compareEffort(a.effort, b.effort));
+    return { family, levels, tokens: levels.reduce((sum, level) => sum + level.tokens, 0) };
+  }).sort((a, b) => b.tokens - a.tokens || a.family.localeCompare(b.family));
+}

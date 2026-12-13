@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { DashboardData, QuotaProvider } from "./types";
-import { dailyHeadroomSeries, providerHeadroom } from "./quota-headroom";
+import { dailyHeadroomSeries, providerHeadroom, timelineHeadroomSeries } from "./quota-headroom";
 
 function quotas(providers: QuotaProvider[]): DashboardData["quotas"] {
   return { available: true, usage: { generatedAt: 0, providers }, collectedAt: "2026-07-19T00:00:00Z" };
@@ -74,6 +74,19 @@ describe("dailyHeadroomSeries", () => {
       codexBankedResets: { usedCount: 0, used: [] },
     } satisfies import("./types").QuotaHistory;
   }
+
+  test("a historical hour uses its local day, latest weekly reading and lowest short headroom", () => {
+    const readings = history(["weekly", "fiveHour"].flatMap((window) =>
+      ["2026-08-29T03:10:00Z", "2026-08-29T03:55:00Z", "2026-08-30T03:00:00Z"].map((iso, index) => ({
+        provider: "codex" as const, window: window as "weekly" | "fiveHour", capturedAt: at(iso),
+        usedPercent: [95, 20, 100][index], resetsAt: null, cycleId: "a",
+      }))));
+    const hourly = (window: "weekly" | "fiveHour") =>
+      timelineHeadroomSeries(readings, ["22", "23"], TZ, window, "2026-08-28");
+    expect(hourly("weekly").get("23")?.codex).toBe(80);
+    expect(hourly("fiveHour").get("23")?.codex).toBe(5);
+    expect(hourly("weekly").has("22")).toBe(false);
+  });
 
   test("keeps each day's last weekly observation per provider as headroom", () => {
     const map = dailyHeadroomSeries(

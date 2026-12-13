@@ -1,6 +1,9 @@
-import { useCallback, useEffect, useMemo } from "react";
+import { timelineProjects } from "../activity-detail";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  ComboPill,
+  familyLabel,
+  effortColor,
+  effortLabel,
   EffortBadge,
   EffortCoverage,
   EffortStack,
@@ -8,7 +11,7 @@ import {
   EFFORT_HELP,
   sharePercent,
 } from "../components/effort";
-import { comboKey } from "../combo";
+import { effortByModel } from "../effort-model";
 import { providerFromAgent } from "../provider";
 import {
   decodeEffortDigest,
@@ -28,7 +31,6 @@ import type { DashboardData, MetricRow, Session } from "../types";
 import { Empty, TimeRangeControl } from "./chrome";
 import {
   agentSelectionParams,
-  selectAgentRow,
   selectionProvider,
   type AgentSelection,
 } from "../agent-filter";
@@ -37,7 +39,6 @@ import {
   metricRangeLabel,
   metricRangeRows,
   metricRangeSpanDays,
-  numericDate,
   type DateRange,
   type MetricRange,
 } from "../time-range";
@@ -47,6 +48,7 @@ import { viewHref, sessionHref } from "../app/preferences";
 import { formatMoney, formatCompact, SessionDateStamp, formatSessionDate } from "../app/format";
 import {
   metricTotals,
+  selectedDailyRows,
   averageMetricSlices,
   metricRowCacheShare,
   providerCapacityRows,
@@ -159,29 +161,16 @@ export function Overview({
     () => decodeEffortDigest(effortDigest),
     [effortDigest],
   );
-  const { topCombos, comboTotalTokens } = useMemo(() => {
-    const totals = new Map<string, { family: string; effort: string; tokens: number }>();
-    for (const row of comboDaysRequest.data?.rows ?? []) {
-      if (row.suppressed) continue;
-      for (const bucket of row.buckets) {
-        if (!bucket.effort || bucket.tokens <= 0) continue;
-        const key = comboKey(bucket);
-        const entry = totals.get(key) ?? { family: bucket.family, effort: bucket.effort, tokens: 0 };
-        entry.tokens += bucket.tokens;
-        totals.set(key, entry);
-      }
-    }
-    const ranked = [...totals.values()].sort((a, b) => b.tokens - a.tokens);
-    return {
-      topCombos: ranked.slice(0, 4),
-      comboTotalTokens: ranked.reduce((sum, combo) => sum + combo.tokens, 0),
-    };
-  }, [comboDaysRequest.data]);
+  const modelEfforts = useMemo(
+    () => effortByModel(comboDaysRequest.data?.rows ?? []),
+    [comboDaysRequest.data],
+  );
   const totals = metricTotals(daily);
   const directTraffic = totals.input + totals.output;
-  const previousDaily = metricRangeRows(data.daily, metricRange, customRange, 1)
-    .map((row) => selectAgentRow(row, agent))
-    .filter(Boolean) as MetricRow[];
+  const previousDaily = useMemo(() => selectedDailyRows(
+    metricRangeRows(data.daily, metricRange, customRange, 1),
+    windowSessions, pathTag, agent, data.timeZone,
+  ), [data.daily, metricRange, customRange, windowSessions, pathTag, agent, data.timeZone]);
   const previousTotals = metricTotals(previousDaily);
   const tokenAverages = averageMetricSlices(daily, (row) => row.totalTokens);
   const previousTokenAverages = averageMetricSlices(
@@ -278,6 +267,11 @@ export function Overview({
   const previousCacheShare = previousTotals.traffic
     ? Math.round((previousTotals.cache / previousTotals.traffic) * 100)
     : 0;
+  const projectActivity = useMemo(
+    () => timelineProjects(data.projectActivity, agent, pathTag, sessions, data.timeZone),
+    [data.projectActivity, agent, pathTag, sessions, data.timeZone],
+  );
+  const timelineKey = JSON.stringify([dateRange, agent, pathTag]);
   const rangeLabel = metricRangeLabel(metricRange, customRange);
   const capacityTrackingSince = data.quotas.history?.trackingSince
     ? new Date(data.quotas.history.trackingSince).toLocaleDateString(undefined, {
@@ -285,18 +279,11 @@ export function Overview({
         day: "numeric",
       })
     : null;
+  const [showAverages, setShowAverages] = useState(false);
   const spanDays = metricRangeSpanDays(metricRange, customRange);
-  const periodLabel =
-    daily.length === 1 ? (
-      <time dateTime={daily[0].period}>{numericDate(daily[0].period, true)}</time>
-    ) : daily.length > 1 ? (
-      <>
-        <time dateTime={daily[0].period}>{numericDate(daily[0].period)}</time>–
-        <time dateTime={daily.at(-1)!.period}>{numericDate(daily.at(-1)!.period, true)}</time>
-      </>
-    ) : (
-      "No activity in this span"
-    );
+  const periodLabel = daily.length
+    ? `${daily.length} active ${daily.length === 1 ? "day" : "days"}`
+    : "No activity in this span";
   return (
     <div className="view-stack page-enter">
       <section className="hero-grid">
@@ -304,12 +291,9 @@ export function Overview({
           <p className="kicker">
             <span /> LIVE LOCAL TELEMETRY
           </p>
-          <h1>
-            Your AI Usage <em>Observatory.</em>
-          </h1>
+          <h1>Usage overview</h1>
           <p className="hero-copy">
-            A local-first view of where agent time, tokens, and estimated
-            API-equivalent cost are going.
+            Current plan limits and historical usage across your agents.
           </p>
         </div>
         <HeadroomOrrery
@@ -330,17 +314,16 @@ export function Overview({
       >
         <div className="metric-summary__heading">
           <div>
-            <span className="overline">SUMMARY & TRAJECTORY</span>
-            <h2 id="metric-summary-title">{rangeLabel}</h2>
+            <h2 id="metric-summary-title">
+              {metricRange === "custom" ? spanDays === 1 ? "Selected day" : "Selected period" : rangeLabel}
+            </h2>
             <p>
               {periodLabel}
-              {metricRange === "all" && " · totals across all collected history"}
               {metricRange !== "all" && spanDays !== null &&
-                ` · trends vs the prev ${spanDays === 1 ? "day" : `${spanDays} days`}`}
+                ` · vs previous ${spanDays === 1 ? "day" : `${spanDays} days`}`}
             </p>
           </div>
           <div className="metric-range">
-            <span>Time span</span>
             <TimeRangeControl
               label="Summary and trajectory time span"
               value={metricRange}
@@ -351,7 +334,7 @@ export function Overview({
             />
           </div>
         </div>
-        <div className="metric-grid">
+        <div className="metric-grid" id="usage-summary-cards" data-averages={showAverages}>
           <MetricCard
             eyebrow="API-EQUIVALENT COST"
             value={formatMoney(totals.cost)}
@@ -446,21 +429,15 @@ export function Overview({
             icon={Database}
           />
         </div>
+        <button className="averages-toggle" type="button" aria-expanded={showAverages}
+          aria-controls="usage-summary-cards" onClick={() => setShowAverages(!showAverages)}>
+          {showAverages ? "Hide averages" : "Show daily, weekday and weekend averages"}
+        </button>
         <article className="panel usage-trajectory-panel">
-          <div className="panel-heading">
-            <div>
-              <span className="overline">USAGE TRAJECTORY</span>
-              <h2>Activity</h2>
-              {metricRange === "1" && (
-                <p>Sessions grouped by their last recorded activity hour.</p>
-              )}
-            </div>
-            <span className="method-chip">
-              <i /> ccusage derived
-            </span>
-          </div>
-          {metricRange === "1" && daily.length === 1 ? (
+          {spanDays === 1 && daily.length === 1 ? (
             <HourlyProviderTimeline
+              key={timelineKey}
+              agent={agent}
               date={daily[0].period}
               sessions={sessions}
               quotaHistory={data.quotas.history}
@@ -470,8 +447,9 @@ export function Overview({
             />
           ) : (
             <ProviderTimeline
+              key={timelineKey}
               rows={daily}
-              projectActivity={data.projectActivity}
+              projectActivity={projectActivity}
               activeProvider={selectionProvider(agent)}
               quotaHistory={data.quotas.history}
               timeZone={data.timeZone}
@@ -613,22 +591,33 @@ export function Overview({
           <div className="panel-heading">
             <div>
               <span className="overline">REASONING SIGNAL</span>
-              <h2>Effort mix</h2>
+              <h2>Effort by model</h2>
             </div>
             <Gauge aria-hidden="true" />
           </div>
-          {topCombos.length > 0 && (
-            <div className="effort-panel__combos">
-              <span className="overline">TOP MODEL × EFFORT</span>
-              <div>
-                {topCombos.map((combo) => (
-                  <ComboPill
-                    key={comboKey(combo)}
-                    combo={combo}
-                    trailing={sharePercent(combo.tokens, comboTotalTokens)}
-                  />
-                ))}
-              </div>
+          {modelEfforts.length > 0 && (
+            <div className="model-efforts" role="region" aria-label="Recorded effort by model" tabIndex={0}>
+              {modelEfforts.map(({ family, tokens, levels }) => (
+                <div key={family} className="model-effort">
+                  <div>
+                    <h3>{familyLabel(family)}</h3>
+                    <span>{formatCompact(tokens)} tokens</span>
+                  </div>
+                  <div className="model-effort__bar" aria-hidden="true">
+                    {levels.map(({ effort, tokens: amount }) => (
+                      <i key={effort} style={{ flexGrow: amount / tokens, background: effortColor(effort) }} />
+                    ))}
+                  </div>
+                  <ul>
+                    {levels.map(({ effort, tokens: amount }) => (
+                      <li key={effort} title={amount.toLocaleString() + " tokens"}>
+                        <i style={{ background: effortColor(effort) }} />
+                        {effortLabel(effort)} <b>{formatCompact(amount)}</b> {sharePercent(amount, tokens)}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ))}
             </div>
           )}
           <EffortState status={effort?.status ?? null} summary={effort?.total}>
