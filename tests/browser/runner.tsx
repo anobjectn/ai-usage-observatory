@@ -2327,6 +2327,26 @@ await test("efficiency signal opens a focused comparison and preserves filters",
     assert(comparison.querySelector(".overline")?.textContent === panel.querySelector(".panel-heading p")?.textContent, "Date or group changed on navigation");
     assert(document.querySelector(".measure-grid")?.textContent?.includes("includes cache reads even when hidden"), "Missing cache composition scope");
     assert(comparison.textContent?.includes("assistant usage events each,"), "Missing space after the event unit in Data");
+    const guide = comparison.querySelector<HTMLAnchorElement>(".agent-follow-up a")!;
+    assert(guide.href === "https://code.claude.com/docs/en/best-practices" && guide.referrerPolicy === "no-referrer", "Missing private practice link");
+    click(".pattern .agent-follow-up summary");
+    const clipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    let copied = "";
+    try {
+      Object.defineProperty(navigator, "clipboard", { configurable: true, value: {
+        writeText: async (text: string) => { copied = text; },
+      } });
+      click(".pattern .agent-follow-up button");
+      await waitFor(() => comparison.textContent?.includes("Prompt copied.") === true, "No copy feedback");
+      assert(copied === comparison.querySelector(".agent-follow-up p")?.textContent &&
+        copied.includes("first working result") && !copied.includes("comparison"), "Copied more than the fixed prompt");
+      Object.defineProperty(navigator, "clipboard", { configurable: true, value: undefined });
+      click(".pattern .agent-follow-up button");
+      await waitFor(() => comparison.textContent?.includes("copy it manually") === true, "Missing manual copy fallback");
+    } finally {
+      if (clipboard) Object.defineProperty(navigator, "clipboard", clipboard);
+      else Reflect.deleteProperty(navigator, "clipboard");
+    }
     comparison.style.width = "310px";
     assert(comparison.scrollWidth <= comparison.clientWidth + 1, "Comparison overflowed at narrow width");
     assert(getComputedStyle(comparison.querySelector(".pattern-examples")!).gridTemplateColumns.split(" ").length === 1, "Examples did not stack");
@@ -2384,14 +2404,22 @@ await test("efficiency signal opens a focused comparison and preserves filters",
     await checkRefresh(".finding-pagination button:last-child", ".findings-split__list");
     await waitFor(() => document.querySelector(".finding-pagination small")?.textContent?.includes("page 2") === true, "Paging did not finish");
     assert(comparison.isConnected && open?.isConnected, "Paging remounted the comparison and lost open quota details");
-    const openExampleAndReturn = async () => {
-      click(".pattern-actions a");
-      await waitFor(() => location.search.includes("view=sessions") && Boolean(document.querySelector(".session-table")), "Session did not open");
+    const openExampleAndReturn = async (selector = ".pattern-actions a") => {
+      const href = document.querySelector<HTMLAnchorElement>(selector)!.href;
+      const id = new URL(href).searchParams.get("session");
+      assert(Boolean(id), "Missing session ID");
+      click(selector);
+      await waitFor(() => location.search.includes("view=sessions") &&
+        document.querySelector(".session-detail")?.textContent?.includes(`Check the date filter for ${id}.`) === true,
+        `Missing prompt for ${id}`);
+      assert(document.querySelector(".session-detail")?.textContent?.includes(`The range check passed for ${id}.`), "Missing reply");
       history.back();
       await waitFor(() => document.activeElement?.matches(target) === true, "Back lost the comparison");
     };
     await openExampleAndReturn();
     assert(document.querySelector(".finding-pagination small")?.textContent?.includes("page 2"), "Back reset the review page");
+    await openExampleAndReturn(".pattern-examples > div:nth-child(2) .pattern-actions a");
+    await openExampleAndReturn(".finding__open");
     failQuota = true;
     click(".pattern-examples summary");
     await waitFor(() => document.querySelector(".pattern-examples")?.textContent?.includes("No reliable movement") === true, "Failed quota request kept loading");

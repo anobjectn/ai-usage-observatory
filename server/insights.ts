@@ -80,15 +80,15 @@ export type EfficiencyFinding = {
 };
 
 export const efficiencyRules = [
-  { id: "split-session", label: "High cached reads per output token", severity: "notice" as const,
+  { id: "split-session", label: "High cache reads", severity: "notice" as const,
     question: "Did the task still need the earlier context?",
-    basis: "Among the largest quarter of sessions for this provider and model family, cached reads per output token were at least twice the group median. Keep related work together. If the task changed, try a short handoff." },
+    basis: "The session reached the top quarter by token count. Cache reads per output token reached twice the group median or more." },
   { id: "model-switch", label: "Multiple model families", severity: "notice" as const,
-    question: "Which model families contributed to this session?",
-    basis: "In a large session, at least two families each accounted for 20% or more of tokens. The totals do not show the order of use." },
-  { id: "cold-cache", label: "Cache writes at least as high as reads", severity: "notice" as const,
-    question: "How much cache activity was recorded here?",
-    basis: "In sessions of at least 50K tokens, recorded writes equaled or exceeded reads. Reuse outside the session is unknown." },
+    question: "Which part of the task did each model handle?",
+    basis: "The session reached the top quarter by token count. At least two families each used 20% or more of the tokens." },
+  { id: "cold-cache", label: "Cache writes ≥ reads", severity: "notice" as const,
+    question: "Could a later request reuse the same input?",
+    basis: "The session had at least 50K tokens. It recorded at least one cache write. Writes equaled or exceeded reads." },
 ];
 
 // Exactly one provider mapper exists; see src/provider.ts. Warp has a separate credit ledger and
@@ -282,7 +282,9 @@ function buildFindings(rows: InsightSession[]): EfficiencyFinding[] {
       const writes = row.cacheCreationTokens;
       if (writes > 0 && writes >= reads && row.raw >= 50_000) {
         findings.push({ ...shared, ruleId: "cold-cache",
-          headline: writes === reads ? "This session recorded equal cache writes and reads." : "This session recorded more cache writes than reads.",
+          headline: writes === reads
+            ? "Cache writes equaled reads. Check which instructions stayed the same. Reuse in other sessions is unknown."
+            : "Cache writes exceeded reads. Check which instructions stayed the same. Reuse in other sessions is unknown.",
           metrics: [{ label: "Cache writes", value: compactTokens(writes) }, { label: "Cache reads", value: compactTokens(reads) }],
         });
       }
@@ -290,7 +292,7 @@ function buildFindings(rows: InsightSession[]): EfficiencyFinding[] {
       const carry = ratio(reads, row.outputTokens);
       if (ratios.length >= 5 && typical > 0 && carry !== null && carry >= 2 * typical) {
         findings.push({ ...shared, ruleId: "split-session",
-          headline: `This session read ${carry.toLocaleString("en", { maximumSignificantDigits: 3 })} cached tokens per output token. The median for this provider and model family was ${typical.toLocaleString("en", { maximumSignificantDigits: 3 })}.`,
+          headline: `${carry.toLocaleString("en", { maximumSignificantDigits: 3 })} cached tokens per output token. The group median was ${typical.toLocaleString("en", { maximumSignificantDigits: 3 })}. If the task changed, consider a short handoff.`,
           metrics: [
             { label: "Cache reads", value: compactTokens(reads) },
             { label: "Output", value: compactTokens(row.outputTokens) },
@@ -306,7 +308,7 @@ function buildFindings(rows: InsightSession[]): EfficiencyFinding[] {
       const major = [...tokens].filter(([, count]) => count >= row.raw * 0.2);
       if (major.length >= 2) {
         findings.push({ ...shared, ruleId: "model-switch",
-          headline: "At least two model families each accounted for 20% or more of this session.",
+          headline: "At least two model families each used 20% or more of the tokens. Check what each contributed. The order is unknown.",
           metrics: major.map(([label, count]) => ({ label, value: `${Math.round(100 * count / row.raw)}%` })),
         });
       }

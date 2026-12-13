@@ -153,6 +153,9 @@ describe("recurring input", () => {
       data, range: null, preset: "all", indexKey: "1-ready", target: null, onOpenSession: () => {}, onRated: () => {},
     }));
     expect(claudeHtml).toContain("Claude recorded no cache writes");
+    expect(claudeHtml).toContain("pause after the first working result");
+    expect(claudeHtml).toContain("https://code.claude.com/docs/en/best-practices");
+    expect(claudeHtml).toContain('referrerPolicy="no-referrer"');
     expect(claudeHtml).toContain("12 events");
     expect(claudeHtml).toContain("1 event<");
     expect(claudeHtml).not.toContain("1 events");
@@ -173,6 +176,8 @@ describe("recurring input", () => {
         data, range: null, preset: "7", indexKey: "1-ready", target: null, onOpenSession: () => {}, onRated: () => {},
       }));
       expect(html).toContain("Last 7 days");
+      expect(html).toContain("Compare the two task summaries");
+      expect(html).not.toContain("pause after the first working result");
       expect(html).toContain(rows === claudeRows ? "1 assistant usage event each" : "1 model call each");
     }
   });
@@ -309,6 +314,9 @@ describe("input cost share", () => {
     expect(html).toContain("10 sessions in 1 group<");
     expect(html).not.toContain("1 groups");
     expect(html).toContain("Even small groups can contribute");
+    expect(html).toContain("percentage points higher");
+    expect(html).toContain("Check the token mix");
+    expect(html).toContain("Do not estimate savings.");
     expect(html).toContain("group median is above zero");
   });
 
@@ -335,14 +343,16 @@ describe("input cost share", () => {
     const result = report([...target, ...pool]);
     expect(result.coverage).toMatchObject({ groups: 1, pricedGroups: 1, missingPeerPrices: 1 });
     expect(result.patterns).toHaveLength(0);
-    expect(render(result)).toContain("Some peer sessions lack prices for 1 group");
+    expect(render(result)).toContain("Peer costs are missing or inconsistent for 1 group");
   });
 
   test("one missing price or inconsistent contributor suppresses the comparison on either side", () => {
     const rows = [...target, ...peers];
     for (const index of [0, target.length]) {
       expect(report(rows.map((s, i) => i === index ? { ...s, totalCost: 10 } : s)).count).toBe(0);
-      expect(report(rows.map((s, i) => i === index ? { ...s, totalTokens: 1 } : s)).count).toBe(0);
+      const mismatch = report(rows.map((s, i) => i === index ? { ...s, totalTokens: 1 } : s));
+      expect(mismatch.count).toBe(0);
+      if (index === target.length) expect(render(mismatch)).toContain("Peer costs are missing or inconsistent");
       expect(report(rows.map((s, i) => i === index ? { ...s, cacheReadTokens: 1 } : s)).count).toBe(0);
     }
     expect(efficiencyPatterns(rows, { ...prices, unpricedModels: [family] }, new Map()).count).toBe(0);

@@ -1,4 +1,5 @@
 import { ArrowUpRight, ChevronLeft, ChevronRight, Lightbulb } from "lucide-react";
+import { AgentFollowUp } from "./agent-follow-up";
 import { ComboPill } from "../../components/effort";
 import { type DecodedSessionEffort } from "../../hooks/use-effort";
 import { familyOf } from "../../model-family";
@@ -34,8 +35,8 @@ export function EfficiencyFindings({
           <h2>Individual sessions</h2>
         </div>
         <p>
-          These observations use whole sessions, including cache activity, in groups of at least
-          five sessions per provider and model family. Select a rule to see its criteria.
+          Each rule uses whole sessions, including cache activity. Each group needs five sessions
+          with the same provider and model family.
           {" "}Compare <a className="text-link" href="#model-breakdown">models</a> or{" "}
           <a className="text-link" href="#effort-analysis">model × effort</a> before changing defaults.
         </p>
@@ -44,8 +45,8 @@ export function EfficiencyFindings({
       <div className="finding-summary">
         <div className="finding-summary__stat">
           <b>{totals.flaggedSessions}</b>
-          <span>sessions to review</span>
-          <small>{percent(totals.sessionShare, 1)} of sessions in view · {totals.findings} findings</small>
+          <span>{totals.flaggedSessions === 1 ? "session" : "sessions"} to review</span>
+          <small>{percent(totals.sessionShare, 1)} of sessions in view · {totals.findings} {totals.findings === 1 ? "finding" : "findings"}</small>
         </div>
       </div>
 
@@ -82,8 +83,7 @@ export function EfficiencyFindings({
         <div className="findings-split__list" aria-busy={updating}>
       {groups.length === 0 ? (
         <p className="data-empty">
-          No session in this view matches {active ? `the ${active.label.toLowerCase()} rule` : "a review rule"}. Widen
-          the range or switch the session-type facet to see more.
+          No session matches {active ? "this rule" : "a review rule"}. Try a longer date range or change the session type.
         </p>
       ) : (
         <ol className="finding-list">
@@ -129,6 +129,7 @@ export function EfficiencyFindings({
                         </div>
                       ))}
                     </dl>
+                    <AgentFollowUp topic={finding.ruleId} provider={group.provider} />
                   </li>
                 ))}
               </ol>

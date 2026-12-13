@@ -32,6 +32,12 @@ These tests exercise selection logic. They cannot establish prevalence, workflow
 
 A future “Trying this” action could store an opaque group key, experiment version and start date locally with undo and delete. Compare the next five eligible sessions with the previous five, allow unrelated work to be excluded, and show input, activity coverage and voluntary ratings with missing values visible. Keep the comparison descriptive and separate from advice dismissal. This pilot adds no tracker, new persistence or telemetry.
 
+## Reviewing an example
+
+Open **Data → Recurring patterns**. Compare the goals and the results of the two sessions. **Open session** shows the selected record. If the transcript is unavailable, the session summary still shows recorded token counts. **Retry** reads the local record again.
+
+**Agent prompt** shows a suggested question or instruction. **Copy prompt** copies only that text. The user decides which details to provide to an agent. The app sends no session data to an agent. Practice links open provider documentation without a referrer. A cost share describes the mix of tokens at pay-as-you-go rates. It cannot establish savings.
+
 ## Reproduction
 
 These checks use Bun 1.4.3 on macOS and a standalone Chromium headless shell. The browser fixture uses separate ports and an isolated database. Run the commands in a temporary shell with a disposable home to keep local history out of the suite.

@@ -5,20 +5,21 @@ import { quotaContextVersion, useSessionQuotaContexts } from "../../hooks/use-se
 import type { DashboardData, PatternExample, PatternReport, Session } from "../../types";
 import { compactTokens, percent, sessionHref } from "./insights";
 import type { DateRange, MetricRange } from "../../time-range";
-import { PatternExplanation, PatternScope, patternTitle } from "./pattern-copy";
+import { AgentFollowUp } from "./agent-follow-up";
+import { CostExplanation, PatternExplanation, PatternScope, patternTitle } from "./pattern-copy";
 
 type Actions = {
   onOpenSession: (id: string) => void;
   onRated: () => void;
 };
 
-function SessionLink({ id, onOpenSession, label }: Pick<Actions, "onOpenSession"> & { id: string; label: string }) {
+function SessionLink({ id, onOpenSession, description }: Pick<Actions, "onOpenSession"> & { id: string; description: string }) {
   return (
-    <a className="text-link" href={sessionHref(id)} onClick={event => {
+    <a className="text-link" aria-label={`Open session · ${description}`} href={sessionHref(id)} onClick={event => {
       if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       event.preventDefault();
       onOpenSession(id);
-    }}>{label}</a>
+    }}>Open session</a>
   );
 }
 
@@ -37,6 +38,7 @@ function Examples({ examples, kind, provider, sessions, collectedAt, onOpenSessi
   return (
     <div className="pattern-examples">
       {examples.map((example, index) => {
+        const label = kind === "input" ? (index ? "Typical input" : "High input") : (index ? "Other project" : "This folder");
         const session = sessions.get(example.id);
         const context = contexts[example.id];
         const resources = context?.resources.filter(r => r.measurable && r.episodes.length > 0 && (r.deltaPercentagePoints !== null || r.deltaUnits !== null) &&
@@ -44,16 +46,14 @@ function Examples({ examples, kind, provider, sessions, collectedAt, onOpenSessi
           quotaResourceApplies(r.id, session?.modelsUsed ?? [], context.provider));
         return (
           <div key={example.id}>
-            <strong>{kind === "input"
-              ? (index ? "Typical input" : "High input")
-              : (index ? "Other project" : "This folder")}</strong> · <time>{example.day}</time>
+            <strong>{label}</strong> · <time>{example.day}</time>
             <p>{compactTokens.format(example.input)} input · {compactTokens.format(example.output)} output
               {example.share !== undefined && <> · {percent(example.share, 1)} of cost for input</>}
               {example.events !== null && <> · {example.events} {provider === "anthropic"
                 ? (example.events === 1 ? "event" : "events")
                 : (example.events === 1 ? "call" : "calls")}</>}</p>
             <div className="pattern-actions">
-              <SessionLink id={example.id} label="Open session" onOpenSession={onOpenSession} />
+              <SessionLink id={example.id} description={`${label} · ${example.day}`} onOpenSession={onOpenSession} />
               {session && <SessionVerdictControl sessionId={example.id} verdict={session.annotation.verdict} onChange={onRated} />}
             </div>
             {session && <details onToggle={event => { if (event.currentTarget.open) request([example.id]); }}>
@@ -97,14 +97,17 @@ function Coverage({ report }: { report: PatternReport }) {
         across two dates must each reach 50K input tokens and twice the group median.
         Input examples are nearest the median input in each set. Input counts uncached input and any recorded cache
         writes, including rewrites. Tools and system context can contribute.</p>
-      <p>A checkpoint suggestion requires at least nine sessions and at least twice as many events at the median with no increase
-        in median input per event. The pattern must persist without the largest input session.
-        Claude events are assistant responses with usage data. Antigravity counts model calls including
-        background work. These counts cannot identify messages, retries or elapsed time.
-        Codex turn contexts are excluded from event comparisons. We require a complete, enabled index.</p>
-      <p>Cost comparisons need at least nine sessions. Input must account for at most 25% of tokens and at least half of
-        estimated cost overall and in at least half of sessions across two dates. The median cost share
-        must exceed peers by ten percentage points, including after removing the largest input cost. Cost-only examples are nearest each median cost share.</p>
+      <p><strong>Checkpoint.</strong> We need nine sessions and a complete, enabled activity index.
+        High input must still recur after we remove the session with the most input.
+        We compare the high-input sessions with the rest. Each set needs at least three sessions.
+        The median event count must be at least twice as high in the high-input set.
+        Its median input per event must be the same or lower.</p>
+      <p>Claude events are assistant responses with usage data. Antigravity counts model calls, including background work.
+        We exclude Codex turn contexts. Counts cannot identify messages, retries or elapsed time.</p>
+      <p><strong>Cost.</strong> We need at least nine sessions. Input must account for at most 25% of tokens
+        and at least half of estimated cost. This must hold overall and in at least half the sessions across two dates.
+        The median input share of cost must exceed the peer median by at least ten percentage points.
+        We check again without the session with the highest input cost. Cost examples are nearest each median share.</p>
     </details>
   );
 }
@@ -125,8 +128,8 @@ export function RecurringPatterns({ report, data, onOpenSession, onRated, onWide
     <section className="data-section patterns" id="patterns" tabIndex={-1}>
       <header className="data-section__head">
         <div><span className="overline">EFFICIENCY SIGNAL</span><h2>Recurring patterns</h2></div>
-        <p>Compare similar tasks before changing your workflow. Check the result and any follow-up
-          work as well as token counts. Input includes recorded cache writes and excludes cache reads. Cost shares include all recorded token types, even when cache is hidden.</p>
+        <p>Compare tasks with the same goal. Check the result and any extra work.
+          Input includes cache writes and excludes cache reads. Cost includes all token types, even when you hide cache reads.</p>
       </header>
       {filtered && <p>These comparisons use your current session type and model × effort filters.</p>}
       {target && !patterns.some(p => p.id === target) && <p role="status">This comparison is no longer in the current results.</p>}
@@ -135,7 +138,7 @@ export function RecurringPatterns({ report, data, onOpenSession, onRated, onWide
         {onWiden && <> <button type="button" className="text-link" onClick={onWiden}>View 30 days</button></>}
       </p>}
       {coverage.pricedGroups < coverage.groups && <p>Cost breakdown unavailable for some groups. Input comparisons still work.</p>}
-      {coverage.missingPeerPrices > 0 && <p>Some peer sessions lack prices for {coverage.missingPeerPrices} {coverage.missingPeerPrices === 1 ? "group" : "groups"}. We omit comparisons with incomplete pricing.</p>}
+      {coverage.missingPeerPrices > 0 && <p>Peer costs are missing or inconsistent for {coverage.missingPeerPrices} {coverage.missingPeerPrices === 1 ? "group" : "groups"}. We omit those cost comparisons.</p>}
       {patterns.map(pattern => {
         const examples = pattern.input?.examples ?? pattern.cost?.examples;
         return (
@@ -143,14 +146,8 @@ export function RecurringPatterns({ report, data, onOpenSession, onRated, onWide
             <span className="overline"><PatternScope pattern={pattern} range={range} preset={preset} /></span>
             <h3>{patternTitle(pattern)}</h3>
             <PatternExplanation pattern={pattern} />
-            {pattern.cost && <p>
-              {pattern.cost.hasWrites ? "Uncached input and recorded cache writes" : "Uncached input"} accounted for a median {percent(pattern.cost.median, 1)} of estimated
-              cost across {pattern.sessions} sessions, versus {percent(pattern.cost.baseline, 1)} across {pattern.cost.peers} sessions
-              in other projects. Uncached input totaled ${pattern.cost.direct.toFixed(2)}
-              {pattern.cost.hasWrites ? <> and recorded cache writes ${pattern.cost.writes.toFixed(2)}</> : " (no cache writes recorded)"}.
-              {" "}These are estimated pay-as-you-go amounts. Your bill and quota may differ.
-              Less output or fewer cached reads can increase this share.
-            </p>}
+            <CostExplanation pattern={pattern} />
+            <AgentFollowUp provider={pattern.provider} topic={pattern.input?.checkpoint ? "checkpoint" : pattern.input ? "input" : "cost"} />
             {/* Drop settled and pending quota readings even when insights outruns the index poll. */}
             {examples && <Examples key={indexKey} kind={pattern.input ? "input" : "cost"} examples={examples} provider={pattern.provider} sessions={sessions} collectedAt={data.collectedAt}
               onOpenSession={onOpenSession} onRated={onRated} />}

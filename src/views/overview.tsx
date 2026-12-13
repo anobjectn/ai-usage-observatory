@@ -681,10 +681,9 @@ export function Overview({
             <PatternExplanation pattern={pattern} />
             <details>
               <summary>How we calculated this</summary>
-              Input counts uncached input and recorded cache writes. We compare sessions in the same
-              directory with the same provider and model family. The high-input group reached at least
-              50K tokens and twice the group median on at least two reporting dates. The pattern persisted
-              after removing the largest session. {pattern.provider === "anthropic"
+              Input includes cache writes and excludes cache reads. We group sessions by directory, provider and model family.
+              On at least two dates, sessions reached both thresholds of 50K input tokens and twice the group median.
+              The pattern remained after we removed the session with the most input. {pattern.provider === "anthropic"
                 ? "Claude usage events are assistant responses with usage data, including agent activity between messages."
                 : "Antigravity counts usage-bearing model calls, including background work."}
               {" "}The counts cannot tell whether that work was necessary.
