@@ -55,7 +55,7 @@ export function UsageIntelligence({
     pathTag,
     facets,
   });
-  const { insights, error, changingScope } = useInsights(
+  const { insights, error, changingScope, updatingPolicy, updatingFindings } = useInsights(
     { days, dateRange, providers, modelFamilies, pathTag, showCache, collectedAt: data.collectedAt,
       quotasCollectedAt: data.quotas.collectedAt, quotaRevision: data.quotaRevision,
       indexKey: effort.status ? `${effort.status.indexVersion}-${effort.status.phase}` : undefined },
@@ -132,6 +132,7 @@ export function UsageIntelligence({
         </p>
       </section>
       <AllowanceProfiles
+        updating={updatingPolicy}
         profiles={insights.profiles}
         modelEffort={modelEffort.data}
         policy={facets.policy}
@@ -162,6 +163,7 @@ export function UsageIntelligence({
             onWiden={["1", "3", "7", "14"].includes(days) ? onWiden : undefined}
             onRated={() => { onRated(); void effort.board.load(); }} onOpenSession={onOpenSession} />
           <EfficiencyFindings
+            updating={updatingFindings}
             insights={insights}
             facets={facets}
             onChange={onFacets}
@@ -175,9 +177,9 @@ export function UsageIntelligence({
             <ModelBreakdown insights={insights} />
           </section>
           <OutlierSessions insights={insights} onOpenSession={onOpenSession} />
-          <EffortProvenance effort={effort} />
         </>
       )}
+      {!changingScope && <EffortProvenance effort={effort} />}
     </>
   );
 }

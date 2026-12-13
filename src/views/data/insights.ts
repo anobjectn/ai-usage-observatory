@@ -91,7 +91,7 @@ export function useInsights(
   scope: { days: string; dateRange: DateRange | null; providers: string[]; modelFamilies: string[]; pathTag: string; showCache: boolean; collectedAt: string; quotasCollectedAt?: string; quotaRevision?: number; indexKey?: string },
   facets: DataFacets,
 ) {
-  const [result, setResult] = useState<{ key: string; insights: Insights | null; error: string | null }>();
+  const [result, setResult] = useState<{ key: string; facets: DataFacets; insights: Insights | null; error: string | null }>();
   // The first status establishes a baseline. Only subsequent changes require another request.
   const [revision, refresh] = useReducer((n: number) => n + 1, 0);
   useEffortRefreshOnIndexChange(scope.indexKey, [refresh]);
@@ -127,13 +127,19 @@ export function useInsights(
         if (!response.ok) throw new Error("Insights are unavailable");
         return (await response.json()) as Insights;
       })
-      .then(insights => { if (active) setResult({ key, insights, error: null }); })
+      .then(insights => { if (active) setResult({ key, facets, insights, error: null }); })
       .catch(reason => {
-        if (active) setResult({ key, insights: null, error: reason instanceof Error ? reason.message : "Insights are unavailable" });
+        if (active) setResult({ key, facets, insights: null, error: reason instanceof Error ? reason.message : "Insights are unavailable" });
       });
     return () => { active = false; };
   }, [key, query, revision, scope.collectedAt, scope.quotasCollectedAt, scope.quotaRevision]);
 
   const changingScope = result?.key !== key;
-  return { insights: result?.insights, error: changingScope ? null : result?.error, changingScope };
+  // One request serves both panels. Only mark the controls whose selection changed.
+  const previous = result?.facets;
+  return {
+    insights: result?.insights, error: changingScope ? null : result?.error, changingScope,
+    updatingPolicy: previous?.policy !== facets.policy,
+    updatingFindings: previous?.finding !== facets.finding || previous?.findingPage !== facets.findingPage,
+  };
 }

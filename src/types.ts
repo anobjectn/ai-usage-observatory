@@ -109,7 +109,7 @@ export type EfficiencyPattern = {
     checkpoint: boolean;
   } | null;
   cost: {
-    direct: number; writes: number; hasWrites: boolean;
+    direct: number; writes: number; hasWrites: boolean; exampleId: string;
     median: number; baseline: number; peers: number;
   } | null;
 };

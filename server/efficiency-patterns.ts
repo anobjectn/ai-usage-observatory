@@ -159,7 +159,10 @@ function costEvidence(rows: Row[], peers: PeerStats | undefined) {
   const amount = (row: Row) => row.price!.direct + row.price!.writes;
   const trimmed = costMix(rows.toSorted((a, b) => amount(b) - amount(a) || recent(a, b)).slice(1));
   if (!trimmed || !meetsShare(trimmed.median - peers.baseline, 0.1)) return null;
-  return { ...mix, ...peers, hasWrites: peers.hasWrites || rows.some(row => row.session.cacheCreationTokens > 0) };
+  const distance = (row: Row) => Math.abs(row.price!.share - mix.median);
+  const representative = rows.reduce((best, row) =>
+    (distance(row) - distance(best) || recent(row, best)) < 0 ? row : best);
+  return { ...mix, ...peers, exampleId: representative.session.sessionId, hasWrites: peers.hasWrites || rows.some(row => row.session.cacheCreationTokens > 0) };
 }
 
 const tally = () => ({ sessions: 0, tokens: 0, recordedCost: 0 });
@@ -249,5 +252,15 @@ export function efficiencyPatterns(sessions: Source[], prices: Prices, events: R
     }
     if (cost) patterns[patterns.length - 1] = cost;
   }
-  return { coverage, count: candidates.length, patterns };
+  // The six displayed cards can include different directories with the same Projects
+  // label. Use the short distinguishing prefix from the opaque ID, never a path.
+  const displayed = patterns.map(pattern => {
+    const others = patterns.filter(other => other !== pattern && other.project === pattern.project &&
+      other.provider === pattern.provider && other.family === pattern.family);
+    if (!others.length) return pattern;
+    let length = 4;
+    while (length < pattern.id.length && others.some(other => other.id.startsWith(pattern.id.slice(0, length)))) length++;
+    return { ...pattern, project: `${pattern.project} · Folder ${pattern.id.slice(0, length)}` };
+  });
+  return { coverage, count: candidates.length, patterns: displayed };
 }

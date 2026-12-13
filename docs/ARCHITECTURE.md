@@ -294,12 +294,15 @@ sessions before existing metrics are computed.
 `efficiency.recurring` contains coverage, a candidate count and up to six comparisons.
 Group whole sessions by normalized working directory, provider and one interactive model
 family after the global, session type and effort filters. Keep same-name directories separate. Exclude every directory
-with the same Projects key from cost peers. Links use an opaque group hash. Session dates follow
+with the same Projects key from cost peers. Links use an opaque group hash. Where two cards
+would have the same heading, a short prefix of that hash distinguishes their folders.
+Cost-only cards link to a session nearest the median input cost share. Session dates follow
 the reporting time zone and last activity, falling back to the recorded period. Composition uses
 all four token buckets regardless of the cache display toggle.
 
-- At least eight sessions on two dates establish a median. High input means uncached input plus
-  cache writes reaches both 50K and twice that median in three sessions on two dates.
+- At least eight sessions on two dates establish a median. The median must be above zero.
+  At least three sessions across two dates must each reach both 50K input tokens and twice
+  that median, counting uncached input and recorded cache writes.
   Select an actual session nearest the median on each side. Only suggest a checkpoint if the
   input test survives dropping the largest session (at least nine sessions to start),
   each side has at least three members,
@@ -312,7 +315,9 @@ all four token buckets regardless of the cache display toggle.
   prices throughout both groups. Total input must
   account for at most 25% of tokens and at least half the API-equivalent cost. At least half of
   sessions must reach that cost share across two dates. Compare median session shares against
-  at least eight peers over two dates. Require a ten percentage point gap and repeat the test
+  at least eight peers over two dates. Smaller directories can contribute to the pooled
+  baseline even when they lack enough sessions for a separate comparison.
+  Require a ten percentage point gap and repeat the test
   after removing the largest input cost. These thresholds select examples for inspection.
 - Session findings now report high cached reads per output token, mixed model families and
   cache writes at least as high as reads. Retired IDs reset to all rules on page one. The

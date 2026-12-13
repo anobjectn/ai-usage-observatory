@@ -5,6 +5,7 @@ import { familyOf } from "../../model-family";
 import { compactTokens, type DataFacets, type Insights, percent, providerColor, providerLabel, sessionHref, shortDate } from "./insights";
 
 export function EfficiencyFindings({
+  updating,
   insights,
   facets,
   onChange,
@@ -12,6 +13,7 @@ export function EfficiencyFindings({
   effortBySession,
   aside,
 }: {
+  updating: boolean;
   insights: Insights;
   facets: DataFacets;
   onChange: (next: Partial<DataFacets>) => void;
@@ -73,8 +75,9 @@ export function EfficiencyFindings({
         </div>
       )}
 
+      {updating && <p className="data-updating" role="status">Updating session findings…</p>}
       <div className={aside ? "findings-split" : undefined}>
-        <div className="findings-split__list">
+        <div className="findings-split__list" aria-busy={updating}>
       {groups.length === 0 ? (
         <p className="data-empty">
           No session in this view matches {active ? `the ${active.label.toLowerCase()} rule` : "a review rule"}. Widen

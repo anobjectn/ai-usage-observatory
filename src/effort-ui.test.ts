@@ -253,6 +253,7 @@ describe("Antigravity effort on the allowance card and the board", () => {
   test("the Antigravity card's effort pie counts Gemini model rows", async () => {
     const { AllowanceProfiles } = await import("./views/data/profiles");
     const markup = renderToStaticMarkup(createElement(AllowanceProfiles, {
+      updating: false,
       profiles: [{ id: "allowance-capture-antigravity", policy: "capture", score: null, band: null, confidence: "low", explanation: "", rubricVersion: "1", components: [] }],
       modelEffort: { group: "model", rows: [{ key: "gemini-4-neon", label: "gemini-4-neon", summary }], total: summary, status },
       policy: "capture",

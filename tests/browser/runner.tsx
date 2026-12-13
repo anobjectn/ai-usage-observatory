@@ -1357,7 +1357,23 @@ await test("efficiency signal opens a focused comparison and preserves filters",
     click(".pattern-examples > div:nth-child(2) summary");
     await waitFor(() => document.querySelector(".pattern-examples")?.textContent?.includes("No reliable movement") === true, "Missing quota fallback");
     const open = document.querySelector(".pattern-examples details[open]");
-    click(".finding-pagination button:last-child");
+    const checkRefresh = async (control: string, panel: string) => {
+      holdFilter = new Promise(resolve => { releaseFilter = resolve; });
+      click(control);
+      try {
+        await waitFor(() => document.querySelector(panel)?.getAttribute("aria-busy") === "true", "No refresh cue for " + panel);
+        assert(Boolean(document.querySelector(".data-updating[role=status]")), "Missing refresh message");
+        assert(comparison.isConnected && open?.isConnected, "Refresh unmounted the comparison");
+      } finally {
+        releaseFilter();
+        holdFilter = undefined;
+      }
+      await waitFor(() => document.querySelector(panel)?.getAttribute("aria-busy") === "false", "Refresh did not finish");
+    };
+    await checkRefresh('.allowance-policy button[aria-pressed="false"]', ".profile-grid");
+    await checkRefresh(".rule-chips button:not(.active):enabled", ".findings-split__list");
+    await checkRefresh(".rule-chips button:first-child", ".findings-split__list");
+    await checkRefresh(".finding-pagination button:last-child", ".findings-split__list");
     await waitFor(() => document.querySelector(".finding-pagination small")?.textContent?.includes("page 2") === true, "Paging did not finish");
     assert(comparison.isConnected && open?.isConnected, "Paging remounted the comparison and lost open quota details");
     click(".pattern-actions a");
@@ -1380,18 +1396,24 @@ await test("efficiency signal opens a focused comparison and preserves filters",
     assert(Boolean(document.querySelector(".pattern")), "The high-effort comparison was lost");
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     assert(document.activeElement === selector(), "Comparison took focus away from the effort control");
-    await state("disable-effort");
-    click('.data-facets [aria-label="Session type"] button:nth-child(2)');
+    failStatus = false;
+    const indexToggle = ".effort-index-actions button:first-child";
+    click(indexToggle);
     await waitFor(() => Boolean(document.querySelector("#patterns button")) && selector().disabled, "Disabled index left an active effort filter");
     assert(selector().value === "value:high", "Disabled effort lost its active selection");
     assert(!document.querySelector(".pattern"), "Unfiltered evidence appeared under the selected effort");
+    assert(document.querySelector(indexToggle)?.textContent?.includes("Enable indexing"), "Index toggle disappeared");
+    click(indexToggle);
+    await waitFor(() => !selector().disabled && Boolean(document.querySelector(".pattern")), "Could not re-enable indexing with an effort selected");
+    assert(selector().value === "value:high", "Re-enabling indexing cleared the selection");
+    click(indexToggle);
+    await waitFor(() => Boolean(document.querySelector("#patterns button")) && selector().disabled, "Could not disable indexing again");
     click("#patterns button");
     await waitFor(() => selector().value === "all" && Boolean(document.querySelector(".pattern")), "Clearing effort did not restore comparisons");
     history.replaceState({}, "", "?view=sources&range=3" + target);
     window.dispatchEvent(new PopStateEvent("popstate"));
     await waitFor(() => Boolean(document.querySelector(".patterns [role=status]")), "Stale pattern did not fall back");
     assert(!document.querySelector(".pattern"), "Old evidence survived a range change");
-    failStatus = false;
     history.replaceState({}, "", "?range=7");
     window.dispatchEvent(new PopStateEvent("popstate"));
     await waitFor(() => inspectionOnly && Boolean(document.querySelector(".recent-panel")), "No inspection-only response on Overview");

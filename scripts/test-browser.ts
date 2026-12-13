@@ -103,7 +103,6 @@ const api = Bun.serve({
       if (path === "/__browser-test/state") {
         const { state } = await request.json() as { state: string };
         if (state === "efficiency") seedComparison();
-        if (state === "disable-effort") setEffortEnabled(false);
         offline = state === "offline";
         snapshot.refresh = { inProgress: false, stale: state === "stale", lastError: state === "stale" ? "Fixture collection failed" : null };
         return Response.json({ ok: true });

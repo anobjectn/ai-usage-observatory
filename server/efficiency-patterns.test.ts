@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { patternTitle } from "../src/views/data/pattern-copy";
+import { patternScope, patternTitle } from "../src/views/data/pattern-copy";
 import { RecurringPatterns } from "../src/views/data/recurring";
 import { dashboardFixture } from "../tests/fixtures/dashboard";
 import { efficiencyPatterns } from "./efficiency-patterns";
@@ -186,6 +186,40 @@ describe("input cost share", () => {
     expect(report([...target, ...same, ...peers.map(row => ({ ...row, day: "2026-07-01" }))]).count).toBe(0);
   });
 
+  const render = (result: ReturnType<typeof report>) => renderToStaticMarkup(createElement(RecurringPatterns, {
+    report: result, data, target: null, onOpenSession: () => {}, onRated: () => {},
+  }));
+
+  test("same-name folders have distinct private labels and example links to the correct sessions", () => {
+    const second = group("second", 0, 10, 45_000).map(row => ({ ...row, cwd: "/other/target" }));
+    const rows = [...target, ...second, ...peers];
+    const result = report(rows);
+    const labels = result.patterns.map(patternScope);
+    expect(new Set(labels).size).toBe(2);
+    expect(report(rows.toReversed()).patterns.map(patternScope)).toEqual(labels);
+    const html = render(result);
+    expect(html).not.toContain("/other/");
+    expect(html).not.toContain("/private/");
+    for (const [i, pattern] of result.patterns.entries()) {
+      expect(html).toContain(labels[i]);
+      expect(pattern.input).toBeNull();
+      const id = pattern.cost!.exampleId;
+      expect((i === 0 ? target : second).some(row => row.sessionId === id)).toBe(true);
+      expect(html).toContain("session=" + id);
+    }
+  });
+
+  test("coverage distinguishes target groups from pooled peers and explains the positive median", () => {
+    const result = report([...target, ...group("a", 0, 4, 10_000), ...group("b", 0, 4, 10_000)]);
+    expect(result.coverage.small.sessions).toBe(8);
+    expect(result.patterns[0].cost?.peers).toBe(8);
+    const html = render(result);
+    expect(html).toContain("10 sessions in 1 group<");
+    expect(html).not.toContain("1 groups");
+    expect(html).toContain("Even small groups can contribute");
+    expect(html).toContain("group median is above zero");
+  });
+
   test("cost copy includes Antigravity writes recorded on either side of the comparison", () => {
     const model = "gemini-4-neon";
     for (const targetWrites of [true, false]) {
@@ -197,9 +231,7 @@ describe("input cost share", () => {
           modelBreakdowns: [{ ...row.modelBreakdowns[0], ...buckets, modelName: model }] };
       });
       const report = efficiencyPatterns(rows, { ...prices, rateCard: { ...prices.rateCard, models: { [model]: rate } } }, events);
-      const html = renderToStaticMarkup(createElement(RecurringPatterns, {
-        report, data, target: null, onOpenSession: () => {}, onRated: () => {},
-      }));
+      const html = render(report);
       expect(html).toContain("Uncached input and recorded cache writes accounted");
       expect(html).toContain(targetWrites ? "cache writes $5.00" : "cache writes $0.00");
     }

@@ -11,6 +11,16 @@ type Actions = {
   onRated: () => void;
 };
 
+function SessionLink({ id, onOpenSession, label }: Pick<Actions, "onOpenSession"> & { id: string; label: string }) {
+  return (
+    <a className="text-link" href={sessionHref(id)} onClick={event => {
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      onOpenSession(id);
+    }}>{label}</a>
+  );
+}
+
 function Examples({ input, sessions, collectedAt, onOpenSession, onRated }: Actions & {
   input: NonNullable<EfficiencyPattern["input"]>;
   sessions: Map<string, Session>;
@@ -35,11 +45,7 @@ function Examples({ input, sessions, collectedAt, onOpenSession, onRated }: Acti
             <p>{compactTokens.format(example.input)} input · {compactTokens.format(example.output)} output
               {example.events !== null && <> · {example.events} events</>}</p>
             <div className="pattern-actions">
-              <a className="text-link" href={sessionHref(example.id)} onClick={event => {
-                if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-                event.preventDefault();
-                onOpenSession(example.id);
-              }}>Open session</a>
+              <SessionLink id={example.id} label="Open session" onOpenSession={onOpenSession} />
               {session && <SessionVerdictControl sessionId={example.id} verdict={session.annotation.verdict} onChange={onRated} />}
             </div>
             {session && <details onToggle={event => { if (event.currentTarget.open) request([example.id]); }}>
@@ -58,23 +64,28 @@ function Examples({ input, sessions, collectedAt, onOpenSession, onRated }: Acti
 
 function Coverage({ report }: { report: PatternReport }) {
   const c = report.coverage;
+  const groupCount = `${c.groups} ${c.groups === 1 ? "group" : "groups"}`;
   const rows = [
-    ["Included", c.eligible], ["Too few sessions or dates", c.small], ["Multiple model families", c.mixed],
+    ["Eligible for a separate comparison", c.eligible],
+    ["Too few sessions or dates for a separate comparison", c.small],
+    ["Multiple model families", c.mixed],
     ["Automated, synthetic or unknown model", c.nonInteractive], ["Missing date, directory or traffic", c.missing],
   ] as const;
   const total = rows.reduce((sum, [, row]) => sum + row.tokens, 0);
   return (
     <details>
-      <summary>How we calculated this · {c.eligible.sessions} sessions in {c.groups} groups</summary>
+      <summary>How we calculated this · {c.eligible.sessions} sessions in {groupCount}</summary>
       <p>Each group uses one working directory, provider and model family. Projects may combine
         several directories. We need eight sessions across two reporting dates, usually the dates
         of last activity. Token shares include cache reads, even when hidden.</p>
-      <ul>{rows.map(([label, row]) => <li key={label}>{label} · {row.sessions} sessions · {percent(total ? row.tokens / total : null, 1)} of tokens</li>)}</ul>
-      <p>{c.pricedGroups} of {c.groups} groups had complete cost breakdowns
+      <ul>{rows.map(([label, row]) => <li key={label}>{label} · {row.sessions} {row.sessions === 1 ? "session" : "sessions"} · {percent(total ? row.tokens / total : null, 1)} of tokens</li>)}</ul>
+      <p>{c.pricedGroups} of {groupCount} had complete cost breakdowns
         {c.eligible.recordedCost > 0 && <> covering {percent(c.reconciled.recordedCost / c.eligible.recordedCost)} of recorded cost across eligible groups</>}.
-        {" "}Missing prices are unknown. A comparison also needs eight fully priced sessions on two dates
-        in other projects with this provider and model family.</p>
-      <p>High input means at least 50K tokens and twice the group median in three sessions across two dates.
+        {" "}For the cost baseline, we pool sessions from other projects
+        with the same provider and model family. Even small groups can contribute. We need at least
+        eight sessions across two dates and complete pricing for the entire pool.</p>
+      <p>We look for high input only when the group median is above zero. At least three sessions
+        across two dates must each reach 50K input tokens and twice the group median.
         Examples are nearest the median in each set. Input counts uncached input and any recorded cache
         writes, including rewrites. Tools and system context can contribute.</p>
       <p>A checkpoint suggestion requires at least nine sessions and at least twice as many events at the median with no increase
@@ -124,6 +135,8 @@ export function RecurringPatterns({ report, data, onOpenSession, onRated, onWide
             {" "}These are estimated pay-as-you-go amounts. Your bill and quota may differ.
             Less output or fewer cached reads can increase this share.
           </p>}
+          {!pattern.input && pattern.cost && <SessionLink id={pattern.cost.exampleId}
+            label="Open an example session from this folder" onOpenSession={onOpenSession} />}
           {pattern.input && <Examples input={pattern.input} sessions={sessions} collectedAt={data.collectedAt}
             onOpenSession={onOpenSession} onRated={onRated} />}
         </article>
