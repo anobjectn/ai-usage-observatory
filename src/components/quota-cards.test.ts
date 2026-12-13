@@ -281,3 +281,36 @@ test("expired quota details distinguish fractional last readings from empty and 
     expect(html).toContain("Last reading · " + label + " left");
   }
 });
+
+for (const provider of ["codex", "anthropic"] as const) {
+  test(`${provider} keeps last-good balances separate from refresh errors`, () => {
+    const render = (fiveHour: number, weekly: number, expired: boolean) => {
+      const now = Date.now();
+      const resetsAt = now + (expired ? -1 : 1) * 3_600_000;
+      const quotas: DashboardData["quotas"] = {
+        available: true, collectedAt: new Date(now).toISOString(),
+        usage: { generatedAt: now, providers: [{
+          provider, source: "test", status: "stale", servingLastGood: true, error: "token expired",
+          snapshot: {
+            kind: "window",
+            fiveHour: { usedPercent: fiveHour, resetsAt },
+            weekly: { usedPercent: weekly, resetsAt },
+          },
+        }] },
+      };
+      const html = renderToStaticMarkup(createElement(QuotaDials, { quotas, timeZone: "UTC" }));
+      expect(html).toContain("Reported: token expired");
+      expect(html.match(/token expired/g)).toHaveLength(1);
+      return html;
+    };
+    const fractional = render(99.9, 0.1, true);
+    expect(fractional).toContain("Last reading · &lt;1% left");
+    expect(fractional).toContain("Last reading · &gt;99% left");
+    const exact = render(100, 0, true);
+    expect(exact).toContain("Last reading · 0% left");
+    expect(exact).toContain("Last reading · 100% left");
+    const unexpired = render(42, 18, false);
+    expect(unexpired).toContain("42% used");
+    expect(unexpired).toContain("18% used");
+  });
+}
