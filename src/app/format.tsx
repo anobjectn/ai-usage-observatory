@@ -17,6 +17,13 @@ export const formatTokensShort = (value: number) =>
 /** Keep exact totals readable at a glance without repeating small counts. */
 export const tokenCountSuffix = (value: number) => value >= 1000 ? ` (${formatTokensShort(value)})` : "";
 
+/** Reserve 0% and 100% for an exhausted or completely unused allowance. */
+export function remainingLabel(left: number) {
+  if (left > 0 && left < 1) return "<1%";
+  if (left > 99 && left < 100) return ">99%";
+  return left.toFixed(0) + "%";
+}
+
 export const formatMoney = (value: number) =>
   `$${value.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 

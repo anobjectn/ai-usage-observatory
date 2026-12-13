@@ -1,7 +1,7 @@
 import { TimelinePlot, QuotaEvents, scaleStep, markerTime, color, tint, type PlotGeometry } from "./timeline-plot";
 import { useState, type CSSProperties, type ReactNode } from "react";
 import { CalendarDays, Clock3 } from "lucide-react";
-import { formatCompact, formatMoney, formatTokensShort, providerSeries } from "../app/format";
+import { formatCompact, formatMoney, formatTokensShort, providerSeries, remainingLabel } from "../app/format";
 import { savedHeadroomLines, saveHeadroomLines, type HeadroomLineKey } from "../app/preferences";
 import type { ActivityProvider } from "../provider";
 import type { DailyHeadroom, HeadroomProvider } from "../quota-headroom";
@@ -34,7 +34,7 @@ const lineKeys: Record<Window, Record<HeadroomProvider, HeadroomLineKey>> = {
 const pointKey = (row: GraphPoint) => row.period ?? row.hour!;
 const amount = (row: GraphPoint, key: ActivityProvider, cost: boolean) =>
   cost ? row.costs?.[key] ?? 0 : row[key];
-const percent = (value: number | null | undefined) => value == null ? "—" : `${Math.round(value)}%`;
+const percent = (value: number | null | undefined) => value == null ? "—" : remainingLabel(value);
 const headroom = (row: GraphPoint, key: ActivityProvider, window: Window) =>
   key === "warp" ? null : row[window]?.[key] ?? null;
 
@@ -56,6 +56,8 @@ type PlotProps = {
  * zero in its panel, and agent panels always use the same numeric scale. */
 function Plot({ rows, providers, lines, markers, layout, cost, active, pinned, onInspect, onSelect }: PlotProps) {
   const agents = layout === "agents";
+  // Quota-only providers keep their lines and legend without shifting usage bars.
+  const barProviders = providers.filter(({ key }) => rows.some(row => amount(row, key, cost) > 0));
   const separate = layout === "separate" && lines.length > 0;
   const height = agents ? 112 : separate ? 158 : 249;
   const gap = 52;
@@ -101,8 +103,8 @@ function Plot({ rows, providers, lines, markers, layout, cost, active, pinned, o
       <>
         {(agents ? providers : [null]).map((provider, panel) => {
           const y = top + (height + gap) * panel;
-          const series = provider ? [provider] : providers;
-          const barWidth = Math.min(provider ? 19 : 26, step * 0.72 / series.length);
+          const series = provider ? [provider] : barProviders;
+          const barWidth = Math.min(provider ? 19 : 26, step * 0.72 / Math.max(1, series.length));
           const canDraw = lines.some((line) => !provider || provider.key === line.key);
           return (
             <g key={provider?.key ?? "usage"} data-panel={provider?.key ?? "usage"}>
@@ -136,7 +138,7 @@ function Plot({ rows, providers, lines, markers, layout, cost, active, pinned, o
     <TimelinePlot rows={rows} markers={markers} active={active} pinned={pinned}
       onInspect={onInspect} onSelect={onSelect} plotHeight={plotHeight}
       ariaLabel={rows[0].hour != null ? "Inspect activity by hour" : "Inspect activity by day"}
-      minStep={agents ? 5 : 2 * providers.length + 2} right={!separate && lines.length ? 48 : 28}
+      minStep={agents ? 5 : 2 * barProviders.length + 2} right={!separate && lines.length ? 48 : 28}
       labelSpace={agents ? 82 : 62}>
       {draw}
     </TimelinePlot>
@@ -147,6 +149,7 @@ function Reading({ rows, index, providers, cost }: {
   rows: GraphPoint[]; index: number; providers: Provider[]; cost: boolean;
 }) {
   const selected = rows[index];
+  const hourly = rows[0].hour != null;
   const scope = selected ? [selected] : rows;
   const format = cost ? formatMoney : formatTokensShort;
   const totals = providers.map((p) => scope.reduce((sum, row) => sum + amount(row, p.key, cost), 0));
@@ -163,8 +166,8 @@ function Reading({ rows, index, providers, cost }: {
           <div key={key}>
             <span><i style={{ background: color(key) }} />{label}<b>{format(totals[i])}</b></span>
             {key === "warp" ? <small>Monthly plan</small> : (
-              <small>{selected ? "Week at close" : "Last weekly"} {percent(weekly && headroom(weekly, key, "headroom"))}
-                {"　·　"}5h low {percent(lows.length ? Math.min(...lows) : null)}</small>
+              <small>{selected ? (hourly ? "Week at hour’s end" : "Week at close") : "Last weekly"} {percent(weekly && headroom(weekly, key, "headroom"))}
+                {"　·　"}{hourly && selected ? "5h hourly low" : "5h low"} {percent(lows.length ? Math.min(...lows) : null)}</small>
             )}
           </div>
         );
@@ -227,7 +230,7 @@ export function ActivityGraph({
         <Segmented label="Chart style" value={layout} onChange={(v) => setLayout(v as Layout)}
           options={[{ value: "separate", label: "Separate" }, { value: "overlay", label: "Overlay" }, { value: "agents", label: "By agent" }]} />
       </div>
-      {hourlyDate && <p className="caption">Sessions are grouped by their last activity hour and may differ from daily usage. Headroom dots show the times of the daily readings.</p>}
+      {hourlyDate && <p className="caption">Sessions are grouped by their last activity hour and may differ from daily usage. Each hour shows the last weekly reading and the lowest 5-hour balance recorded in that hour.</p>}
       <div className="activity-legend">
         {providers.map(({ key, label }) => (
           <span key={key}><i style={{ background: color(key) }} />{label}
@@ -243,7 +246,9 @@ export function ActivityGraph({
               <button key={win} type="button" data-window={win}
                 aria-pressed={all || (keys.some((id) => shown.includes(id)) ? "mixed" : false)}
                 onClick={() => toggle(keys, !all)}>
-                <i />{win === "headroom" ? "Week at day’s end" : "5h daily low"}
+                <i />{win === "headroom"
+                  ? (hourlyDate ? "Week at hour’s end" : "Week at day’s end")
+                  : (hourlyDate ? "5h hourly low" : "5h daily low")}
               </button>
             );
           })}

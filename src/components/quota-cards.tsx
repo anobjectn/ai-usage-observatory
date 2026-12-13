@@ -20,6 +20,7 @@ import { type QuotaNotice } from "../quota-notice";
 import type { DashboardData, QuotaReach, QuotaProvider } from "../types";
 import { ChartTooltipContext } from "./chart-pins";
 import {
+  remainingLabel,
   formatDuration,
   formatDate,
   formatWarpCredits,
@@ -444,12 +445,6 @@ function expiryStage(ms: number): ExpiryStage {
 function glanceLeft(bucket: QuotaBucket): number | null {
   if (bucket.usedPercent === null || (bucket.state !== "ok" && bucket.state !== "stale")) return null;
   return Math.max(0, Math.min(100, 100 - bucket.usedPercent));
-}
-
-function remainingLabel(left: number) {
-  if (left > 0 && left < 1) return "<1%";
-  if (left > 99 && left < 100) return ">99%";
-  return left.toFixed(0) + "%";
 }
 
 function arcPoint(angle: number) {

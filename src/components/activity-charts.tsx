@@ -53,6 +53,7 @@ import {
 } from "../app/preferences";
 import {
   formatMoney,
+  remainingLabel,
   tokenCountSuffix,
   formatCompact,
   providerSeries,
@@ -839,7 +840,7 @@ function TooltipHeadroom({ label, values }: { label: string; values: DailyHeadro
     <p className="tooltip-headroom">
       {label}
       {shown.map((provider) => (
-        <b key={provider}> · {markerProviderNames[provider]} {Math.round(values[provider]!)}%</b>
+        <b key={provider}> · {markerProviderNames[provider]} {remainingLabel(values[provider]!)}</b>
       ))}
     </p>
   );
@@ -871,8 +872,8 @@ function ActivityDayCard({ row, seriesKeys }: {
         <b>{formatCompact(providerTotal)}</b>
         <b>{formatMoney(providers.reduce((sum, p) => sum + p.cost, 0))}</b>
       </div>
-      <TooltipHeadroom label="Weekly headroom at day's end" values={row?.headroom} />
-      <TooltipHeadroom label="Lowest 5-hour headroom" values={row?.fiveHourHeadroom} />
+      <TooltipHeadroom label={row.hour != null ? "Weekly headroom at hour’s end" : "Weekly headroom at day’s end"} values={row?.headroom} />
+      <TooltipHeadroom label={row.hour != null ? "Lowest 5-hour headroom this hour" : "Lowest 5-hour headroom"} values={row?.fiveHourHeadroom} />
       {providers.map((provider) => {
         const models = tooltipModels(row, provider.key);
         const visibleModels = models.slice(0, 3);
