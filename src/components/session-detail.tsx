@@ -652,7 +652,7 @@ export function SessionQuotaContextPanel({
         </span>
         <span>
           {sameProvider > 0
-            ? `Up to ${context.concurrency.maxOtherSameProviderSessions} other local ${providerLabel} ${context.concurrency.maxOtherSameProviderSessions === 1 ? "session" : "sessions"} overlapped`
+            ? `${sameProvider} other local ${providerLabel} ${sameProvider === 1 ? "session" : "sessions"} overlapped (up to ${context.concurrency.maxOtherSameProviderSessions} at once)`
             : `No other local ${providerLabel} session overlap detected`}
         </span>
       </div>
@@ -683,7 +683,9 @@ export function SessionQuotaContextPanel({
                 </a>{" "}<small>({sessionProviderLabels[other.provider]}, {overlapDurationLabel(other.overlapMs)})</small>
               </span>
             ))}. No causal split is available, so do not add the same account movement across these sessions.
-          </>) : "No local session overlap was recorded. Web, mobile, cloud, another machine, and other local processes remain unknown."}
+          </>) : sameProvider || context.concurrency.distinctOtherProviderSessions
+            ? "Individual overlap links are unavailable."
+            : "No local session overlap was recorded. Web, mobile, cloud, another machine, and other local processes remain unknown."}
         </p>
       </div>
       <details>

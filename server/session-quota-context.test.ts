@@ -5,6 +5,9 @@ import { join } from "node:path";
 import { calculateSessionQuotaContext, getSessionQuotaContext, windowsForModels, type ContextPolicyInput } from "./session-quota-context";
 import { collectAntigravity, resetAntigravityCache } from "./antigravity";
 import { appendConversation, writeConversation } from "./antigravity-fixture";
+import { db } from "./store";
+import { setEffortEnabled } from "./effort-store";
+import { getEpisodesOverlapping } from "./session-evidence";
 import { testAntigravityDirectory } from "./test-setup";
 import type { QuotaObservation } from "../src/types";
 
@@ -38,6 +41,25 @@ function windowPoint(observedAt: number, usedPercent: number, cycleId = "reset:3
 }
 
 describe("session quota policy", () => {
+  test("disabled transcript evidence stays out of examples and overlap with independent providers", async () => {
+    db.run("SAVEPOINT private_quota");
+    try {
+      db.run(`INSERT INTO session_evidence_meta (session_id, provider, source_mtime, updated_at)
+        VALUES ('held', 'codex', 1, 'now')`);
+      db.run(`INSERT INTO session_activity_events VALUES ('held', 'codex', 123), ('local', 'antigravity', 123)`);
+      const overlaps = () => getEpisodesOverlapping(123, 123).map(row => row.sessionId);
+      setEffortEnabled(false);
+      expect(overlaps()).not.toContain("held");
+      expect(overlaps()).toContain("local");
+      expect(await getSessionQuotaContext("held")).toMatchObject({ sourceState: "disabled", resources: [] });
+      setEffortEnabled(true);
+      expect(overlaps()).toContain("held");
+    } finally {
+      db.run("ROLLBACK TO private_quota");
+      db.run("RELEASE private_quota");
+    }
+  });
+
   test("reports account movement with bracket coverage and non-additive semantics", () => {
     const result = calculateSessionQuotaContext(input({
       points: [windowPoint(9 * 60_000, 51), windowPoint(21 * 60_000, 100)],

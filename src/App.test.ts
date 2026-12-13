@@ -808,7 +808,8 @@ test("session quota context uses account-level, non-additive language", () => {
   // The header states the session's own change per cycle; the range moves to the tooltip.
   expect(text).toContain("QUOTA IMPACT −49.3% 5h");
   expect(html).toContain("Closing reading: 0.3% (5h) remaining.");
-  expect(html).toContain("Up to 2 other local Codex sessions overlapped");
+  expect(html).toContain("2 other local Codex sessions overlapped (up to 2 at once)");
+  expect(html).not.toContain("No local session overlap was recorded");
   expect(html).toContain("account or seat-level observations");
   expect(html).toContain("never additive");
   expect(html).toContain("the window reset, then fell from 100% to 75%");
