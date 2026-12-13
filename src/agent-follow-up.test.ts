@@ -56,13 +56,14 @@ describe("investigation prompts", () => {
   const group: FindingGroup = {
     provider: "antigravity", agent: "antigravity", model: "gemini-example", sessionId: "example",
     tokens: { inputTokens: 100, outputTokens: 1_000, cacheCreationTokens: 65_000, cacheReadTokens: 15_000 },
-    date: "2026-07-05T16:00:00Z", project: "/private/project", findings: [finding], cost: 2, processed: 110000,
+    date: "2026-07-05T16:00:00Z", reportingDay: "2026-07-05", project: "/private/project", findings: [finding], cost: 2, processed: 110000,
   };
 
   test("one session, exact dates, no page secrets or project names", () => {
     const text = investigationPrompt({ group, finding }, page);
     expect(text).toContain("Antigravity · Dominant model gemini-example");
-    expect(text).toContain("Last activity 2026-07-05");
+    expect(text).toContain("Last activity 2026-07-05T16:00:00.000Z");
+    expect(text).not.toContain("Reporting date");
     expect(text).toContain("Cache writes 65K");
     expect(text).toContain("Uncached input 100");
     expect(text).not.toMatch(/secret|private|password|good|unused/);
@@ -74,6 +75,11 @@ describe("investigation prompts", () => {
     expect(url.searchParams.get("from")).toBe("2026-07-01");
     expect(url.searchParams.get("cache")).toBe("0");
     expect(url.hash).toBe("");
+  });
+
+  test("no date label appears if neither activity nor a reporting day is available", () => {
+    const text = investigationPrompt({ group: { ...group, date: null, reportingDay: null }, finding }, page);
+    expect(text).not.toMatch(/Last activity|Reporting date|Invalid Date/);
   });
 
   test("copied links keep a safe provider union or omit the entire filter", () => {
@@ -93,6 +99,7 @@ describe("investigation prompts", () => {
     expect(copy(...providers)).toEqual(providers);
     expect(copy("agent:codex", "antigravity:gemini-example")).toEqual([]);
     expect(copy("agent:antigravity", "model:private")).toEqual([]);
+    expect(copy("agent:antigravity", "agent:unknown")).toEqual([]);
     expect(copy("agent:codex")).toEqual([]);
     expect(copy("model:private")).toEqual([]);
   });

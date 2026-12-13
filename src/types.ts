@@ -107,7 +107,8 @@ export type FindingDetail = {
 
 export type FindingGroup = {
   sessionId: string; provider: "anthropic" | "codex" | "antigravity"; agent: string;
-  date: string | null; project: string; model: string; cost: number; processed: number;
+  date: string | null; reportingDay: string | null;
+  project: string; model: string; cost: number; processed: number;
   // Keep the counts with the finding even if a newer dashboard arrives first.
   tokens: Pick<Session, "inputTokens" | "outputTokens" | "cacheReadTokens" | "cacheCreationTokens">;
   findings: FindingDetail[];

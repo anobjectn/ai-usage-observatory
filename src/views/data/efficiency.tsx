@@ -101,7 +101,9 @@ export function EfficiencyFindings({
                 <span className="finding__meta">
                   <i style={{ background: providerColor(group.provider) }} />
                   <span className="finding__where">{providerLabel(group.provider)} · {group.project} ·</span>
-                  {group.date ? <time dateTime={group.date}>{shortDate(group.date)}</time> : <span>{shortDate(group.date)}</span>}
+                  {group.date ? <time dateTime={group.date}>{shortDate(group.date)}</time>
+                    : group.reportingDay ? <time dateTime={group.reportingDay}>{group.reportingDay}</time>
+                    : <span>{shortDate(null)}</span>}
                 </span>
                 <span className="finding-group__totals">
                   {compactTokens.format(group.processed)} tokens

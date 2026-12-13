@@ -276,7 +276,8 @@ function buildFindings(rows: InsightSession[]): EfficiencyFinding[] {
     const typical = median(ratios);
     for (const row of cohort) {
       const shared = {
-        sessionId: row.sessionId, provider: row.provider, agent: row.agent, date: row.date, project: row.project,
+        sessionId: row.sessionId, provider: row.provider, agent: row.agent,
+        date: row.date, reportingDay: row.day, project: row.project,
         model: row.dominantModel, cost: row.totalCost, processed: row.processed, severity: "notice" as const,
         tokens: {
           inputTokens: row.inputTokens, outputTokens: row.outputTokens,
@@ -336,6 +337,7 @@ export function groupFindings(findings: EfficiencyFinding[]): EfficiencyFindingG
       provider: finding.provider,
       agent: finding.agent,
       date: finding.date,
+      reportingDay: finding.reportingDay,
       project: finding.project,
       model: finding.model,
       cost: finding.cost,

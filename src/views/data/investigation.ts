@@ -81,22 +81,22 @@ export function investigationPrompt(evidence: Investigation, page: URL) {
   } else {
     const { group, finding } = evidence;
     const { tokens } = group;
-    const date = group.date && Number.isFinite(Date.parse(group.date)) ? new Date(group.date).toISOString() : null;
+    const dateLabel = group.date && Number.isFinite(Date.parse(group.date))
+      ? `Last activity ${new Date(group.date).toISOString()}`
+      : group.reportingDay && `Reporting date ${group.reportingDay}`;
     lines.push(finding.ruleId === "model-switch"
       ? "Multiple model families. Check what each model contributed. Identify any repeated work. Token shares do not show the order of use."
       : finding.ruleId === "cold-cache"
         ? "Cache writes met or exceeded reads. Check which parts of the requests stayed the same. Reuse outside this session is unknown."
         : "High cache reads per output token. Check whether the task changed. Which earlier decisions or constraints did the later work still need?",
-      [providerLabel(group.provider), `Dominant model ${modelLabel(group.model)}`, date && `Last activity ${date}`].filter(Boolean).join(" · "),
+      [providerLabel(group.provider), `Dominant model ${modelLabel(group.model)}`, dateLabel].filter(Boolean).join(" · "),
       finding.metrics.map(metric => `${modelLabel(metric.label)} ${metric.value}`).join(" · "));
     if (finding.cacheReadComparison) {
       const { perOutput, groupMedian } = finding.cacheReadComparison;
       lines.push(`Cache reads per output token · This session ${ratio.format(perOutput)} · Group median ${ratio.format(groupMedian)}`);
     }
-    if (tokens) {
-      lines.push(`Token counts · Uncached input ${number.format(tokens.inputTokens)} · Output ${number.format(tokens.outputTokens)} · Cache reads ${number.format(tokens.cacheReadTokens)}` +
-        (tokens.cacheCreationTokens ? ` · Cache writes ${number.format(tokens.cacheCreationTokens)}` : ""));
-    }
+    lines.push(`Token counts · Uncached input ${number.format(tokens.inputTokens)} · Output ${number.format(tokens.outputTokens)} · Cache reads ${number.format(tokens.cacheReadTokens)}` +
+      (tokens.cacheCreationTokens ? ` · Cache writes ${number.format(tokens.cacheCreationTokens)}` : ""));
     lines.push(sessionLink(group.sessionId, page, group.provider));
   }
   return [...lines, "", "Cite the evidence for each conclusion. Suggest one check for the next similar task."].join("\n");

@@ -107,6 +107,22 @@ describe("efficiency findings", () => {
     expect(JSON.stringify(insights.efficiency)).not.toContain("recoverable");
   });
 
+  test("a period-only finding reports its day without inventing a timestamp", () => {
+    const rows = Array.from({ length: 5 }, (_, index) => ({
+      ...session(`period-${index}`, "claude", "claude-opus-5", { cacheCreationTokens: 600_000 }),
+      period: index === 0 ? "2026/07/01" : "2026-07-01", metadata: { lastActivity: "" },
+    }));
+    const scope = resolveScope(new URLSearchParams("range=custom&from=2026-07-01&to=2026-07-01&finding=cold-cache"));
+    const { groups } = buildInsights(dashboard(rows), scope).efficiency;
+    expect(groups).toHaveLength(rows.length);
+    for (const group of groups) {
+      expect(group.date).toBeNull();
+      const prompt = investigationPrompt({ group, finding: group.findings[0] }, new URL("http://localhost/"));
+      expect(prompt).toContain("Reporting date 2026-07-01");
+      expect(prompt).not.toMatch(/Last activity|2026-07-01T/);
+    }
+  });
+
   test("Antigravity cache guidance uses complete contributors regardless of cache display", () => {
     const model = "gemini-2.5-pro";
     const peers = [model, "other"].flatMap(name =>
