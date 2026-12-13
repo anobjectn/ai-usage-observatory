@@ -5,7 +5,7 @@ import { createServer as createSocketServer } from "node:net";
 import { createServer } from "vite";
 import react from "@vitejs/plugin-react";
 import { securityHeaders } from "../server/security-headers";
-import { dashboardFixture, fixtureDays, quickQuotaFixture } from "../tests/fixtures/dashboard";
+import { antigravitySessionFixture, dashboardFixture, fixtureDays, quickQuotaFixture } from "../tests/fixtures/dashboard";
 
 // Set every local source before the server modules resolve their database paths.
 const directory = mkdtempSync(join(tmpdir(), "aiuo-browser-tests-"));
@@ -92,10 +92,31 @@ function quotaFixture(sessionId: string) {
   });
 }
 
+// Two cold-cache findings in the same model family. Only the second has
+// writes from another vendor. Keep Gemini dominant in both sessions.
+function cacheGuideSessions() {
+  return Array.from({ length: 5 }, (_, i) => {
+    const row = antigravitySessionFixture(snapshot.collectedAt);
+    const sessionId = `cache-guide-${i}`;
+    const writes = i < 2 ? 60_000 : 0;
+    const gemini = { ...row.modelBreakdowns[0], inputTokens: 80_000, cacheCreationTokens: i === 1 ? 0 : writes };
+    const modelBreakdowns = [gemini];
+    if (i === 1) {
+      modelBreakdowns.push({ modelName: "other", inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: writes, cost: 0 });
+    }
+    return {
+      ...row, sessionId, period: sessionId, inputTokens: gemini.inputTokens, cacheCreationTokens: writes,
+      totalTokens: gemini.inputTokens + row.outputTokens + row.cacheReadTokens + writes,
+      modelBreakdowns, modelsUsed: modelBreakdowns.map(model => model.modelName),
+    };
+  });
+}
+
+let sessions = snapshot.sessions;
 let offline = false;
 const read = async () => ({
   ...snapshot, rules: listRules(), settings: getSettings(),
-  sessions: snapshot.sessions.map((session) => ({ ...session, annotation: getAnnotation(session.sessionId) })),
+  sessions: sessions.map((session) => ({ ...session, annotation: getAnnotation(session.sessionId) })),
 }) as unknown as Awaited<ReturnType<typeof import("../server/collector").getSnapshot>>;
 const { createUpdateRoutes } = await import("../server/update/routes");
 // Update routes never touch this checkout: no fetch, and check timestamps stay in the temp directory.
@@ -118,6 +139,9 @@ const api = Bun.serve({
       if (path === "/__browser-test/state") {
         const { state } = await request.json() as { state: string };
         if (state === "efficiency") seedComparison();
+        const nextSessions = state === "cache-guides" ? cacheGuideSessions() : snapshot.sessions;
+        if (sessions !== nextSessions) snapshot.collectedAt = new Date().toISOString();
+        sessions = nextSessions;
         offline = state === "offline";
         snapshot.refresh = { inProgress: false, stale: state === "stale", lastError: state === "stale" ? "Fixture collection failed" : null };
         return Response.json({ ok: true });
@@ -146,7 +170,8 @@ const testPort = (reservation.address() as import("node:net").AddressInfo).port;
 await new Promise<void>((resolve, reject) => reservation.close((error) => error ? reject(error) : resolve()));
 const vite = await createServer({
   configFile: false, cacheDir: join(directory, "vite-cache"), plugins: [react()],
-  server: { host: "127.0.0.1", port: testPort, strictPort: true, headers: securityHeaders({ development: true }), proxy: {
+  // A test run uses a fixed checkout. Temporary file cleanup must not reload its page.
+  server: { watch: null, hmr: false, host: "127.0.0.1", port: testPort, strictPort: true, headers: securityHeaders({ development: true }), proxy: {
     "/api": { target: `http://127.0.0.1:${api.port}`, changeOrigin: true },
     "/__browser-test": { target: `http://127.0.0.1:${api.port}`, changeOrigin: true },
   } },

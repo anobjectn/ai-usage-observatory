@@ -2219,6 +2219,29 @@ await test("insights retry a failed read when the index advances again", async (
   }
 });
 
+await test("Antigravity cache guides stay tied to contributors when Show cache changes", async () => {
+  const previousUrl = location.href;
+  const appRoot = createRoot(rootElement);
+  await state("cache-guides");
+  history.replaceState({}, "", "?view=sources&range=all&cache=0");
+  try {
+    appRoot.render(<App />);
+    const guide = (id: string) => document.querySelector(`.finding__open[href*="session=${id}"]`)
+      ?.closest(".finding-group")?.querySelector(".agent-follow-up a")?.getAttribute("href");
+    for (const scope of ["cache excluded", "cache included"]) {
+      await waitFor(() => Boolean(document.querySelector('.data-facets[aria-busy="false"]')?.textContent?.includes(scope)
+        && guide("cache-guide-0") && guide("cache-guide-1")), "Missing cache findings with " + scope);
+      assert(guide("cache-guide-0") === "https://aistudio.google.com/docs/caching", "Wrong Gemini guide with " + scope);
+      assert(guide("cache-guide-1")?.endsWith("#usagemetadata-fields"), "Wrong mixed-model guide with " + scope);
+      if (scope === "cache excluded") click(".cache-control input");
+    }
+  } finally {
+    appRoot.unmount();
+    history.replaceState({}, "", previousUrl);
+    await state("healthy");
+  }
+});
+
 await test("disabled insights clear open quota details before the status poll", async () => {
   const originalFetch = window.fetch;
   const previousUrl = location.href;
