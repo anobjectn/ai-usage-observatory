@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useReducer, useState } from "react";
 import type { DashboardData, PatternReport } from "../../types";
+import { comparisonPricingKey } from "../../token-types";
 import type { DateRange } from "../../time-range";
 
 export type Provider = "anthropic" | "codex" | "antigravity";
@@ -108,7 +109,7 @@ export function insightsRequest(scope: InsightsScope, facets: DataFacets) {
     params.set("from", scope.dateRange.from);
     params.set("to", scope.dateRange.to);
   }
-  const key = JSON.stringify([params.toString(), scope.rateCard, scope.unpricedModels]);
+  const key = JSON.stringify([params.toString(), comparisonPricingKey(scope.rateCard, scope.unpricedModels)]);
   params.set("finding", facets.finding);
   params.set("findingPage", String(facets.findingPage));
   params.set("policy", facets.policy);
@@ -123,8 +124,9 @@ export function useInsights(
   // Either request can finish first. Compare the status with the actual index used by
   // insights. A newer response can also outrun a poll, so revalidate at most once per mismatch.
   const [revision, refresh] = useReducer((n: number) => n + 1, 0);
-  const staleIndex = Boolean(scope.indexKey && result?.insights &&
-    scope.indexKey !== result.insights.facets.indexKey && scope.indexKey !== result.requestedIndex);
+  // A failed request can retry when a new index arrives, without looping on the failed version.
+  const staleIndex = Boolean(scope.indexKey && result &&
+    scope.indexKey !== result.insights?.facets.indexKey && scope.indexKey !== result.requestedIndex);
   useEffect(() => {
     if (staleIndex) refresh();
   }, [staleIndex, scope.indexKey]);
@@ -145,7 +147,7 @@ export function useInsights(
       })
       .then(insights => { if (active) setResult({ key, requestedIndex: scope.indexKey, facets, insights, error: null }); })
       .catch(reason => {
-        if (active) setResult({ key, facets, insights: null, error: reason instanceof Error ? reason.message : "Insights are unavailable" });
+        if (active) setResult({ key, requestedIndex: scope.indexKey, facets, insights: null, error: reason instanceof Error ? reason.message : "Insights are unavailable" });
       });
     return () => { active = false; };
   }, [key, query, revision, scope.collectedAt, scope.quotasCollectedAt, scope.quotaRevision]);

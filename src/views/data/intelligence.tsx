@@ -11,7 +11,7 @@ import { OutlierSessions } from "./outliers";
 import { AllowanceProfiles } from "./profiles";
 import { CacheComposition, InferenceVolume, ModelBreakdown } from "./signals";
 import { EffortProvenance, ReasoningEffortAnalysis, useReasoningEffort } from "./effort";
-import type { DateRange } from "../../time-range";
+import type { DateRange, MetricRange } from "../../time-range";
 
 function agentSummary(providers: string[], modelFamilies: string[]) {
   if (providers.length === 0 && modelFamilies.length === 0) return "all agents";
@@ -33,7 +33,7 @@ export function UsageIntelligence({
   onOpenSession,
 }: {
   data: DashboardData;
-  days: string;
+  days: MetricRange;
   dateRange: DateRange | null;
   agent: AgentSelection;
   pathTag: string;
@@ -160,7 +160,7 @@ export function UsageIntelligence({
         </p>
       ) : (
         <>
-          <RecurringPatterns range={dateRange} filtered={facets.effort !== "all" || facets.outliers !== "all"}
+          <RecurringPatterns range={dateRange} preset={days} indexKey={insights.facets.indexKey} filtered={facets.effort !== "all" || facets.outliers !== "all"}
             report={insights.efficiency.recurring} data={data} target={patternTarget}
             onWiden={["1", "3", "7", "14"].includes(days) ? onWiden : undefined}
             onRated={() => { onRated(); void effort.board.load(); }} onOpenSession={onOpenSession} />

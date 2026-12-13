@@ -667,7 +667,7 @@ export function Overview({
               <div>
                 <span className="overline">EFFICIENCY SIGNAL</span>
                 <h2>{patternTitle(pattern)}</h2>
-                <p><PatternScope pattern={pattern} range={dateRange} /></p>
+                <p><PatternScope pattern={pattern} preset={metricRange} range={dateRange} /></p>
               </div>
               <a className="text-link" href={`${viewHref("sources")}#pattern-${pattern.id}`}
                 onClick={event => {

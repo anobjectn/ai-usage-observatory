@@ -1,5 +1,6 @@
 import { createRoot } from "react-dom/client";
 import { useCallback } from "react";
+import { useInsights } from "../../src/views/data/insights";
 import { App } from "../../src/App";
 import { withoutCacheMetricRow } from "../../src/app/analytics";
 import { quotaRetryDelaysMs, useSessionQuotaContexts } from "../../src/hooks/use-session-quota-contexts";
@@ -2184,6 +2185,75 @@ await test("update: recovery is visible when the dashboard request fails", async
     appRoot.unmount();
     window.fetch = originalFetch;
     await state("healthy");
+  }
+});
+
+await test("insights retry a failed read when the index advances again", async () => {
+  const originalFetch = window.fetch;
+  const probe = createRoot(rootElement);
+  const { rateCard, unpricedModels, collectedAt } = dashboardFixture();
+  let requests = 0;
+  window.fetch = (async (_input: RequestInfo | URL) => {
+    requests++;
+    return requests === 2 ? new Response(null, { status: 503 })
+      : Response.json({ facets: { indexKey: requests === 1 ? "10-ready" : "12-ready" } });
+  }) as typeof window.fetch;
+  function Comparison({ version }: { version: number }) {
+    const result = useInsights({
+      days: "7", dateRange: null, providers: [], modelFamilies: [], pathTag: "", showCache: true,
+      rateCard, unpricedModels, collectedAt, indexKey: version + "-ready",
+    }, { outliers: "all", finding: "all", effort: "all", findingPage: 1, policy: "capture" });
+    return <span>{result.error ?? result.insights?.facets.indexKey}</span>;
+  }
+  try {
+    probe.render(<Comparison version={10} />);
+    await waitFor(() => rootElement.textContent === "10-ready", "Missing initial insights");
+    probe.render(<Comparison version={11} />);
+    await waitFor(() => rootElement.textContent === "Insights are unavailable", "Failed read did not settle");
+    probe.render(<Comparison version={12} />);
+    await waitFor(() => rootElement.textContent === "12-ready", "Index change did not recover insights");
+    assert(requests === 3, "Retry repeated for the same version");
+  } finally {
+    probe.unmount();
+    window.fetch = originalFetch;
+  }
+});
+
+await test("disabled insights clear open quota details before the status poll", async () => {
+  const originalFetch = window.fetch;
+  const previousUrl = location.href;
+  const appRoot = createRoot(rootElement);
+  let holdStatus = false;
+  await state("efficiency");
+  history.replaceState({}, "", "?view=sources&range=7");
+  window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (holdStatus && input === "/api/effort/status") return new Response(null, { status: 503 });
+    if (input === "/api/dashboard") return Response.json({ ...await (await originalFetch(input)).json(), daily: [] });
+    return originalFetch(input, init);
+  }) as typeof window.fetch;
+  try {
+    appRoot.render(<App />);
+    await waitFor(() => Boolean(document.querySelector(".pattern-examples summary")), "Missing examples");
+    assert(document.querySelector(".pattern .overline")?.textContent?.includes("Last 7 days"), "Lost preset without daily totals");
+    click(".pattern-examples summary");
+    const measured = () => document.querySelector(".pattern-examples")?.textContent?.includes("observed account change") === true;
+    await waitFor(measured, "No quota evidence before disabling");
+    holdStatus = true;
+    // Simulate another tab disabling indexing while this tab still has the old status.
+    const response = await originalFetch("/api/effort/settings", {
+      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enabled: false }),
+    });
+    assert(response.ok, "Could not disable indexing");
+    click('.allowance-policy button[aria-pressed="false"]');
+    await waitFor(() => Boolean(document.querySelector(".pattern")) &&
+      !document.querySelector(".pattern")?.textContent?.includes("Try a checkpoint") &&
+      document.querySelector(".profile-grid")?.getAttribute("aria-busy") === "false", "No neutral comparison after disabling");
+    assert(!measured() && !document.querySelector(".pattern-examples details[open]"), "Old quota evidence survived");
+  } finally {
+    appRoot.unmount();
+    history.replaceState({}, "", previousUrl);
+    window.fetch = originalFetch;
+    await state("efficiency");
   }
 });
 

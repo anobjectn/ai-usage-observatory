@@ -150,8 +150,9 @@ describe("recurring input", () => {
     const claudeCounts = new Map(claudeRows.map((row, i) => [row.sessionId, i < 4 ? 12 : 1]));
     const claudeHtml = renderToStaticMarkup(createElement(RecurringPatterns, {
       report: efficiencyPatterns(claudeRows, prices, claudeCounts),
-      data, range: null, target: null, onOpenSession: () => {}, onRated: () => {},
+      data, range: null, preset: "all", indexKey: "1-ready", target: null, onOpenSession: () => {}, onRated: () => {},
     }));
+    expect(claudeHtml).toContain("Claude recorded no cache writes");
     expect(claudeHtml).toContain("12 events");
     expect(claudeHtml).toContain("1 event<");
     expect(claudeHtml).not.toContain("1 events");
@@ -159,12 +160,21 @@ describe("recurring input", () => {
     const antigravityRows = group().map(row => ({ ...row, agent: "antigravity", provider: "antigravity" as const }));
     const antigravityHtml = renderToStaticMarkup(createElement(RecurringPatterns, {
       report: efficiencyPatterns(antigravityRows, prices, claudeCounts),
-      data, range: null, target: null, onOpenSession: () => {}, onRated: () => {},
+      data, range: null, preset: "all", indexKey: "1-ready", target: null, onOpenSession: () => {}, onRated: () => {},
     }));
     expect(antigravityHtml).toContain("12 calls");
     expect(antigravityHtml).toContain("1 call<");
     expect(antigravityHtml).not.toContain("12 events");
     expect(antigravityHtml).not.toContain("1 events");
+    const singles = new Map(claudeRows.map(row => [row.sessionId, 1]));
+    for (const rows of [claudeRows, antigravityRows]) {
+      const html = renderToStaticMarkup(createElement(RecurringPatterns, {
+        report: efficiencyPatterns(rows, prices, singles),
+        data, range: null, preset: "7", indexKey: "1-ready", target: null, onOpenSession: () => {}, onRated: () => {},
+      }));
+      expect(html).toContain("Last 7 days");
+      expect(html).toContain(rows === claudeRows ? "1 assistant usage event each" : "1 model call each");
+    }
   });
 
   test("checkpoint ties use the stable key regardless of cost eligibility", () => {
@@ -176,6 +186,10 @@ describe("recurring input", () => {
     expect(ranked.map(p => p.id)).toEqual(ranked.map(p => p.id).sort());
     expect(efficiencyPatterns(rows.toReversed(), { ...prices, unpricedModels: [family] }, counts).patterns.map(p => p.id))
       .toEqual(ranked.map(p => p.id));
+    // The later match on the same reporting date outranks the stable ID.
+    const later = rows.find(row => row.cwd === "/private/" + ranked[1].project && row.sessionId.endsWith("2"))!;
+    later.metadata.lastActivity = later.day + "T15:00:00Z";
+    expect(efficiencyPatterns(rows, prices, counts).patterns[0].id).toBe(ranked[1].id);
   });
 
   test("count each session once and use local last activity with a period fallback", () => {
@@ -262,7 +276,7 @@ describe("input cost share", () => {
   });
 
   const render = (result: ReturnType<typeof report>) => renderToStaticMarkup(createElement(RecurringPatterns, {
-    report: result, data, range: null, target: null, onOpenSession: () => {}, onRated: () => {},
+    report: result, data, range: null, preset: "all", indexKey: "1-ready", target: null, onOpenSession: () => {}, onRated: () => {},
   }));
 
   test("same-name folders have distinct private labels and example links to the correct sessions", () => {
@@ -321,7 +335,7 @@ describe("input cost share", () => {
     const result = report([...target, ...pool]);
     expect(result.coverage).toMatchObject({ groups: 1, pricedGroups: 1, missingPeerPrices: 1 });
     expect(result.patterns).toHaveLength(0);
-    expect(render(result)).toContain("Cost breakdown unavailable for peers of 1 group");
+    expect(render(result)).toContain("Some peer sessions lack prices for 1 group");
   });
 
   test("one missing price or inconsistent contributor suppresses the comparison on either side", () => {

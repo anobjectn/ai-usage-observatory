@@ -808,7 +808,8 @@ test("session quota context uses account-level, non-additive language", () => {
   // The header states the session's own change per cycle; the range moves to the tooltip.
   expect(text).toContain("QUOTA IMPACT −49.3% 5h");
   expect(html).toContain("Closing reading: 0.3% (5h) remaining.");
-  expect(html).toContain("2 other local Codex sessions overlapped (up to 2 at once)");
+  expect(html).toContain("2 other local Codex sessions overlapped");
+  expect(html).not.toContain("up to 2 at once");
   expect(html).not.toContain("No local session overlap was recorded");
   expect(html).toContain("account or seat-level observations");
   expect(html).toContain("never additive");
@@ -1370,6 +1371,11 @@ test("insight comparisons stay mounted through refreshes and paging but not pric
   // A routine snapshot refresh changes collectedAt and copies the same rate card into a new object.
   const refreshed = { ...scope, collectedAt: "2026-07-07T12:01:00Z", rateCard: structuredClone(rateCard) };
   expect(insightsRequest(refreshed, facets).key).toBe(key);
+  const models = rateCard.models;
+  const reordered = insightsRequest({ ...scope, rateCard: { ...rateCard, models: { other: null, ...models } },
+    unpricedModels: ["other", "missing"] }, facets);
+  expect(insightsRequest({ ...scope, rateCard: { status: "live", fetchedAt: refreshed.collectedAt, models: { ...models, other: null } },
+    unpricedModels: ["missing", "other"] }, facets).key).toBe(reordered.key);
   const paged = insightsRequest(scope, { ...facets, finding: "cold-cache", findingPage: 3, policy: "headroom" });
   expect(paged.key).toBe(key);
   expect(paged.query).not.toBe(query);

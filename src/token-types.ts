@@ -1,6 +1,15 @@
 import { providerFromAgent, type ActivityProvider } from "./provider";
 import type { ModelBreakdown, ModelRate, RateCardSummary } from "./types";
 
+/** Only effective rates and missing models affect an insights comparison. */
+export function comparisonPricingKey(card: RateCardSummary, unpriced: string[]) {
+  const models = Object.keys(card.models).sort().map(name => {
+    const rate = card.models[name];
+    return [name, rate && [rate.input, rate.output, rate.cacheRead, rate.cacheWrite5m, rate.cacheWrite1h]];
+  });
+  return JSON.stringify([models, unpriced.toSorted()]);
+}
+
 /** The four API token types, in the order the table shows them. */
 export type TokenType = "cacheRead" | "cacheWrite" | "output" | "input";
 export const tokenTypeOrder: TokenType[] = ["cacheRead", "cacheWrite", "output", "input"];

@@ -158,6 +158,10 @@ test("rate changes, withheld prices and index deletion invalidate conditional re
     const original = await tags();
     snapshot.rateCard.models.fixture = { input: 1, cacheRead: 1, output: 1, cacheWrite5m: 1, cacheWrite1h: null };
     const priced = await tags();
+    snapshot.rateCard.fetchedAt = "2026-07-07T00:00:00Z";
+    const refreshed = await tags();
+    expect(refreshed[0]).not.toBe(priced[0]);
+    expect(refreshed[1]).toBe(priced[1]);
     snapshot.unpricedModels.push("fixture");
     const withheld = await tags();
     for (const i of [0, 1]) {

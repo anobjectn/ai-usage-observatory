@@ -369,6 +369,9 @@ describe("Antigravity quota context", () => {
     const directory = mkdtempSync(join(tmpdir(), "antigravity-quota-context-"));
     const root = join(directory, "install/antigravity-acp");
     const realFetch = globalThis.fetch;
+    db.run("SAVEPOINT quota_cache");
+    setEffortEnabled(true);
+    db.run("INSERT INTO session_activity_events VALUES ('overlapping-transcript', 'codex', ?)", [at]);
     const realQuotaDb = process.env.QUOTA_DB_PATH;
     process.env.ANTIGRAVITY_DATA_DIRS = root;
     process.env.QUOTA_DB_PATH = join(directory, "missing-quota.sqlite");
@@ -404,7 +407,15 @@ describe("Antigravity quota context", () => {
       expect(after?.resources.map((resource) => resource.id)).toEqual(["fiveHour"]);
       expect(after).not.toBe(before);
       expect(calls).toBe(2);
+      expect(after?.concurrency.distinctOtherProviderSessions).toBe(1);
+      expect(await getSessionQuotaContext("antigravity-quota-models")).toBe(after);
+      setEffortEnabled(false);
+      const disabled = await getSessionQuotaContext("antigravity-quota-models");
+      expect(disabled?.concurrency.distinctOtherProviderSessions).toBe(0);
+      expect(disabled?.resources.map(resource => resource.id)).toEqual(["fiveHour"]);
     } finally {
+      db.run("ROLLBACK TO quota_cache");
+      db.run("RELEASE quota_cache");
       globalThis.fetch = realFetch;
       if (realQuotaDb === undefined) delete process.env.QUOTA_DB_PATH;
       else process.env.QUOTA_DB_PATH = realQuotaDb;

@@ -23,7 +23,7 @@ import {
 import type { DashboardData } from "../types";
 import { Empty, PageTitle } from "./chrome";
 import { type AgentSelection } from "../agent-filter";
-import { type DateRange } from "../time-range";
+import type { DateRange, MetricRange } from "../time-range";
 import { UsageIntelligence } from "./data/intelligence";
 import { type DataFacets } from "./data/insights";
 import { DateStamp, formatDuration, formatWarpCredits, formatCompact } from "../app/format";
@@ -276,7 +276,7 @@ export function Sources({
   data: DashboardData;
   onRules: () => void;
   onUpdateWebCredits: () => void;
-  days: string;
+  days: MetricRange;
   dateRange: DateRange | null;
   agent: AgentSelection;
   pathTag: string;

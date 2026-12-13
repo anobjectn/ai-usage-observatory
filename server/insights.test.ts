@@ -1,4 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { OutlierSessions } from "../src/views/data/outliers";
 import type { DashboardData, Session } from "../src/types";
 import { buildInsights, resolveScope } from "./insights";
 import { summarizeQuotaHistory } from "./quota";
@@ -135,6 +138,8 @@ describe("efficiency findings", () => {
     const snapshot = { ...dashboard(rows), unpricedModels: ["claude-example"] };
     const result = buildInsights(snapshot, resolveScope(new URLSearchParams("outliers=only")));
     expect(result.outliers.sessions).toMatchObject([{ sessionId: "outlier-9", cost: null }]);
+    const html = renderToStaticMarkup(createElement(OutlierSessions, { insights: result, onOpenSession: () => {} }));
+    expect(html).toContain("Unpriced");
     expect(result.efficiency.recurring.coverage.small.sessions).toBe(1);
     expect(buildInsights(snapshot, resolveScope(new URLSearchParams("outliers=typical"))).facets.sessionsShown).toBe(9);
   });

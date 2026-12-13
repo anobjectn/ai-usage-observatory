@@ -548,6 +548,7 @@ export function SessionQuotaContextPanel({
 }) {
   const providerLabel = context.provider === "anthropic" ? "Claude" : context.provider === "codex" ? "Codex" : context.provider === "antigravity" ? "Antigravity" : "Warp";
   const sameProvider = context.concurrency.distinctOtherSameProviderSessions;
+  const peak = context.concurrency.maxOtherSameProviderSessions;
   const evidence = context.basis === "embedded_account_observation" ? "Embedded snapshots" : "Bracketed snapshots";
   const balances = sessionQuotaBalanceItems(context).filter((balance) => quotaResourceApplies(balance.id, modelsUsed, context.provider));
   const availableBalances = balances.filter((balance) => balance.remainingPercent !== null || balance.remainingUnits !== null);
@@ -652,7 +653,8 @@ export function SessionQuotaContextPanel({
         </span>
         <span>
           {sameProvider > 0
-            ? `${sameProvider} other local ${providerLabel} ${sameProvider === 1 ? "session" : "sessions"} overlapped (up to ${context.concurrency.maxOtherSameProviderSessions} at once)`
+            ? `${sameProvider} other local ${providerLabel} ${sameProvider === 1 ? "session" : "sessions"} overlapped` +
+              (peak < sameProvider ? ` (up to ${peak} at once)` : "")
             : `No other local ${providerLabel} session overlap detected`}
         </span>
       </div>

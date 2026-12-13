@@ -4,7 +4,7 @@ import { SessionQuotaContextPanel, SessionVerdictControl } from "../../component
 import { quotaContextVersion, useSessionQuotaContexts } from "../../hooks/use-session-quota-contexts";
 import type { DashboardData, PatternExample, PatternReport, Session } from "../../types";
 import { compactTokens, percent, sessionHref } from "./insights";
-import type { DateRange } from "../../time-range";
+import type { DateRange, MetricRange } from "../../time-range";
 import { PatternExplanation, PatternScope, patternTitle } from "./pattern-copy";
 
 type Actions = {
@@ -22,8 +22,9 @@ function SessionLink({ id, onOpenSession, label }: Pick<Actions, "onOpenSession"
   );
 }
 
-function Examples({ examples, provider, sessions, collectedAt, onOpenSession, onRated }: Actions & {
+function Examples({ examples, kind, provider, sessions, collectedAt, onOpenSession, onRated }: Actions & {
   examples: PatternExample[];
+  kind: "input" | "cost";
   provider: PatternReport["patterns"][number]["provider"];
   sessions: Map<string, Session>;
   collectedAt: string;
@@ -43,7 +44,7 @@ function Examples({ examples, provider, sessions, collectedAt, onOpenSession, on
           quotaResourceApplies(r.id, session?.modelsUsed ?? [], context.provider));
         return (
           <div key={example.id}>
-            <strong>{example.share === undefined
+            <strong>{kind === "input"
               ? (index ? "Typical input" : "High input")
               : (index ? "Other project" : "This folder")}</strong> · <time>{example.day}</time>
             <p>{compactTokens.format(example.input)} input · {compactTokens.format(example.output)} output
@@ -108,9 +109,11 @@ function Coverage({ report }: { report: PatternReport }) {
   );
 }
 
-export function RecurringPatterns({ report, data, onOpenSession, onRated, onWiden, target, filtered, range }: Actions & {
+export function RecurringPatterns({ report, data, onOpenSession, onRated, onWiden, target, filtered, range, preset, indexKey }: Actions & {
   report: PatternReport;
   range: DateRange | null;
+  preset: MetricRange;
+  indexKey: string;
   data: DashboardData;
   onWiden?: () => void;
   filtered?: boolean;
@@ -132,12 +135,12 @@ export function RecurringPatterns({ report, data, onOpenSession, onRated, onWide
         {onWiden && <> <button type="button" className="text-link" onClick={onWiden}>View 30 days</button></>}
       </p>}
       {coverage.pricedGroups < coverage.groups && <p>Cost breakdown unavailable for some groups. Input comparisons still work.</p>}
-      {coverage.missingPeerPrices > 0 && <p>Cost breakdown unavailable for peers of {coverage.missingPeerPrices} {coverage.missingPeerPrices === 1 ? "group" : "groups"}. We omit comparisons with incomplete pricing.</p>}
+      {coverage.missingPeerPrices > 0 && <p>Some peer sessions lack prices for {coverage.missingPeerPrices} {coverage.missingPeerPrices === 1 ? "group" : "groups"}. We omit comparisons with incomplete pricing.</p>}
       {patterns.map(pattern => {
         const examples = pattern.input?.examples ?? pattern.cost?.examples;
         return (
           <article className="pattern" key={pattern.id} id={`pattern-${pattern.id}`} tabIndex={-1}>
-            <span className="overline"><PatternScope pattern={pattern} range={range} /></span>
+            <span className="overline"><PatternScope pattern={pattern} range={range} preset={preset} /></span>
             <h3>{patternTitle(pattern)}</h3>
             <PatternExplanation pattern={pattern} />
             {pattern.cost && <p>
@@ -148,7 +151,8 @@ export function RecurringPatterns({ report, data, onOpenSession, onRated, onWide
               {" "}These are estimated pay-as-you-go amounts. Your bill and quota may differ.
               Less output or fewer cached reads can increase this share.
             </p>}
-            {examples && <Examples examples={examples} provider={pattern.provider} sessions={sessions} collectedAt={data.collectedAt}
+            {/* Drop settled and pending quota readings even when insights outruns the index poll. */}
+            {examples && <Examples key={indexKey} kind={pattern.input ? "input" : "cost"} examples={examples} provider={pattern.provider} sessions={sessions} collectedAt={data.collectedAt}
               onOpenSession={onOpenSession} onRated={onRated} />}
           </article>
         );
