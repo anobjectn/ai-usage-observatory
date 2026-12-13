@@ -11,6 +11,8 @@ Provider dashboards show how much capacity remains. The Observatory ties that us
 
 The optional [`quota-service`](https://github.com/anobjectn/quota-service) is a separate local service that asks each provider how much of your allowance is left. With it, the Observatory adds live headroom, reset times, credits, and quota history for Claude, Codex, Antigravity, and Warp. Without it, every usage, cost, and session view still works.
 
+**New in 1.43.0** · The [UI overhaul](#inside-the-observatory) adds split gauges and three activity layouts with pinned details. [Antigravity](#google-antigravity-and-quick-quota-overview) shows plan and model limits together. [Efficiency Signal](#from-a-recommendation-to-the-evidence) links a suggestion on Overview to the sessions behind it in Data.
+
 | Question | Where the answer comes from |
 | --- | --- |
 | How is my usage changing? | Daily, weekly, monthly, per-session, and five-hour activity over comparable date ranges. |
@@ -213,65 +215,54 @@ In-app updates from a remote browser can check only, unless
 
 ## Inside the Observatory
 
-Click any screenshot to open it at full size. The gallery reflects the current
-application; release changelogs preserve version-specific captures.
+The v1.43.0 UI overhaul brings five-hour and weekly headroom into one gauge. The reported plan sits beside each provider, and **Details** opens reset times, credits, and limit history. The dashboard keeps its starfield and orrery. Quick Quota Overview uses that space for a responsive provider grid.
 
-<a href="docs/screenshots/1.dashboard.png">
-  <img src="docs/screenshots/1.dashboard.png" width="100%" alt="Overview dashboard with a subscription-window quota summary, summary and trajectory cards, activity chart, and effort mix">
-</a>
+[![Overview with split quota gauges, plan tiers, and a 14-day usage summary](docs/screenshots/1.dashboard.png)](docs/screenshots/1.dashboard.png)
 
-<sub>Overview — provider allowance, headroom, reset timing, and usage trajectory</sub>
+### One spike, three views
 
-<a href="docs/screenshots/8.quick-quota-status.png">
-  <img src="docs/screenshots/8.quick-quota-status.png" width="100%" alt="Quick Quota Overview with provider allowance gauges, reset timing, Refresh and Show seconds controls, and a draggable headroom orrery">
-</a>
+These screenshots show **November 30–December 13, 2026**, with **December 12 pinned**. The 518.69M tokens that day include 378.52M from Codex. Expand the project and provider tables to see how much came from input, output, cache reads, and cache writes. Model and estimated API cost details follow the same selection.
 
-<sub>Quick Quota Overview — provider headroom, reset timing, manual refresh, and countdown display controls</sub>
+| [Separate](docs/screenshots/9.daily-separate.png) | [Overlay](docs/screenshots/10.daily-overlay.png) | [By agent](docs/screenshots/11.daily-by-agent.png) |
+| --- | --- | --- |
+| Compare usage and headroom on aligned plots. | See where a quota change coincides with a usage spike. | Compare each agent on the same token scale. |
+| [![Separate plots with December 12 pinned and details expanded](docs/screenshots/9.daily-separate.png)](docs/screenshots/9.daily-separate.png) | [![Headroom over usage bars with the same day pinned](docs/screenshots/10.daily-overlay.png)](docs/screenshots/10.daily-overlay.png) | [![Claude, Antigravity and Codex panels with matching detail tables](docs/screenshots/11.daily-by-agent.png)](docs/screenshots/11.daily-by-agent.png) |
 
-<table>
-  <tr>
-    <td width="50%">
-      <a href="docs/screenshots/2.explorer.png">
-        <img src="docs/screenshots/2.explorer.png" width="100%" alt="Usage Explorer with provider activity and model distribution">
-      </a>
-      <sub>Explorer — activity over time and model distribution; quota/reset info from <a href="https://github.com/anobjectn/quota-service">quota-service</a></sub>
-    </td>
-    <td width="50%">
-      <a href="docs/screenshots/3.sessions.png">
-        <img src="docs/screenshots/3.sessions.png" width="100%" alt="Session ledger with closing quota values, transcript context, tool activity, and patch details">
-      </a>
-      <sub>Sessions — quota balances, transcript context, tool activity, and patch detail</sub>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%">
-      <a href="docs/screenshots/4.projects.png">
-        <img src="docs/screenshots/4.projects.png" width="100%" alt="Project analysis with daily activity, model mix, and change trail">
-      </a>
-      <sub>Projects — daily activity, model mix, and change trail</sub>
-    </td>
-    <td width="50%">
-      <a href="docs/screenshots/5.models.png">
-        <img src="docs/screenshots/5.models.png" width="100%" alt="Model analysis comparing usage, cost, output, cache behavior, and reasoning effort">
-      </a>
-      <sub>Models — usage, cost, output, cache behavior, and effort</sub>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%">
-      <a href="docs/screenshots/6.data-intelligence.png">
-        <img src="docs/screenshots/6.data-intelligence.png" width="100%" alt="Data view with provider-specific allowance intelligence and usage findings">
-      </a>
-      <sub>Data — allowance intelligence, usage findings, and provenance</sub>
-    </td>
-    <td width="50%">
-      <a href="docs/screenshots/7.appearance.png">
-        <img src="docs/screenshots/7.appearance.png" width="100%" alt="Appearance settings for signal colors, text size, and scene effects">
-      </a>
-      <sub>Appearance — signal colors, text size, and scene effects</sub>
-    </td>
-  </tr>
-</table>
+Choose the last few days or a historical day, week, month, or custom period. A single day groups sessions by their last active hour. Select a numbered quota event to reveal its card. The chart remembers your layout, measure, and headroom provider.
+
+### Google Antigravity and Quick Quota Overview
+
+Antigravity shows the reported plan and the main five-hour and weekly limits. Quick Quota Overview groups additional model limits separately, so you can check partner models without losing sight of the main windows. Gemini sessions run by another agent stay with that agent.
+
+[![Quick Quota Overview with split gauges, reset countdowns, and model limits](docs/screenshots/8.quick-quota-status.png)](docs/screenshots/8.quick-quota-status.png)
+
+| [Quick grid](docs/screenshots/13.quick-grid.png) | [Antigravity details](docs/screenshots/14.antigravity.png) |
+| --- | --- |
+| [![Three provider columns with Warp spanning the second row](docs/screenshots/13.quick-grid.png)](docs/screenshots/13.quick-grid.png) | [![Google AI Ultra windows, reset times, reach history, and partner limits](docs/screenshots/14.antigravity.png)](docs/screenshots/14.antigravity.png) |
+
+### From a recommendation to the evidence
+
+**Efficiency Signal** on Overview can suggest a checkpoint when high-input sessions repeatedly involve more recorded activity without higher median input per event. Try asking the agent to pause after the first working result and list what remains. Choose **Compare sessions** to open the matching group in Data.
+
+[![An Overview checkpoint suggestion with a link to compare sessions](docs/screenshots/15.signal.png)](docs/screenshots/15.signal.png)
+
+Data compares sessions from the same working directory, provider, and model family. Input includes recorded cache writes and excludes cache reads. Recurring input comparisons work without indexing. Checkpoint suggestions require complete indexed activity, and cost comparisons require reconciled pricing.
+
+**Individual sessions** explains three observations you can investigate. Look for high cached reads per output token, multiple model families, or cache writes at least as high as reads. Open an example and rate the result. A longer session may be worthwhile, and these counts alone cannot establish quality or savings.
+
+| [Recurring patterns](docs/screenshots/6.data-intelligence.png) | [Individual sessions](docs/screenshots/12.data-review.png) |
+| --- | --- |
+| [![Allowance capture and paired high-input and typical sessions for Claude and Antigravity](docs/screenshots/6.data-intelligence.png)](docs/screenshots/6.data-intelligence.png) | [![A selected review rule with its criteria, matching Antigravity sessions, and model and effort evidence](docs/screenshots/12.data-review.png)](docs/screenshots/12.data-review.png) |
+
+### Explore the rest of the app
+
+| [Explorer](docs/screenshots/2.explorer.png) | [Sessions](docs/screenshots/3.sessions.png) |
+| --- | --- |
+| [![Daily activity and model by effort details](docs/screenshots/2.explorer.png)](docs/screenshots/2.explorer.png) | [![Expanded session with tool use, quota change, models, and recorded effort](docs/screenshots/3.sessions.png)](docs/screenshots/3.sessions.png) |
+| **[Projects](docs/screenshots/4.projects.png)** | **[Models](docs/screenshots/5.models.png)** |
+| [![AI Usage Observatory project with daily totals, model mix and sessions](docs/screenshots/4.projects.png)](docs/screenshots/4.projects.png) | [![Opus 5.5 token composition, effort distribution and recent sessions](docs/screenshots/5.models.png)](docs/screenshots/5.models.png) |
+
+[Appearance settings](docs/screenshots/7.appearance.png) control provider colors, text size, and scene effects. Open any screenshot at full size. Private project names, paths, and session identifiers have been masked in the gallery.
 
 <img src="docs/screenshots/AIUO-visual-status.png" width="100%" alt="Still frame of the visual status animation showing usage headroom by provider">
 
