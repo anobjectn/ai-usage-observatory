@@ -138,6 +138,10 @@ describe("recurring input", () => {
     expect(JSON.stringify(report)).not.toContain("private");
     expect(efficiencyPatterns(rows.map((row, i) => i % 2 ? row : { ...row, cwd: "C:/private/2026-07-02/task-2" }), prices, events).count).toBe(0);
     expect(efficiencyPatterns(rows.map((row, i) => ({ ...row, cwd: i % 2 ? "/work/repo " : "/work/repo" })), prices, events).count).toBe(0);
+    for (const other of ["/work/team\\repo", "\\\\work\\team\\repo", "//work/team/repo"]) {
+      const distinct = group().map((row, i) => ({ ...row, cwd: i % 2 ? other : "/work/team/repo" }));
+      expect(efficiencyPatterns(distinct, prices, events).coverage.small.sessions).toBe(10);
+    }
     expect(efficiencyPatterns(rows.map(row => ({ ...row, cwd: "../../" })), prices, events).coverage.missing.sessions).toBe(10);
   });
 

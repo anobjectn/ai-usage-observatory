@@ -80,7 +80,22 @@ test("synthetic 7/30/120-day replay separates input, activity, cost, quota and r
     expect(patterns.filter(p => p.input?.checkpoint).map(p => p.project)).toEqual(["checkpoint", "calls"]);
     expect(patterns.filter(p => p.input && !p.input.workflow).map(p => p.project).sort()).toEqual(["partial", "turns"]);
     expect(patterns.find(p => p.project === "fragile")?.input?.checkpoint).toBe(false);
-    expect(patterns.find(p => p.cost)?.project).toBe("cost");
+    const comparison = patterns.find(p => p.cost)!;
+    expect(comparison.project).toBe("cost");
+    const [local, peer] = comparison.cost!.examples!;
+    const directory = (id: string) => sessions.find(row => row.sessionId === id)!.cwd;
+    expect(directory(local.id)).toBe("/fixture/cost");
+    expect(directory(peer.id)).not.toBe("/fixture/cost");
+    expect(local.share).toBeCloseTo(comparison.cost!.median);
+    expect(peer.share).toBeCloseTo(comparison.cost!.baseline);
+
+    // Reconcile the whole session even when all four bucket counts still match.
+    db.run("SAVEPOINT inconsistent_total");
+    db.run("UPDATE session_effort_usage SET total_tokens = total_tokens + 1 WHERE session_id = 'replay-checkpoint-0'");
+    const inconsistent = replay(120).efficiency.recurring.patterns.find(p => p.project === "checkpoint");
+    expect(inconsistent?.input?.workflow).toBeNull();
+    db.run("ROLLBACK TO inconsistent_total");
+    db.run("RELEASE inconsistent_total");
     expect(replay(120, "&effort=value:high&providers=antigravity").efficiency.recurring.patterns[0].input?.workflow)
       .toMatchObject({ high: { events: 12 }, rest: { events: 2 } });
     expect(replay(120, "&outliers=only").efficiency.recurring.count).toBe(0);

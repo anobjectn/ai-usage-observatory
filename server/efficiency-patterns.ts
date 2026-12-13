@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { posix } from "node:path";
+import { posix, win32 } from "node:path";
 import { comboKind } from "../src/combo";
 import { familyOf } from "../src/model-family";
 import { projectGroup } from "../src/project-grouping";
@@ -36,7 +36,10 @@ function median(rows: Row[], value: (row: Row) => number) {
 export function comparisonDirectory(cwd: string | null) {
   // Whitespace can be part of a valid directory name. Keep it in the comparison key.
   if (!cwd?.trim()) return "";
-  const path = posix.normalize(cwd.replaceAll("\\", "/")).replace(/\/+$/, "");
+  // A backslash is a filename character on POSIX. Only Windows roots imply Windows separators.
+  const windows = /^(?:[a-z]:[\\/]|[\\/]{2}[^\\/])/i.test(cwd);
+  const normalized = windows ? win32.normalize(cwd).replaceAll("\\", "/") : posix.normalize(cwd);
+  const path = normalized.replace(/\/+$/, "");
   return !path || path === "." || path === ".." || path.startsWith("../") || /^[a-z]:$/i.test(path) ? "" : path;
 }
 
