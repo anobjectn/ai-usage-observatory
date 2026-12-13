@@ -37,7 +37,8 @@ export function comparisonDirectory(cwd: string | null) {
   // Whitespace can be part of a valid directory name. Keep it in the comparison key.
   if (!cwd?.trim()) return "";
   // A backslash is a filename character on POSIX. Only Windows roots imply Windows separators.
-  const windows = /^(?:[a-z]:[\\/]|[\\/]{2}[^\\/])/i.test(cwd);
+  // Reserve //host/share and \\host\share for UNC. A mixed prefix can be a POSIX name.
+  const windows = /^(?:[a-z]:[\\/]|(?:\\\\|\/\/)[^\\/])/i.test(cwd);
   const normalized = windows ? win32.normalize(cwd).replaceAll("\\", "/") : posix.normalize(cwd);
   const path = normalized.replace(/\/+$/, "");
   return !path || path === "." || path === ".." || path.startsWith("../") || /^[a-z]:$/i.test(path) ? "" : path;

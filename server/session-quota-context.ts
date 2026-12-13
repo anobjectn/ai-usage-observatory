@@ -512,9 +512,10 @@ export async function getSessionQuotaContext(sessionId: string): Promise<Session
   const windowKey = provider === "antigravity"
     ? `:${JSON.stringify([...(antigravitySessionModels(sessionId) ?? [])].sort())}:${JSON.stringify(currentModelWindowIdentity("antigravity"))}`
     : "";
-  const indexEnabled = getEffortMeta().enabled;
+  // Backfill can add overlapping sessions without changing this session's own episodes.
+  const { enabled: indexEnabled, indexVersion } = getEffortMeta();
   const cacheKey = provider && episodes.length
-    ? `${indexEnabled}:${effortGeneration()}:${sessionId}:${episodes.map((episode) => `${episode.startAt}-${episode.endAt}`).join(",")}${windowKey}`
+    ? `${indexEnabled}:${indexVersion}:${effortGeneration()}:${sessionId}:${episodes.map((episode) => `${episode.startAt}-${episode.endAt}`).join(",")}${windowKey}`
     : null;
   if (cacheKey) {
     const cached = readContextCache(cacheKey);

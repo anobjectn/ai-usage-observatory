@@ -6,7 +6,7 @@ import { calculateSessionQuotaContext, getSessionQuotaContext, windowsForModels,
 import { collectAntigravity, resetAntigravityCache } from "./antigravity";
 import { appendConversation, writeConversation } from "./antigravity-fixture";
 import { db } from "./store";
-import { setEffortEnabled } from "./effort-store";
+import { markEffortIndexed, setEffortEnabled } from "./effort-store";
 import { getEpisodesOverlapping } from "./session-evidence";
 import { testAntigravityDirectory } from "./test-setup";
 import type { QuotaObservation } from "../src/types";
@@ -409,6 +409,10 @@ describe("Antigravity quota context", () => {
       expect(calls).toBe(2);
       expect(after?.concurrency.distinctOtherProviderSessions).toBe(1);
       expect(await getSessionQuotaContext("antigravity-quota-models")).toBe(after);
+      db.run("INSERT INTO session_activity_events VALUES ('backfill', 'codex', ?)", [at]);
+      markEffortIndexed(true);
+      const refreshed = await getSessionQuotaContext("antigravity-quota-models");
+      expect(refreshed?.concurrency.distinctOtherProviderSessions).toBe(2);
       setEffortEnabled(false);
       const disabled = await getSessionQuotaContext("antigravity-quota-models");
       expect(disabled?.concurrency.distinctOtherProviderSessions).toBe(0);

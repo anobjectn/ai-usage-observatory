@@ -142,6 +142,8 @@ describe("recurring input", () => {
       const distinct = group().map((row, i) => ({ ...row, cwd: i % 2 ? other : "/work/team/repo" }));
       expect(efficiencyPatterns(distinct, prices, events).coverage.small.sessions).toBe(10);
     }
+    const mixed = group().map((row, i) => ({ ...row, cwd: i % 2 ? "/\\work/team\\repo" : "/\\work/team/repo" }));
+    expect(efficiencyPatterns(mixed, prices, events).coverage.small.sessions).toBe(10);
     expect(efficiencyPatterns(rows.map(row => ({ ...row, cwd: "../../" })), prices, events).coverage.missing.sessions).toBe(10);
   });
 

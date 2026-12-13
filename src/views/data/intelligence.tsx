@@ -121,7 +121,10 @@ export function UsageIntelligence({
     );
   }
 
-  const effortUnavailable = facets.effort !== "all" && !insights.facets.effortAvailable;
+  // A second tab can disable indexing before this tab's status poll succeeds.
+  // Never expose retained analysis while either response reports a disabled index.
+  const disabled = !insights.facets.effortAvailable || effort.status?.enabled === false;
+  const effortUnavailable = facets.effort !== "all" && disabled;
   return (
     <>
       <section className="intelligence-heading">
@@ -135,7 +138,7 @@ export function UsageIntelligence({
       <AllowanceProfiles
         updating={updatingPolicy}
         profiles={insights.profiles}
-        modelEffort={modelEffort.data}
+        modelEffort={disabled ? null : modelEffort.data}
         effortStatus={effort.status}
         policy={facets.policy}
         onPolicyChange={(policy) => onFacets({ policy })}
@@ -170,8 +173,9 @@ export function UsageIntelligence({
             facets={facets}
             onChange={onFacets}
             onOpenSession={onOpenSession}
-            effortBySession={effort.decoded}
-            aside={<ReasoningEffortAnalysis effort={effort} projects={projectOptions} />}
+            effortBySession={disabled ? new Map() : effort.decoded}
+            aside={disabled ? <p className="effort-empty" id="effort-analysis">Effort indexing is off.</p> :
+              <ReasoningEffortAnalysis effort={effort} projects={projectOptions} />}
           />
           <section className="measure-grid">
             <InferenceVolume insights={insights} />

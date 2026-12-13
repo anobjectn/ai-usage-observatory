@@ -2238,6 +2238,8 @@ await test("disabled insights clear open quota details before the status poll", 
     click(".pattern-examples summary");
     const measured = () => document.querySelector(".pattern-examples")?.textContent?.includes("observed account change") === true;
     await waitFor(measured, "No quota evidence before disabling");
+    await waitFor(() => Boolean(document.querySelector(".provider-effort-pie") && document.querySelector(".effort-board tbody tr")),
+      "Missing effort evidence before disabling");
     holdStatus = true;
     // Simulate another tab disabling indexing while this tab still has the old status.
     const response = await originalFetch("/api/effort/settings", {
@@ -2249,6 +2251,7 @@ await test("disabled insights clear open quota details before the status poll", 
       !document.querySelector(".pattern")?.textContent?.includes("Try a checkpoint") &&
       document.querySelector(".profile-grid")?.getAttribute("aria-busy") === "false", "No neutral comparison after disabling");
     assert(!measured() && !document.querySelector(".pattern-examples details[open]"), "Old quota evidence survived");
+    assert(!document.querySelector(".provider-effort-pie, .effort-board tbody tr"), "Old effort evidence survived");
   } finally {
     appRoot.unmount();
     history.replaceState({}, "", previousUrl);
