@@ -182,7 +182,7 @@ test URL; the normal app remains available on its existing port.
 <details>
 <summary>Private remote access with Tailscale</summary>
 
-Remote access is disabled by default. The app stays bound to localhost unless you explicitly allow a remote hostname. To expose it privately through [Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve), add the Mac's exact Tailscale DNS name to an ignored `.env.local` file (see `.env.example`) without a scheme or port:
+Remote access is disabled by default. The app stays bound to localhost even when [Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve) forwards requests from your tailnet. To allow those requests, add the Mac's exact Tailscale DNS name to an ignored `.env.local` file (see `.env.example`) without a scheme or port.
 
 ```dotenv
 USAGE_OBSERVATORY_ALLOWED_HOSTS=your-mac.your-tailnet.ts.net
@@ -325,30 +325,33 @@ History and per-session views need quota-service v1.3.0 or newer; tier assignmen
 ## How the data is assembled
 
 <a href="docs/setup-diagram.png">
-  <img src="docs/setup-diagram.png" width="100%" alt="Diagram of the local setup: agent session records feed five collectors in the Observatory server on 127.0.0.1:4318, which build an in-memory snapshot backed by SQLite and serve it to the browser through /api. Four wires cross the edge of the machine: provider usage endpoints through the optional quota-service, the LiteLLM price list, the npm registry, and an optional Tailscale Serve path to your own devices.">
+  <img src="docs/setup-diagram.png" width="100%" alt="The local server combines ccusage reports with project and session metadata, including Google Antigravity conversations. Warp and optional quota-service readings follow separate paths. The browser reads the local API. Reports stay in memory and SQLite stores settings, annotations and indexes.">
 </a>
 
-<sub>How the pieces connect (click for full size; the editable source is [`docs/setup-diagram.svg`](docs/setup-diagram.svg)) — everything inside the frame runs on 127.0.0.1; the four wires that cross its edge say what they carry</sub>
+[Full-size diagram](docs/setup-diagram.png) · [Editable SVG](docs/setup-diagram.svg) · [Collection and storage details](docs/ARCHITECTURE.md#collection-flow)
 
 | Signal | Source |
 | --- | --- |
-| Tokens and API-equivalent cost | Pinned [`ccusage`](https://github.com/ccusage/ccusage) analytics over local records. |
-| Session and project attribution | Local Claude Code and Codex session files, read through a metadata-only path index. |
-| Antigravity sessions | Tokens, cost, and calendar rows from `ccusage`, pointed at every local Antigravity data directory. Workspace, effort label, reasoning split, and step times from the Observatory's own read-only metadata reader, joined by conversation ID. |
-| Model x effort | Optional derived index of session files. Stores categorical aggregates, never reasoning text. |
+| Usage and estimated API cost | The pinned [`ccusage`](https://github.com/ccusage/ccusage) reads local agent records, including Claude Code, Codex and Google Antigravity. |
+| Project attribution | The path index reads session IDs and working directories from Claude Code and Codex logs. It also checks GitHub Copilot session events for working directories. |
+| Google Antigravity | `ccusage` counts usage from the IDE, CLI and T3 Code databases. A separate reader adds the workspace, effort, reasoning-token split and step times by conversation ID. The join counts each conversation once. |
+| Warp | The Observatory reads Warp’s SQLite ledger directly. Tokens contribute to usage totals. Credits stay separate from API cost estimates. |
+| Model × effort | An optional index stores counts and categories from Claude Code and Codex logs. Antigravity supplies effort labels in its own metadata. |
 | Session verdict | A rating you record. It is never inferred. |
-| Provider capacity | Optional `quota-service` instance. Does not change local usage totals. |
+| Provider capacity | The optional [`quota-service`](#provider-allowance-data) supplies limits, resets, credits and history independently of token counts. |
 
 > [!IMPORTANT]
 > The data model assumes one Claude Code account and one Codex account per machine. Activity from several accounts on one provider is combined. See [Measurement boundaries](#measurement-boundaries).
 
 ## Privacy
 
-Usage records, derived indexes, annotations, and app state stay on the machine running the Observatory. The server binds to localhost, sends no telemetry, and uploads no prompts, responses, or usage records. `ccusage` may fetch current pricing data; that request carries none of your usage.
+The server binds to localhost. It stores indexes, annotations and settings on your machine and sends no telemetry. Your browser reads reports through the local API. If you enable Tailscale Serve, devices you authorize can also view the dashboard.
+
+**Network access.** The Observatory and `ccusage` can fetch public pricing data. The Observatory checks npm for `ccusage` releases, checks benchmark availability and contacts the Git remote for [app updates](#check-for-and-install-updates). These checks send no prompts, replies or usage records. The optional `quota-service` uses your provider accounts to read allowances.
 
 - **Path index:** default, metadata-only. Reads only the opening bytes of each session file to recover the session ID and working directory. Codex rollouts compressed to `.jsonl.zst` are read the same way and keep their session ID. A rollout found both plain and compressed is counted once, from the plain copy as `ccusage` does; source health flags a plain copy older than its compressed copy, which usually means it was restored from a backup.
 - **Effort indexing:** opt-in, off by default. Stores categories and counts only, never prompts, responses, reasoning, commands, tool data, or file contents.
-- **Session detail:** the one place your own prompts and sampled assistant output appear. Read on demand, sent only to your localhost browser, never stored.
+- **Session detail:** when you open a supported session, the server reads prompts and sampled replies on demand and sends them to the requesting browser. The Observatory does not save a copy.
 - **Antigravity:** collection is content-free. `ccusage` reads each conversation database for its usage records, and opens it the normal SQLite way, which can leave `-wal` and `-shm` files beside it. The Observatory's own metadata reader decodes only usage, model, and timing fields. It never decodes, stores, or returns prompts, replies, titles, reasoning, or tool payloads, though the size-capped metadata records it reads can contain prompt bytes that it skips. It does not create such files, except in one narrow race described under full privacy details. Session detail is the one place Antigravity prompts and replies appear, as for the other providers: when you open a session, its own database is read on demand for your prompts, the final reply text, tool names, and the files edit and write tools changed. Reasoning and tool output are never read, and nothing is stored.
 
 State lives in `.usage-observatory/data.db` (ignored by Git). Set `USAGE_OBSERVATORY_DB` to move it and `QUOTA_SERVICE_URL` to use another quota-service address.
@@ -404,9 +407,9 @@ and a third for session detail:
   the user's request (without the context the harness injects around it), the
   final reply (never the reasoning), tool names, and the arguments of edit and
   write tool calls, for their paths and line counts. Tool results and command
-  output are never selected. The result is sent only to your localhost browser
-  and is not stored; a database that cannot be read safely shows the session's
-  metadata with an empty, unavailable detail.
+  output are never selected. The server sends the result to the requesting
+  browser without saving it. If the database cannot be read safely, the
+  session's metadata remains visible and detail is unavailable.
 
 Set `ANTIGRAVITY_DATA_DIRS` to read other directories instead; all three
 readers then use exactly that list, and session detail opens only a database
@@ -430,8 +433,9 @@ Session detail is the one place where your own prompts and sampled assistant
 output appear. When you open a session, the server reads its file on demand and
 returns recent user prompts plus bounded assistant-visible text samples so you
 can identify the work. Reasoning, tool arguments, and tool results are excluded.
-The response is sent only to your localhost browser and is not stored in the
-database. The server does not retain the transcript read after serving it.
+The server sends the response to the requesting browser, including a browser
+connected through Tailscale Serve if you enabled private remote access. It
+does not retain the transcript read after serving it.
 
 Session-detail action menus can reveal a transcript or listed changed file in
 Finder, open it in Visual Studio Code, or send it to the macOS default text
@@ -520,7 +524,7 @@ The Observatory works with or without live quota data.
 
 **Without a quota service**, tokens, cost, sessions, projects, models, effort analysis, and Claude Code activity blocks all work. Live headroom, resets, and credits are unavailable, and the Observatory never invents an allowance estimate. Quota-event markers and history-based analysis need a previously collected, compatible quota-history database.
 
-**With [`quota-service`](https://github.com/anobjectn/quota-service)**, a separate local-first macOS service, you get provider-reported allowance windows, resets, credits (Anthropic usage credits, Codex banked resets, optional Warp request pool), source freshness, and quota history. It reads existing local provider credentials, enables Codex and Anthropic by default, and can include Warp.
+**With [`quota-service`](https://github.com/anobjectn/quota-service)**, a separate local-first macOS service, you get provider-reported allowance windows, resets, credits (Anthropic usage credits, Codex banked resets, optional Warp request pool), source freshness, and quota history. It reads existing local provider credentials and enables Codex and Anthropic by default. You can also enable Warp and, with quota-service v1.6.0 or newer, Google Antigravity.
 
 ```bash
 git clone https://github.com/anobjectn/quota-service.git

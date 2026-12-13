@@ -1,14 +1,18 @@
 # Architecture and data contracts
 
 <a href="setup-diagram.png">
-  <img src="setup-diagram.png" width="100%" alt="Diagram of the local setup: agent session records feed five collectors in the Observatory server, which build an in-memory snapshot backed by SQLite and serve it to the browser through /api. The optional quota-service companion supplies provider allowance data. Four wires cross the edge of the machine: provider usage endpoints, the LiteLLM price list, the npm registry, and an optional Tailscale Serve path.">
+  <img src="setup-diagram.png" width="100%" alt="The local server combines ccusage reports with project and session metadata, including Google Antigravity conversations. Warp and optional quota-service readings follow separate paths. The browser reads the local API. Reports stay in memory and SQLite stores settings, annotations and indexes.">
 </a>
 
-<sub>Click for full size. The editable source is <a href="setup-diagram.svg"><code>setup-diagram.svg</code></a>.</sub>
+[Full-size diagram](setup-diagram.png) · [Editable SVG](setup-diagram.svg) · [Network access and privacy](../README.md#privacy)
 
 ## Boundary
 
 The React frontend only consumes normalized local API responses. It never reads agent records or raw `ccusage` JSON directly.
+
+The diagram shows the default production addresses. Bun serves the UI and `/api` on
+`127.0.0.1:4318`. In development, Vite serves the UI on port 5173 and proxies API requests
+to Bun. The optional `quota-service` listens separately on `127.0.0.1:8787` by default.
 
 `src/App.tsx` owns navigation, global filters, and the application shell. Each of the six views
 loads through a dynamic import. Shared calculations live in `src/app/analytics.ts`; charts,
@@ -101,11 +105,12 @@ as a restart for up to 15 minutes, and reloads once when the job completes.
 ## Collection flow
 
 1. The server invokes the project-pinned `node_modules/.bin/ccusage` binary. It runs without
-   `--offline`, so ccusage fetches LiteLLM pricing and falls back to its embedded catalog when
-   that fetch fails.
+   `--offline`, so ccusage can fetch pricing from LiteLLM and models.dev and fall back to
+   bundled rates when available.
    Each subprocess has a 60-second deadline. A timeout terminates only that child and follows
    the existing collection-failure path that retains the prior snapshot.
-2. Zod validates unified, block, and Claude project-instance reports.
+2. Zod validates two reports. The unified report supplies daily, weekly, monthly and session
+   rows. The recent blocks report supplies Claude Code activity blocks.
 3. The pricing rate card resolves from the SQLite cache or the bundled
    `server/rate-card-fallback.json`, and refreshes from LiteLLM in the background once a day
    (never awaited by a collection tick; `USAGE_OBSERVATORY_OFFLINE_PRICING=1` pins it offline).
@@ -119,7 +124,7 @@ as a restart for up to 15 minutes, and reloads once when the job completes.
    from the npm registry once a day, caches it in SQLite, and honors the same offline switch.
    The ccusage source-health entry shows how many stable releases the pin trails, and reads as
    degraded once the pin has trailed for more than 30 days. The check never upgrades anything.
-3. The metadata-only path indexer incrementally reads session file heads when mtimes change. It
+4. The metadata-only path indexer incrementally reads session file heads when mtimes change. It
    indexes Claude and Codex transcripts, and the `events.jsonl` of each Copilot session for its
    working directory only (untested against real Copilot data). Copilot files never enter the effort catalog, but they are part of
    the fingerprint that decides whether ccusage runs again. So is every Antigravity conversation
@@ -127,8 +132,9 @@ as a restart for up to 15 minutes, and reloads once when the job completes.
    lands only in the log, triggers a re-collection. An agent that `providerFromAgent`
    does not recognize has no quota, effort index, or chart series; the Agent filter still lists
    it, and both analysis endpoints scope it through the `other` provider value.
-4. Native report sessions are joined to indexed paths without copying transcript content.
-   Warp (`server/warp.ts`) sits beside `ccusage` and reads Warp's SQLite ledger.
+5. Native report sessions are joined to indexed paths without copying transcript content.
+   The Warp reader (`server/warp.ts`) reads Warp's SQLite ledger directly. The collector adds
+   Warp tokens to usage totals and tracks credits separately from API cost estimates.
    Google Antigravity is a `ccusage` agent with a metadata reader beside it:
    - **ccusage.** ccusage reads Antigravity's per-conversation SQLite databases itself, but finds
      only its default directories (`~/.gemini/antigravity`, `-cli`, `-ide`, `-backup`, `-acp`,
@@ -245,10 +251,11 @@ as a restart for up to 15 minutes, and reloads once when the job completes.
      `antigravity:<family>` under Antigravity and `model:<family>` under Google. Each matches only
      its own agents' sessions, so neither checks, clears, or collapses the other; the same tokens
      reach `/api/effort` and `/api/insights` as `modelFamilies`.
-5. Project activity groups joined session totals by provider, working directory, and local last-activity day. A session spanning multiple days is attributed to its latest activity day.
-6. Path rules are evaluated on demand, so edits apply retroactively.
-7. A successful in-memory snapshot replaces the prior one. A failure preserves the last success and marks it stale.
-8. When the private effort index is enabled, the complete reconciled path catalog schedules an
+6. Project activity groups joined session totals by provider, working directory, and local last-activity day. A session spanning multiple days is attributed to its latest activity day.
+7. Path rules are evaluated on demand, so edits apply retroactively.
+8. A successful in-memory snapshot replaces the prior one. A failure preserves the last success and marks it stale.
+   [Quota readings](#quota-integration) can refresh independently of the usage report.
+9. When the private effort index is enabled, the complete reconciled path catalog schedules an
    incremental byte scan after the snapshot succeeds. Requests never await transcript parsing.
 
 ## Stable session identity
