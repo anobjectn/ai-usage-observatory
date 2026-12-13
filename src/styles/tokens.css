@@ -26,6 +26,13 @@
   --palette-clay: #d97757;
   --palette-silver: #eaeaea;
   --palette-peach: #ffe3c2;
+  --palette-apricot: #ffad87;
+  --palette-sky: #75baff;
+  --palette-mint: #78e6d1;
+  --palette-wheat: #f4d58e;
+  --palette-midnight: #1f3a55;
+  --palette-slate-glass: #1b293cea;
+  --palette-navy-glass: #111c2ef5;
   /* Muted secondary hues for model families without a fixed colour. */
   --palette-sage: #7fb3a5;
   --palette-lavender: #b39ddb;
@@ -121,10 +128,10 @@
   --color-family-fallback-6: var(--palette-fern);
   /* Charts (components/chart-theme.ts). Axis labels sit between subtle and muted text so small
      numerals stay legible; category labels (model names) read brighter. */
-  --activity-anthropic: #ffad87;
-  --activity-antigravity: #75baff;
-  --activity-codex: #78e6d1;
-  --activity-warp: #f4d58e;
+  --activity-anthropic: var(--palette-apricot);
+  --activity-antigravity: var(--palette-sky);
+  --activity-codex: var(--palette-mint);
+  --activity-warp: var(--palette-wheat);
   --color-chart-grid: var(--color-border);
   --color-chart-label: color-mix(in srgb, var(--color-text) 56%, var(--color-bg));
   --color-chart-label-strong: color-mix(in srgb, var(--color-text) 72%, var(--color-bg));
@@ -260,8 +267,8 @@
   --shadow-modal: 0 35px 100px color-mix(in srgb, var(--color-shadow) 60%, transparent);
   --shadow-inset: inset 0 1px 2px color-mix(in srgb, var(--color-shadow) 25%, transparent);
   /* Panel and card fill: a raised-to-sunken sheen over the scene. */
-  --gradient-sky: radial-gradient(ellipse 70% 560px at 62% 0%, #1f3a55, transparent);
-  --gradient-panel: linear-gradient(145deg, #1b293cea, #111c2ef5);
+  --gradient-sky: radial-gradient(ellipse 70% 560px at 62% 0%, var(--palette-midnight), transparent);
+  --gradient-panel: linear-gradient(145deg, var(--palette-slate-glass), var(--palette-navy-glass));
   /* Motion. */
   --ease-standard: cubic-bezier(.4,0,.2,1);
   --ease-decelerate: cubic-bezier(0,0,.2,1);

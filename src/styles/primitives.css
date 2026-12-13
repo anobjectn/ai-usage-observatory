@@ -1282,28 +1282,6 @@ td>small {
   margin: 0 0 var(--space-2);
 }
 
-.tooltip-columns__date {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1-5);
-  min-width: 0;
-  margin: 0;
-}
-.tooltip-columns__date>.tooltip-date-label {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  margin: 0;
-}
-.chart-tooltip .tooltip-date-label {
-  color: var(--color-text);
-  font: 500 var(--text-xs)/1.2 var(--font-label);
-  letter-spacing: 0;
-}
-.tooltip-columns__date .chart-tooltip__context--inline {
-  flex: 0 0 auto;
-}
 .tooltip-columns>span {
   margin: 0;
 }

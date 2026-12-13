@@ -87,18 +87,12 @@ export function metricRangeRows(
   return sorted.filter((row) => row.period >= bounds.from && row.period <= bounds.to);
 }
 
-function readableDate(value: string, includeYear = false, style: "short" | "numeric" = "short") {
+function readableDate(value: string, includeYear = false) {
   return new Date(`${value}T12:00:00`).toLocaleDateString(undefined, {
-    month: style,
+    month: "short",
     day: "numeric",
     ...(includeYear ? { year: "numeric" as const } : {}),
   });
-}
-
-/** Locale-aware numeric date (e.g. "7/31" in en-US, "31/7" in fr-FR) for compact display
- * alongside a machine-readable `<time dateTime>` value, which callers should set to `value`. */
-export function numericDate(value: string, includeYear = false) {
-  return readableDate(value, includeYear, "numeric");
 }
 
 export function dateRangeLabel(range: DateRange | null) {

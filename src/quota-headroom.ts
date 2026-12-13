@@ -28,27 +28,14 @@ function constrainedHeadroom(provider: QuotaProvider | undefined) {
 export type DailyHeadroom = { anthropic: number | null; codex: number | null; antigravity: number | null };
 export type HeadroomProvider = keyof DailyHeadroom;
 
-/** Window headroom (100 − used%) per calendar day in the reporting timezone.
- * Weekly headroom is the day's last observation. Five-hour headroom is the
- * day's lowest observation: the window cycles several times inside one daily
- * bucket, so its last reading would alias badly, but its low point shows how
- * close the day came to the short limit. Days without an observation stay
- * absent — the chart bridges gaps visually rather than inventing readings. */
-export function dailyHeadroomSeries(
+/** Use the reporting time zone for both day and hour buckets. Within a bucket,
+ * take the latest weekly reading and the lowest five-hour balance. Leave gaps
+ * where there are no observations. */
+export function timelineHeadroomSeries(
   history: QuotaHistory | undefined,
   periods: string[],
   timeZone = systemTimeZone(),
   window: "weekly" | "fiveHour" = "weekly",
-): Map<string, DailyHeadroom> {
-  return timelineHeadroomSeries(history, periods, timeZone, window);
-}
-
-/** For a single day, use the same reporting-zone hours as session activity and quota events. */
-export function timelineHeadroomSeries(
-  history: QuotaHistory | undefined,
-  periods: string[],
-  timeZone: string,
-  window: "weekly" | "fiveHour",
   hourlyDate?: string,
 ): Map<string, DailyHeadroom> {
   const result = new Map<string, DailyHeadroom>();

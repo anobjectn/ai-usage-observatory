@@ -95,52 +95,6 @@ export const providerSeries = [
   { key: "antigravity", label: "Antigravity", color: "var(--color-provider-antigravity)" },
 ] as const;
 
-const stackedProviderSeries = [...providerSeries].reverse();
-
-type ActivityAxisTickProps = {
-  x?: number | string;
-  y?: number | string;
-  payload?: { value?: string };
-  tokens: Array<{ color: string; value: number }>;
-};
-
-export function ActivityAxisTick({ x = 0, y = 0, payload, tokens }: ActivityAxisTickProps) {
-  const visibleTokens = tokens.filter((item) => item.value > 0);
-  const labels = visibleTokens.length
-    ? visibleTokens
-    : [{ color: "var(--color-text-subtle)", value: 0 }];
-  return (
-    <g transform={`translate(${Number(x)} ${Number(y)})`}>
-      <text
-        x={0}
-        y={4}
-        fill="var(--color-chart-label)"
-        fontSize="var(--chart-text-compact)"
-        fontFamily="var(--chart-font)"
-        textAnchor="middle"
-        dominantBaseline="hanging"
-      >
-        {periodTickLabel(String(payload?.value ?? ""))}
-      </text>
-      {labels.map((item, index) => (
-        <text
-          key={`${item.color}-${index}`}
-          x={0}
-          y={19 + index * 13}
-          fill={item.color}
-          fontSize="var(--chart-text-tick)"
-          fontFamily="var(--chart-font)"
-          fontWeight={600}
-          textAnchor="middle"
-          dominantBaseline="hanging"
-        >
-          {formatCompact(item.value)}
-        </text>
-      ))}
-    </g>
-  );
-}
-
 /** The chart series an agent draws in. Delegates to the one provider mapper, so a session can
  * never be one provider in a chart and another in a filter. */
 export function providerKey(agent: string) {
@@ -211,13 +165,6 @@ export function periodTickLabel(value: string) {
     day: "numeric",
   });
   return `${weekday} ${period}`;
-}
-
-export function hourTickLabel(value: string) {
-  return new Date(Date.UTC(2000, 0, 1, Number(value))).toLocaleTimeString(undefined, {
-    hour: "numeric",
-    timeZone: "UTC",
-  });
 }
 
 export function formatDuration(ms: number | null | undefined): string {

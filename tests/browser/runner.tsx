@@ -98,8 +98,8 @@ await test("a custom day stays hourly across views and returns to the rolling ra
   click('aside nav button[aria-label="Explorer"]');
   await waitFor(() => Boolean(document.querySelector(".explorer-main")) && hourly(), "Explorer lost the hourly selection");
   calendar().click();
-  await waitFor(() => Boolean(document.querySelector(".time-range-segmented")), "Explorer did not open the presets");
-  const preset = [...document.querySelectorAll<HTMLButtonElement>(".time-range-segmented button")].find((b) => b.textContent === "30d")!;
+  await waitFor(() => Boolean(document.querySelector("[aria-label='Rolling periods']")), "Explorer did not open the presets");
+  const preset = [...document.querySelectorAll<HTMLButtonElement>("[aria-label='Rolling periods'] button")].find((b) => b.textContent === "30d")!;
   preset.click();
   await waitFor(() => !hourly() && !location.search.includes("from=") && !location.search.includes("to="), "Rolling range kept a custom bound");
   click('aside nav button[aria-label="Overview"]');
@@ -570,7 +570,7 @@ await test("date changes keep global agents and the chosen headroom through miss
     ? Response.json(data) : originalFetch(input, init)) as typeof window.fetch;
   window.history.replaceState(null, "", "?view=overview&agent=agent:codex&agent=agent:antigravity");
   const appRoot = createRoot(rootElement);
-  const button = (label: string) => [...document.querySelectorAll<HTMLButtonElement>(".activity-graph button, .time-range-segmented button")]
+  const button = (label: string) => [...document.querySelectorAll<HTMLButtonElement>(".activity-graph button, [aria-label='Rolling periods'] button")]
     .find((node) => node.textContent === label);
   const active = (label: string) => button(label)?.getAttribute("aria-pressed") === "true";
   const changeRange = async (preset: string) => {

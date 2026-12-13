@@ -170,7 +170,7 @@ export function TimeRangeControl({
         <div className="date-range-popover" ref={popover} role="dialog" aria-label={label}>
           <div className="date-range-popover__head">
             <b>Recent activity</b>
-            <div className="segmented time-range-segmented" role="group" aria-label="Rolling periods" ref={presets}>
+            <div className="segmented" role="group" aria-label="Rolling periods" ref={presets}>
               {timeOptions.map((option) => (
                 <button
                   type="button"

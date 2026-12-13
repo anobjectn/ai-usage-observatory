@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { DashboardData, QuotaProvider } from "./types";
-import { dailyHeadroomSeries, providerHeadroom, timelineHeadroomSeries } from "./quota-headroom";
+import { providerHeadroom, timelineHeadroomSeries } from "./quota-headroom";
 
 function quotas(providers: QuotaProvider[]): DashboardData["quotas"] {
   return { available: true, usage: { generatedAt: 0, providers }, collectedAt: "2026-07-19T00:00:00Z" };
@@ -61,7 +61,7 @@ describe("providerHeadroom", () => {
   });
 });
 
-describe("dailyHeadroomSeries", () => {
+describe("timelineHeadroomSeries", () => {
   const TZ = "America/New_York";
   const at = (iso: string) => new Date(iso).getTime();
 
@@ -89,7 +89,7 @@ describe("dailyHeadroomSeries", () => {
   });
 
   test("keeps each day's last weekly observation per provider as headroom", () => {
-    const map = dailyHeadroomSeries(
+    const map = timelineHeadroomSeries(
       history([
         { provider: "anthropic", window: "weekly", capturedAt: at("2026-08-28T10:00:00-04:00"), usedPercent: 20, resetsAt: null, cycleId: "a" },
         { provider: "anthropic", window: "weekly", capturedAt: at("2026-08-28T22:00:00-04:00"), usedPercent: 34, resetsAt: null, cycleId: "a" },
@@ -105,7 +105,7 @@ describe("dailyHeadroomSeries", () => {
   });
 
   test("buckets observations by the reporting timezone, not UTC", () => {
-    const map = dailyHeadroomSeries(
+    const map = timelineHeadroomSeries(
       history([
         // 03:00 UTC on the 29th is still Aug 28 in New York.
         { provider: "codex", window: "weekly", capturedAt: at("2026-08-29T03:00:00Z"), usedPercent: 50, resetsAt: null, cycleId: "c" },
@@ -117,7 +117,7 @@ describe("dailyHeadroomSeries", () => {
   });
 
   test("keeps each day's lowest five-hour observation per provider as headroom", () => {
-    const map = dailyHeadroomSeries(
+    const map = timelineHeadroomSeries(
       history([
         { provider: "anthropic", window: "fiveHour", capturedAt: at("2026-08-28T09:00:00-04:00"), usedPercent: 40, resetsAt: null, cycleId: "a" },
         { provider: "anthropic", window: "fiveHour", capturedAt: at("2026-08-28T13:00:00-04:00"), usedPercent: 92, resetsAt: null, cycleId: "a" },
@@ -141,13 +141,13 @@ describe("dailyHeadroomSeries", () => {
       { provider: "antigravity", window: "fiveHour", capturedAt: at("2026-08-28T18:00:00-04:00"), usedPercent: 12, resetsAt: null, cycleId: "g" },
       { provider: "anthropic", window: "weekly", capturedAt: at("2026-08-28T20:00:00-04:00"), usedPercent: 50, resetsAt: null, cycleId: "a" },
     ]);
-    expect(dailyHeadroomSeries(series, ["2026-08-28"], TZ).get("2026-08-28"))
+    expect(timelineHeadroomSeries(series, ["2026-08-28"], TZ).get("2026-08-28"))
       .toEqual({ anthropic: 50, codex: null, antigravity: 60.4 });
-    expect(dailyHeadroomSeries(series, ["2026-08-28"], TZ, "fiveHour").get("2026-08-28")?.antigravity)
+    expect(timelineHeadroomSeries(series, ["2026-08-28"], TZ, "fiveHour").get("2026-08-28")?.antigravity)
       .toBeCloseTo(27.6, 5);
   });
 
   test("returns an empty map without a series", () => {
-    expect(dailyHeadroomSeries(undefined, ["2026-08-28"], TZ).size).toBe(0);
+    expect(timelineHeadroomSeries(undefined, ["2026-08-28"], TZ).size).toBe(0);
   });
 });

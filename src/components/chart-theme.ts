@@ -33,9 +33,6 @@ export const chartActiveDot = (stroke: string) => ({
   strokeWidth: 2,
 });
 
-/** Bar corner radii (Recharts takes numbers, so these cannot read --radius-* tokens). Columns
- * round their top; horizontal rows round their end. */
-export const chartColumnRadius: [number, number, number, number] = [3, 3, 0, 0];
 export const chartRowRadius: [number, number, number, number] = [0, 6, 6, 0];
 
 /** Area fills fade from these opacities at the line to the baseline. */
