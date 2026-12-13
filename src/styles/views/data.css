@@ -580,12 +580,6 @@
   border-radius: var(--radius-control);
   background: var(--color-surface);
 }
-.finding.severity-opportunity {
-  border-left-color: var(--color-warn);
-}
-.finding.severity-urgent {
-  border-left-color: var(--color-danger);
-}
 .finding.severity-notice {
   border-left-color: var(--color-info);
 }
