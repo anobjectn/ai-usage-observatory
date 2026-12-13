@@ -1,6 +1,7 @@
 import { createRoot } from "react-dom/client";
 import { useCallback } from "react";
 import { App } from "../../src/App";
+import { activityDisplayStorageKey } from "../../src/app/preferences";
 import { quotaRetryDelaysMs, useSessionQuotaContexts } from "../../src/hooks/use-session-quota-contexts";
 import { useUpdate } from "../../src/hooks/use-update";
 import { UpdateControl } from "../../src/components/update-control";
@@ -551,6 +552,7 @@ await test("a late save acknowledgment does not replace a newer note", async () 
 root.unmount();
 
 await test("date changes keep global agents and the chosen headroom through missing readings and hourly activity", async () => {
+  localStorage.removeItem(activityDisplayStorageKey);
   const originalFetch = window.fetch;
   const originalUrl = location.href;
   const data = dashboardFixture();
@@ -633,8 +635,14 @@ await test("date changes keep global agents and the chosen headroom through miss
     button("All agents")!.click();
     await changeRange("14d");
     assert(active("All agents"), "Combined headroom was reset");
+    const oldPlot = document.querySelector(".activity-plot")!;
+    appRoot.render(<App key="reopened" />);
+    await waitFor(() => !oldPlot.isConnected && active("Overlay") && active("Cost"),
+      "Reopening the app lost the chart style or measure");
+    assert(!document.querySelector(".activity-pin"), "A previous date was pinned on reopen");
   } finally {
     appRoot.unmount();
+    localStorage.removeItem(activityDisplayStorageKey);
     window.history.replaceState(null, "", originalUrl);
     window.fetch = originalFetch;
   }
@@ -1254,6 +1262,7 @@ await test("provider bars share a floor and quiet days retain quota events on sm
   } finally {
     fixtureRoot.unmount();
     remove();
+    localStorage.removeItem(activityDisplayStorageKey);
   }
 });
 
@@ -1292,6 +1301,7 @@ await test("a headroom line with readings on one day shows as a dot", async () =
 });
 
 await test("Antigravity draws weekly and five-hour headroom lines and reach markers on the activity chart", async () => {
+  localStorage.removeItem(activityDisplayStorageKey);
   localStorage.removeItem("usage-observatory:headroom-lines");
   const { doc, root: fixtureRoot, remove } = frameRoot(1280);
   try {
@@ -1370,6 +1380,7 @@ await test("Antigravity draws weekly and five-hour headroom lines and reach mark
   } finally {
     fixtureRoot.unmount();
     remove();
+    localStorage.removeItem(activityDisplayStorageKey);
     localStorage.removeItem("usage-observatory:headroom-lines");
   }
 });

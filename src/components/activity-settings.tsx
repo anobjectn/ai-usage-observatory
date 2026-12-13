@@ -1,16 +1,15 @@
-import { createContext, useCallback, useContext, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
+import { createContext, useCallback, useContext, useEffect, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
+import { savedActivityDisplay, saveActivityDisplay, type ActivityDisplay } from "../app/preferences";
 import type { HeadroomProvider } from "../quota-headroom";
 
-export type Layout = "separate" | "overlay" | "agents";
+export type Layout = ActivityDisplay["layout"];
 type Choice = HeadroomProvider | "all";
-type Settings = {
-  layout: Layout;
-  cost: boolean;
+type Settings = ActivityDisplay & {
   events: boolean;
   headroom?: { scope: string; choice: Choice };
 };
 
-const defaults: Settings = { layout: "separate", cost: false, events: true };
+const initialSettings = (): Settings => ({ ...savedActivityDisplay(), events: true });
 const SettingsContext = createContext<{
   scope: string;
   showCache: boolean;
@@ -20,7 +19,7 @@ const SettingsContext = createContext<{
 // The plotted points and pins belong to a date range. Chart preferences outlive
 // that range, even when it has no activity or switches from days to hours.
 export function ActivitySettingsProvider({ scope, showCache, children }: { scope: string; showCache: boolean; children: ReactNode }) {
-  const state = useState(defaults);
+  const state = useState(initialSettings);
   return <SettingsContext.Provider value={{ scope, showCache, state }}>{children}</SettingsContext.Provider>;
 }
 
@@ -30,8 +29,12 @@ export function useActivityCache() {
 
 export function useActivitySettings() {
   const shared = useContext(SettingsContext);
-  const local = useState(defaults);
+  const local = useState(() => shared?.state[0] ?? initialSettings());
   const [settings, set] = shared?.state ?? local;
+  const { layout, cost } = settings;
+  useEffect(() => {
+    saveActivityDisplay({ layout, cost });
+  }, [layout, cost]);
   const scope = shared?.scope ?? "";
   const setChoice = useCallback((choice: Choice) => {
     set((prev) => ({ ...prev, headroom: { scope, choice } }));

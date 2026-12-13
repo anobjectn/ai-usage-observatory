@@ -66,6 +66,8 @@ export const quickOverviewShowSecondsStorageKey = "usage-observatory:quick-overv
 
 export const headroomLinesStorageKey = "usage-observatory:headroom-lines";
 
+export const activityDisplayStorageKey = "usage-observatory:activity-display";
+
 export const benchmarkModalSizeStorageKey = "usage-observatory:benchmark-modal-size";
 
 export const appearanceModalSizeStorageKey = "usage-observatory:appearance-modal-size";
@@ -197,6 +199,31 @@ export function saveHeadroomLines(lines: HeadroomLineKey[]) {
     localStorage.setItem(headroomLinesStorageKey, JSON.stringify({ shown: lines, known: headroomLineKeys }));
   } catch {
     // Storage can be unavailable; the choice still applies until reload.
+  }
+}
+
+export type ActivityDisplay = {
+  layout: "separate" | "overlay" | "agents";
+  cost: boolean;
+};
+
+export function savedActivityDisplay(): ActivityDisplay {
+  try {
+    const value = JSON.parse(localStorage.getItem(activityDisplayStorageKey) ?? "null");
+    return {
+      layout: value?.layout === "overlay" || value?.layout === "agents" ? value.layout : "separate",
+      cost: value?.cost === true,
+    };
+  } catch {
+    return { layout: "separate", cost: false };
+  }
+}
+
+export function saveActivityDisplay({ layout, cost }: ActivityDisplay) {
+  try {
+    localStorage.setItem(activityDisplayStorageKey, JSON.stringify({ layout, cost }));
+  } catch {
+    // The current chart still works when browser storage is disabled.
   }
 }
 

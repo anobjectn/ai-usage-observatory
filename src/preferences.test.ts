@@ -1,5 +1,8 @@
 import { expect, test } from "bun:test";
 import {
+  activityDisplayStorageKey,
+  saveActivityDisplay,
+  savedActivityDisplay,
   defaultHeadroomLines,
   defaultProviderColors,
   headroomLinesStorageKey,
@@ -37,6 +40,25 @@ test("both Google colours are adjustable and survive a reload", () => {
     // A malformed value falls back to its default without disturbing the others.
     stored.set(providerColorsStorageKey, JSON.stringify({ anthropic: "#123456", google: "green" }));
     expect(savedProviderColors()).toMatchObject({ anthropic: "#123456", google: "#34a853", antigravity: "#4285f4" });
+  });
+});
+
+test("activity layout and measure survive reloads and fall back independently", () => {
+  withStorage((stored) => {
+    const defaults = { layout: "separate", cost: false } as const;
+    expect(savedActivityDisplay()).toEqual(defaults);
+    for (const layout of ["overlay", "agents", "separate"] as const) {
+      for (const cost of [true, false]) {
+        saveActivityDisplay({ layout, cost });
+        expect(savedActivityDisplay()).toEqual({ layout, cost });
+      }
+    }
+    stored.set(activityDisplayStorageKey, JSON.stringify({ layout: "unknown", cost: true }));
+    expect(savedActivityDisplay()).toEqual({ layout: "separate", cost: true });
+    stored.set(activityDisplayStorageKey, JSON.stringify({ layout: "agents", cost: "false" }));
+    expect(savedActivityDisplay()).toEqual({ layout: "agents", cost: false });
+    stored.set(activityDisplayStorageKey, "{broken");
+    expect(savedActivityDisplay()).toEqual(defaults);
   });
 });
 
