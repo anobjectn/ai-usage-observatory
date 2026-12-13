@@ -45,7 +45,6 @@ export function UsageIntelligence({
   onRated: () => void;
   onOpenSession: (sessionId: string) => void;
 }) {
-  const sessions = useMemo(() => new Map(data.sessions.map(s => [s.sessionId, s])), [data.sessions]);
   const { providers, modelFamilies } = useMemo(() => agentSelectionParams(agent), [agent]);
   const effort = useReasoningEffort({
     days,
@@ -166,11 +165,10 @@ export function UsageIntelligence({
       ) : (
         <>
           <RecurringPatterns range={dateRange} preset={days} indexKey={insights.facets.indexKey} filtered={facets.effort !== "all" || facets.outliers !== "all"}
-            report={insights.efficiency.recurring} data={data} sessions={sessions} target={patternTarget}
+            report={insights.efficiency.recurring} data={data} target={patternTarget}
             onWiden={["1", "3", "7", "14"].includes(days) ? onWiden : undefined}
             onRated={() => { onRated(); void effort.board.load(); }} onOpenSession={onOpenSession} />
           <EfficiencyFindings
-            sessions={sessions}
             updating={updatingFindings}
             insights={insights}
             facets={facets}

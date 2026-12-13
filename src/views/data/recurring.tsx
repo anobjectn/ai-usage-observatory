@@ -1,4 +1,4 @@
-import { useCallback } from "react";
+import { useCallback, useMemo } from "react";
 import { quotaResourceApplies } from "../../app/analytics";
 import { SessionQuotaContextPanel, SessionVerdictControl } from "../../components/session-detail";
 import { quotaContextVersion, useSessionQuotaContexts } from "../../hooks/use-session-quota-contexts";
@@ -114,17 +114,17 @@ function Coverage({ report }: { report: PatternReport }) {
   );
 }
 
-export function RecurringPatterns({ report, data, sessions = new Map(data.sessions.map(s => [s.sessionId, s])), onOpenSession, onRated, onWiden, target, filtered, range, preset, indexKey }: Actions & {
+export function RecurringPatterns({ report, data, onOpenSession, onRated, onWiden, target, filtered, range, preset, indexKey }: Actions & {
   report: PatternReport;
   range: DateRange | null;
   preset: MetricRange;
   indexKey: string;
   data: DashboardData;
-  sessions?: Map<string, Session>;
   onWiden?: () => void;
   filtered?: boolean;
   target: string | null;
 }) {
+  const sessions = useMemo(() => new Map(data.sessions.map(s => [s.sessionId, s])), [data.sessions]);
   const { patterns, coverage } = report;
   return (
     <section className="data-section patterns" id="patterns" tabIndex={-1}>

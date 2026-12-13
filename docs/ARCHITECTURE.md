@@ -379,6 +379,11 @@ all four token buckets regardless of the cache display toggle.
   grounds. An index revision in the insights response clears open quota evidence even if the
   status poll is late. A later revision retries a failed request. If daily totals are missing,
   comparison headings retain the selected preset.
+- Individual findings carry the four whole-session token counts from the same snapshot as
+  the rule. High-read findings include the observed reads per output token and group median.
+  The server selects Gemini cache guidance only when Gemini contributions match both cache
+  totals. Hiding cache in the dashboard does not change this evidence. An open investigation
+  uses the finding response until its replacement arrives.
 
 See the [pilot verification record](efficiency-signal-pilot.md) for fixture results and limits.
 

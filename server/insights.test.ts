@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { AgentFollowUp } from "../src/views/data/agent-follow-up";
+import { investigationPrompt } from "../src/views/data/investigation";
 import { OutlierSessions } from "../src/views/data/outliers";
 import type { DashboardData, Session } from "../src/types";
 import { buildInsights, resolveScope } from "./insights";
@@ -97,8 +99,40 @@ describe("efficiency findings", () => {
     const flagged = insights.efficiency.groups.filter((group) => group.findings.some((finding) => finding.ruleId === "split-session"));
     expect(flagged.map((group) => group.sessionId)).toEqual(["heavy"]);
     expect(flagged[0].findings).toHaveLength(1);
+    const finding = flagged[0].findings[0];
+    expect(finding.cacheReadComparison).toEqual({ perOutput: 4_000, groupMedian: 50 });
+    const prompt = investigationPrompt({ group: flagged[0], finding }, new URL("http://localhost/"));
+    expect(prompt).toContain("Cache reads per output token · This session 4,000 · Group median 50");
     expect(flagged[0].findings[0].metrics.some(metric => metric.label.startsWith("Output share"))).toBe(true);
     expect(JSON.stringify(insights.efficiency)).not.toContain("recoverable");
+  });
+
+  test("Antigravity cache guidance uses complete contributors regardless of cache display", () => {
+    const model = "gemini-2.5-pro";
+    const peers = [model, "other"].flatMap(name =>
+      Array.from({ length: 5 }, (_, i) => session(name + "-peer-" + i, "antigravity", name, {})));
+    const row = session("target", "antigravity", model, {
+      inputTokens: 80_000, outputTokens: 1_000, cacheReadTokens: 10_000, cacheCreationTokens: 60_000,
+    });
+    const main = row.modelBreakdowns[0];
+    const other = { ...main, inputTokens: 0, outputTokens: 0, modelName: "other" };
+    const guide = (cache: string, modelBreakdowns: Session["modelBreakdowns"]) => {
+      const scope = resolveScope(new URLSearchParams({ cache, finding: "cold-cache" }));
+      const { groups } = buildInsights(dashboard([...peers, { ...row, modelBreakdowns }]), scope).efficiency;
+      expect(groups).toHaveLength(1);
+      const group = groups[0];
+      const finding = group.findings[0];
+      return renderToStaticMarkup(createElement(AgentFollowUp, {
+        topic: finding.ruleId, provider: group.provider, model: group.model, evidence: { group, finding },
+      }));
+    };
+    for (const cache of ["exclude", "include"]) {
+      expect(guide(cache, [main])).toContain("aistudio.google.com/docs/caching");
+      expect(guide(cache, [{ ...main, cacheCreationTokens: 0 }, { ...other, cacheReadTokens: 0 }])).toContain("#usagemetadata-fields");
+      expect(guide(cache, [{ ...main, cacheReadTokens: 1 }])).toContain("#usagemetadata-fields");
+      expect(guide(cache, [{ ...main, modelName: "other", cacheReadTokens: 0, cacheCreationTokens: 0 },
+        { ...other, modelName: model }])).toContain("aistudio.google.com/docs/caching");
+    }
   });
 
   test("cumulative writes alone never diagnose a full window or estimate turns", () => {

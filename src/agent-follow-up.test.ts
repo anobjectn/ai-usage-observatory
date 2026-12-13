@@ -3,7 +3,6 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { investigationPrompt } from "./views/data/investigation";
 import type { FindingGroup } from "./views/data/insights";
-import { dashboardFixture } from "../tests/fixtures/dashboard";
 import { AgentFollowUp } from "./views/data/agent-follow-up";
 
 describe("practice references", () => {
@@ -18,7 +17,7 @@ describe("practice references", () => {
       ["codex", "gpt-example", ["#prompting-codex", "#prompting-codex",
         "pricing#text-tokens", "#start-a-new-chat-with-new", "#choosing-a-model", "#how-prefix-matching-works"]],
       ["antigravity", "gemini-example", ["#build-a-layered-verification-loop", "#active-working-set-vs-on-demand-search",
-        "aistudio.google.com/docs/pricing", "#keep-long-sessions-sharp-in-antigravity", "#select-a-model", "aistudio.google.com/docs/caching"]],
+        "aistudio.google.com/docs/pricing", "#keep-long-sessions-sharp-in-antigravity", "#select-a-model", "#usagemetadata-fields"]],
     ] as const;
     for (const [provider, model, destinations] of cases) {
       topics.forEach((topic, index) => {
@@ -50,20 +49,18 @@ describe("practice references", () => {
 
 describe("investigation prompts", () => {
   const page = new URL("http://user:password@127.0.0.1:4319/?view=sources&range=custom&from=2026-07-01&to=2026-07-07&cache=0&path=private&agent=agent:codex&extra=secret#private");
-  const session = dashboardFixture().sessions[0];
   const finding = {
     ruleId: "cold-cache", severity: "notice" as const, headline: "unused",
     metrics: [{ label: "Cache writes", value: "65K" }, { label: "Cache reads", value: "15K" }],
   };
   const group: FindingGroup = {
-    provider: "antigravity", agent: "antigravity", model: "gemini-example", sessionId: session.sessionId,
+    provider: "antigravity", agent: "antigravity", model: "gemini-example", sessionId: "example",
+    tokens: { inputTokens: 100, outputTokens: 1_000, cacheCreationTokens: 65_000, cacheReadTokens: 15_000 },
     date: "2026-07-05T16:00:00Z", project: "/private/project", findings: [finding], cost: 2, processed: 110000,
   };
 
-  test("one session, exact scope, no page secrets or annotations", () => {
-    const text = investigationPrompt({ group, finding, session: {
-      ...session, cwd: "/private/folder", annotation: { note: "secret", tags: ["private"], verdict: "good" },
-    } }, page);
+  test("one session, exact dates, no page secrets or project names", () => {
+    const text = investigationPrompt({ group, finding }, page);
     expect(text).toContain("Antigravity · Dominant model gemini-example");
     expect(text).toContain("Last activity 2026-07-05");
     expect(text).toContain("Cache writes 65K");
@@ -73,7 +70,7 @@ describe("investigation prompts", () => {
     expect(urls).toHaveLength(1);
     const url = new URL(urls[0]);
     expect(url.origin).toBe("http://127.0.0.1:4319");
-    expect(url.searchParams.get("session")).toBe(session.sessionId);
+    expect(url.searchParams.get("session")).toBe(group.sessionId);
     expect(url.searchParams.get("from")).toBe("2026-07-01");
     expect(url.searchParams.get("cache")).toBe("0");
     expect(url.hash).toBe("");
@@ -96,20 +93,5 @@ describe("investigation prompts", () => {
     const urls = text.split("\n").filter(line => line.startsWith("http")).map(line => new URL(line));
     expect(urls.map(url => url.searchParams.get("session"))).toEqual(["one&extra=2", "two"]);
     expect(urls[0].searchParams.has("extra")).toBe(false);
-  });
-
-  test("Antigravity cache guidance accounts for the actual contributors", () => {
-    const render = (modelName: string) => renderToStaticMarkup(createElement(AgentFollowUp, {
-      topic: finding.ruleId, provider: group.provider, model: group.model,
-      evidence: { group, finding, session: { ...session, cacheCreationTokens: 20000, cacheReadTokens: 0,
-        modelBreakdowns: [
-          { ...session.modelBreakdowns[0], modelName: "gemini-example", cacheReadTokens: 0, inputTokens: 80000 },
-          { ...session.modelBreakdowns[0], modelName, cacheReadTokens: 0, cacheCreationTokens: 20000 },
-        ],
-      } },
-    }));
-    expect(render("other")).toContain("#usagemetadata-fields");
-    expect(render("gemini-example")).toContain("aistudio.google.com/docs/caching");
-    expect(render("other")).not.toContain(session.sessionId);
   });
 });

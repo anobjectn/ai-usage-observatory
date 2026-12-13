@@ -96,6 +96,23 @@ export type Session = MetricRow & {
   antigravity?: AntigravitySessionStats;
   activityIntervals?: Array<{ startAt: number; endAt: number }>;
 };
+export type FindingDetail = {
+  ruleId: string;
+  severity: "notice" | "opportunity" | "urgent";
+  headline: string;
+  metrics: Array<{ label: string; value: string }>;
+  cacheReadComparison?: { perOutput: number; groupMedian: number };
+  geminiCacheOnly?: boolean;
+};
+
+export type FindingGroup = {
+  sessionId: string; provider: "anthropic" | "codex" | "antigravity"; agent: string;
+  date: string | null; project: string; model: string; cost: number; processed: number;
+  // Keep the counts with the finding even if a newer dashboard arrives first.
+  tokens: Pick<Session, "inputTokens" | "outputTokens" | "cacheReadTokens" | "cacheCreationTokens">;
+  findings: FindingDetail[];
+};
+
 export type PatternExample = { id: string; day: string; input: number; output: number; events: number | null; share?: number };
 type PatternActivity = { events: number; perEvent: number };
 type PatternCoverage = { sessions: number; tokens: number; recordedCost: number };

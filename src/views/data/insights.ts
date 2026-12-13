@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useReducer, useState } from "react";
-import type { DashboardData, PatternReport } from "../../types";
+import type { DashboardData, FindingDetail, FindingGroup, PatternReport } from "../../types";
 import { comparisonPricingKey } from "../../token-types";
 import type { DateRange } from "../../time-range";
 
@@ -32,17 +32,8 @@ export type OutlierRow = {
   reasons: string[]; processed: number; input: number; output: number; cacheRead: number; cacheCreation: number;
   cost: number | null; cohortMedian: number; timesCohortMedian: number | null;
 };
-export type FindingRow = {
-  ruleId: string; severity: "notice" | "opportunity" | "urgent"; sessionId: string; provider: Provider; agent: string;
-  date: string | null; project: string; model: string; headline: string;
-  metrics: Array<{ label: string; value: string }>; cost: number; processed: number;
-};
-export type RuleSummary = { id: string; label: string; severity: FindingRow["severity"]; question: string; basis: string; count: number };
-export type FindingGroup = {
-  sessionId: string; provider: Provider; agent: string; date: string | null; project: string; model: string;
-  cost: number; processed: number;
-  findings: Array<Pick<FindingRow, "ruleId" | "severity" | "headline" | "metrics">>;
-};
+export type { FindingGroup } from "../../types";
+export type RuleSummary = { id: string; label: string; severity: FindingDetail["severity"]; question: string; basis: string; count: number };
 export type Insights = {
   profiles: ProfileCard[];
   volume: GroupSummary & { cacheCreationAvailable: boolean; providers: Array<GroupSummary & { provider: Provider }>; models: ModelRow[] };

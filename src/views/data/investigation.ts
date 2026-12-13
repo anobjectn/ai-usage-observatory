@@ -1,11 +1,11 @@
-import type { EfficiencyPattern, Session } from "../../types";
+import type { EfficiencyPattern } from "../../types";
 import type { DateRange } from "../../time-range";
 import { parseUrlFilters, writeUrlFilters } from "../../url-filters";
 import { percent, providerLabel, type FindingGroup } from "./insights";
 
 export type Investigation =
   | { pattern: EfficiencyPattern; range: DateRange | null }
-  | { group: FindingGroup; finding: FindingGroup["findings"][number]; session?: Session };
+  | { group: FindingGroup; finding: FindingGroup["findings"][number] };
 
 export function exampleLabel(kind: "input" | "cost", index: number) {
   return kind === "input" ? (index ? "Typical input" : "High input") : (index ? "Other project" : "This folder");
@@ -29,6 +29,7 @@ function modelLabel(value: string) {
   return /^[a-z0-9][a-z0-9._:+ -]{0,99}$/i.test(value) ? value : "unspecified";
 }
 
+const ratio = new Intl.NumberFormat("en-US", { maximumSignificantDigits: 3 });
 const number = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
 
 function patternEvidence(pattern: EfficiencyPattern, range: DateRange | null, page: URL) {
@@ -77,7 +78,8 @@ export function investigationPrompt(evidence: Investigation, page: URL) {
         : "Compare the token mix. Which differences could explain the input share of estimated cost? Do not infer savings.",
       ...patternEvidence(pattern, range, page));
   } else {
-    const { group, finding, session } = evidence;
+    const { group, finding } = evidence;
+    const { tokens } = group;
     const date = group.date && Number.isFinite(Date.parse(group.date)) ? new Date(group.date).toISOString() : null;
     lines.push(finding.ruleId === "model-switch"
       ? "Multiple model families. Check what each model contributed. Identify any repeated work. Token shares do not show the order of use."
@@ -86,9 +88,13 @@ export function investigationPrompt(evidence: Investigation, page: URL) {
         : "High cache reads per output token. Check whether the task changed. Which earlier decisions or constraints did the later work still need?",
       [providerLabel(group.provider), `Dominant model ${modelLabel(group.model)}`, date && `Last activity ${date}`].filter(Boolean).join(" · "),
       finding.metrics.map(metric => `${modelLabel(metric.label)} ${metric.value}`).join(" · "));
-    if (session && session.sessionId === group.sessionId) {
-      lines.push(`Token counts · Uncached input ${number.format(session.inputTokens)} · Output ${number.format(session.outputTokens)} · Cache reads ${number.format(session.cacheReadTokens)}` +
-        (session.cacheCreationTokens ? ` · Cache writes ${number.format(session.cacheCreationTokens)}` : ""));
+    if (finding.cacheReadComparison) {
+      const { perOutput, groupMedian } = finding.cacheReadComparison;
+      lines.push(`Cache reads per output token · This session ${ratio.format(perOutput)} · Group median ${ratio.format(groupMedian)}`);
+    }
+    if (tokens) {
+      lines.push(`Token counts · Uncached input ${number.format(tokens.inputTokens)} · Output ${number.format(tokens.outputTokens)} · Cache reads ${number.format(tokens.cacheReadTokens)}` +
+        (tokens.cacheCreationTokens ? ` · Cache writes ${number.format(tokens.cacheCreationTokens)}` : ""));
     }
     lines.push(sessionLink(group.sessionId, page));
   }

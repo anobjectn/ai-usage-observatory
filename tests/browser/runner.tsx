@@ -2300,6 +2300,14 @@ await test("efficiency signal opens a focused comparison and preserves filters",
     }
     if (advanceSnapshot && input === "/api/dashboard") {
       const snapshot = await (await originalFetch(input)).json();
+      // A newer dashboard can arrive before the corresponding finding measurements.
+      for (const session of snapshot.sessions as Session[]) {
+        if (session.sessionId.startsWith("review-")) {
+          session.cacheReadTokens = 80_000;
+          session.totalTokens += 80_000;
+          session.modelBreakdowns[0].cacheReadTokens = 80_000;
+        }
+      }
       return Response.json({ ...snapshot, collectedAt: new Date(Date.parse(snapshot.collectedAt) + 60_000).toISOString() });
     }
     if (holdFilter && String(input).startsWith("/api/insights?")) {
@@ -2409,6 +2417,12 @@ await test("efficiency signal opens a focused comparison and preserves filters",
     click(".pattern-examples > div:nth-child(2) summary");
     await waitFor(() => document.querySelector(".pattern-examples")?.textContent?.includes("No reliable movement") === true, "Missing quota fallback");
     const open = document.querySelector(".pattern-examples details[open]");
+    const investigation = ".finding .agent-follow-up";
+    click(investigation + " summary");
+    click(investigation + " input");
+    const preview = () => document.querySelector(investigation + " p")?.textContent;
+    await waitFor(() => Boolean(preview()?.includes("Cache reads 0 · Cache writes 60,000")), "Missing original session counts");
+    const originalPrompt = preview();
     // Keep a real background poll's insights request pending while checking the old DOM.
     link.focus();
     advanceSnapshot = true;
@@ -2418,6 +2432,7 @@ await test("efficiency signal opens a focused comparison and preserves filters",
       await waitFor(() => pollRevalidating, "Background poll did not revalidate comparisons");
       assert(comparison.isConnected && open?.matches("details[open]") && open.isConnected, "Background poll closed quota details");
       assert(document.activeElement === link, "Background poll lost comparison focus");
+      assert(preview() === originalPrompt, "Pending refresh combined counts from different snapshots");
     } finally {
       advanceSnapshot = false;
       releaseFilter();

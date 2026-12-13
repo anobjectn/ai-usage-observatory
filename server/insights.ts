@@ -1,6 +1,6 @@
 import { comparisonDirectory, efficiencyPatterns } from "./efficiency-patterns";
-import type { DashboardData, Session } from "../src/types";
-import { providerFromAgent } from "../src/provider";
+import type { DashboardData, FindingDetail, FindingGroup, Session } from "../src/types";
+import { isGeminiModel, providerFromAgent } from "../src/provider";
 import { familyToken } from "../src/agent-filter";
 import { hasUnpricedModel } from "../src/model-aggregation";
 import { familyOf } from "../src/model-family";
@@ -64,20 +64,7 @@ type InsightSession = Session & {
 
 export type Profile = { id: string; rubricVersion: string; policy: "capture" | "headroom"; score: number | null; band: "on-target" | "drifting" | "off-target" | null; confidence: "high" | "medium" | "low" | "insufficient"; components: Array<{id:string;label:string;weight:number;value:number|null;normalized:number|null;evidence:Record<string,number|string>;unavailableReason?:string}>; previousPeriod:{score:number|null;delta:number|null}; withoutOutliers:{score:number|null;delta:number|null}; explanation:string; links:Array<{label:string;href:string}> };
 
-export type EfficiencyFinding = {
-  ruleId: string;
-  severity: "notice" | "opportunity" | "urgent";
-  sessionId: string;
-  provider: Provider;
-  agent: string;
-  date: string | null;
-  project: string;
-  model: string;
-  headline: string;
-  metrics: Array<{ label: string; value: string }>;
-  cost: number;
-  processed: number;
-};
+export type EfficiencyFinding = Omit<FindingGroup, "findings"> & FindingDetail;
 
 export const efficiencyRules = [
   { id: "split-session", label: "High cache reads", severity: "notice" as const,
@@ -260,6 +247,20 @@ function summarizeGroup(rows: InsightSession[]) {
   };
 }
 
+// Use the original session, before display filters remove model-level cache counts.
+// A partial breakdown cannot establish which vendor supplied all cache traffic.
+function geminiCacheOnly(row: InsightSession) {
+  let reads = 0;
+  let writes = 0;
+  for (const model of row.modelBreakdowns) {
+    if (!model.cacheReadTokens && !model.cacheCreationTokens) continue;
+    if (!isGeminiModel(model.modelName)) return false;
+    reads += model.cacheReadTokens;
+    writes += model.cacheCreationTokens;
+  }
+  return writes > 0 && reads === row.cacheReadTokens && writes === row.cacheCreationTokens;
+}
+
 function buildFindings(rows: InsightSession[]): EfficiencyFinding[] {
   const findings: EfficiencyFinding[] = [];
   const cohorts = new Map<string, InsightSession[]>();
@@ -277,11 +278,16 @@ function buildFindings(rows: InsightSession[]): EfficiencyFinding[] {
       const shared = {
         sessionId: row.sessionId, provider: row.provider, agent: row.agent, date: row.date, project: row.project,
         model: row.dominantModel, cost: row.totalCost, processed: row.processed, severity: "notice" as const,
+        tokens: {
+          inputTokens: row.inputTokens, outputTokens: row.outputTokens,
+          cacheReadTokens: row.cacheReadTokens, cacheCreationTokens: row.cacheCreationTokens,
+        },
       };
       const reads = row.cacheReadTokens;
       const writes = row.cacheCreationTokens;
       if (writes > 0 && writes >= reads && row.raw >= 50_000) {
         findings.push({ ...shared, ruleId: "cold-cache",
+          geminiCacheOnly: row.provider === "antigravity" && geminiCacheOnly(row),
           headline: writes === reads
             ? "Cache writes equaled reads. Check which instructions stayed the same. Reuse in other sessions is unknown."
             : "Cache writes exceeded reads. Check which instructions stayed the same. Reuse in other sessions is unknown.",
@@ -292,6 +298,7 @@ function buildFindings(rows: InsightSession[]): EfficiencyFinding[] {
       const carry = ratio(reads, row.outputTokens);
       if (ratios.length >= 5 && typical > 0 && carry !== null && carry >= 2 * typical) {
         findings.push({ ...shared, ruleId: "split-session",
+          cacheReadComparison: { perOutput: carry, groupMedian: typical },
           headline: `${carry.toLocaleString("en", { maximumSignificantDigits: 3 })} cached tokens per output token. The group median was ${typical.toLocaleString("en", { maximumSignificantDigits: 3 })}. If the task changed, consider a short handoff.`,
           metrics: [
             { label: "Cache reads", value: compactTokens(reads) },
@@ -317,17 +324,7 @@ function buildFindings(rows: InsightSession[]): EfficiencyFinding[] {
   return findings;
 }
 
-export type EfficiencyFindingGroup = {
-  sessionId: string;
-  provider: Provider;
-  agent: string;
-  date: string | null;
-  project: string;
-  model: string;
-  cost: number;
-  processed: number;
-  findings: Array<Pick<EfficiencyFinding, "ruleId" | "severity" | "headline" | "metrics">>;
-};
+export type EfficiencyFindingGroup = FindingGroup;
 
 /** One entry per flagged session, its findings inside it. The list reads as
  * "sessions to learn from" rather than N near-duplicate cards for one thread. */
@@ -343,9 +340,11 @@ export function groupFindings(findings: EfficiencyFinding[]): EfficiencyFindingG
       model: finding.model,
       cost: finding.cost,
       processed: finding.processed,
+      tokens: finding.tokens,
       findings: [],
     };
-    group.findings.push({ ruleId: finding.ruleId, severity: finding.severity, headline: finding.headline, metrics: finding.metrics });
+    const { ruleId, severity, headline, metrics, cacheReadComparison, geminiCacheOnly } = finding;
+    group.findings.push({ ruleId, severity, headline, metrics, cacheReadComparison, geminiCacheOnly });
     groups.set(finding.sessionId, group);
   }
   return [...groups.values()].sort((a, b) => (b.date ? Date.parse(b.date) : 0) - (a.date ? Date.parse(a.date) : 0) || a.sessionId.localeCompare(b.sessionId));

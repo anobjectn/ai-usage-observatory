@@ -47,14 +47,14 @@ const guides = {
   },
 } satisfies Record<Provider, Record<Topic, Guide>>;
 
-function guideFor(provider: Provider, topic: Topic, model: string): Guide {
+function guideFor(provider: Provider, topic: Topic, model: string, geminiCacheOnly = false): Guide {
+  if (provider === "antigravity" && topic === "cold-cache" && geminiCacheOnly) {
+    return ["Gemini API · Context caching", "https://aistudio.google.com/docs/caching"];
+  }
   if (provider === "antigravity" && topic === "cost") {
     const vendor = providerFromModel(model);
     if (vendor === "anthropic" || vendor === "codex") return guides[vendor].cost;
-  }
-  if (provider === "antigravity" && isGeminiModel(model)) {
-    if (topic === "cost") return ["Gemini API · Token prices", "https://aistudio.google.com/docs/pricing"];
-    if (topic === "cold-cache") return ["Gemini API · Context caching", "https://aistudio.google.com/docs/caching"];
+    if (isGeminiModel(model)) return ["Gemini API · Token prices", "https://aistudio.google.com/docs/pricing"];
   }
   return guides[provider][topic];
 }
@@ -78,20 +78,11 @@ export function AgentFollowUp({ topic, provider, model, includeCost, evidence }:
   if (!Object.hasOwn(prompts, topic)) return null;
   // Codex records turn context, not the usage events required for a checkpoint.
   const key = provider === "codex" && topic === "checkpoint" ? "input" : topic as Topic;
-  let guideModel = model;
-  if (provider === "antigravity" && key === "cold-cache" && evidence && "group" in evidence) {
-    const session = evidence.session;
-    const contributors = session?.modelBreakdowns.filter(row => row.cacheReadTokens || row.cacheCreationTokens);
-    const known = session && contributors?.length &&
-      contributors.every(row => isGeminiModel(row.modelName)) &&
-      contributors.reduce((total, row) => total + row.cacheCreationTokens, 0) === session.cacheCreationTokens &&
-      contributors.reduce((total, row) => total + row.cacheReadTokens, 0) === session.cacheReadTokens;
-    guideModel = known ? contributors[0].modelName : "unknown";
-  }
+  const geminiCacheOnly = evidence && "finding" in evidence && evidence.finding.geminiCacheOnly;
   return (
     <div className="agent-follow-up">
       <Prompt key={key} prompt={prompts[key]} evidence={evidence} />
-      <PracticeLink guide={guideFor(provider, key, guideModel)} />
+      <PracticeLink guide={guideFor(provider, key, model, geminiCacheOnly)} />
       {includeCost && key !== "cost" && <PracticeLink guide={guideFor(provider, "cost", model)} />}
     </div>
   );
