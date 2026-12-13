@@ -369,8 +369,9 @@ all four token buckets regardless of the cache display toggle.
   Antigravity and Warp can still supply independent activity.
 - Dashboard and insights validators include the rate card and unpriced models. The client
   checks the response index version and phase against the status poll and settings response.
-  Scope, snapshot, price or index changes hide old comparisons during revalidation. Paging,
-  changing the review rule or choosing a different allowance policy keeps the comparison open.
+  Scope, price or index changes hide old comparisons during revalidation. Routine snapshot
+  refreshes, paging, changing the review rule or choosing a different allowance policy keep the
+  comparison open until the next response arrives.
 
 See the [pilot verification record](efficiency-signal-pilot.md) for fixture results and limits.
 

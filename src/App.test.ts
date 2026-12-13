@@ -1356,3 +1356,27 @@ test("sessionQuotaEvents places limit hits and banked resets between two adjacen
   ]);
   expect(sessionQuotaEvents({ ...history, available: false }, 0, 5000)).toEqual([]);
 });
+
+test("insight comparisons stay mounted through refreshes and paging but not price or scope changes", async () => {
+  const { insightsRequest } = await import("./views/data/insights");
+  const rateCard: DashboardData["rateCard"] = {
+    status: "cached", fetchedAt: null,
+    models: { example: { input: 1, output: 1, cacheRead: 1, cacheWrite5m: 1, cacheWrite1h: null } },
+  };
+  const scope = { days: "7", dateRange: { from: "2026-07-01", to: "2026-07-07" }, providers: [], modelFamilies: [], pathTag: "", showCache: false, rateCard, unpricedModels: [] };
+  const facets = { outliers: "all", finding: "all", effort: "all", findingPage: 1, policy: "capture" } as const;
+  const first = { ...scope, collectedAt: "2026-07-07T12:00:00Z" };
+  const { key, query } = insightsRequest(first, facets);
+  // A routine snapshot refresh changes collectedAt and copies the same rate card into a new object.
+  const refreshed = { ...scope, collectedAt: "2026-07-07T12:01:00Z", rateCard: structuredClone(rateCard) };
+  expect(insightsRequest(refreshed, facets).key).toBe(key);
+  const paged = insightsRequest(scope, { ...facets, finding: "cold-cache", findingPage: 3, policy: "headroom" });
+  expect(paged.key).toBe(key);
+  expect(paged.query).not.toBe(query);
+  for (const changed of [
+    insightsRequest({ ...scope, unpricedModels: ["example"] }, facets),
+    insightsRequest({ ...scope, rateCard: { ...rateCard, models: {} } }, facets),
+    insightsRequest({ ...scope, dateRange: { from: "2026-07-02", to: "2026-07-08" } }, facets),
+    insightsRequest(scope, { ...facets, effort: "value:high" }),
+  ]) expect(changed.key).not.toBe(key);
+});

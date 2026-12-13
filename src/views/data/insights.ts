@@ -87,8 +87,36 @@ export const shortDate = (value: string | null) =>
   value ? new Date(value).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "no timestamp";
 export { sessionHref } from "../../app/preferences";
 
+type InsightsScope = Pick<DashboardData, "rateCard" | "unpricedModels"> & {
+  days: string; dateRange: DateRange | null; providers: string[]; modelFamilies: string[]; pathTag: string; showCache: boolean;
+};
+
+/** `key` changes only when a different selection or price basis could change the comparison.
+ * Paging, the review rule, the allowance policy and routine snapshot refreshes keep it mounted
+ * while the next response loads. */
+export function insightsRequest(scope: InsightsScope, facets: DataFacets) {
+  const params = new URLSearchParams({
+    range: scope.days,
+    providers: scope.providers.join(","),
+    modelFamilies: scope.modelFamilies.join(","),
+    pathTag: scope.pathTag,
+    cache: scope.showCache ? "include" : "exclude",
+    outliers: facets.outliers,
+    effort: facets.effort,
+  });
+  if (scope.dateRange) {
+    params.set("from", scope.dateRange.from);
+    params.set("to", scope.dateRange.to);
+  }
+  const key = JSON.stringify([params.toString(), scope.rateCard, scope.unpricedModels]);
+  params.set("finding", facets.finding);
+  params.set("findingPage", String(facets.findingPage));
+  params.set("policy", facets.policy);
+  return { query: params.toString(), key };
+}
+
 export function useInsights(
-  scope: Pick<DashboardData, "rateCard" | "unpricedModels"> & { days: string; dateRange: DateRange | null; providers: string[]; modelFamilies: string[]; pathTag: string; showCache: boolean; collectedAt: string; quotasCollectedAt?: string; quotaRevision?: number; indexKey?: string },
+  scope: InsightsScope & { collectedAt: string; quotasCollectedAt?: string; quotaRevision?: number; indexKey?: string },
   facets: DataFacets,
 ) {
   const [result, setResult] = useState<{ key: string; requestedIndex?: string; facets: DataFacets; insights: Insights | null; error: string | null }>();
@@ -102,27 +130,11 @@ export function useInsights(
   }, [staleIndex, scope.indexKey]);
   const providerKey = scope.providers.join(",");
   const familyKey = scope.modelFamilies.join(",");
-  const { query, key } = useMemo(() => {
-    const params = new URLSearchParams({
-      range: scope.days,
-      providers: providerKey,
-      modelFamilies: familyKey,
-      pathTag: scope.pathTag,
-      cache: scope.showCache ? "include" : "exclude",
-      outliers: facets.outliers,
-      effort: facets.effort,
-    });
-    if (scope.dateRange) {
-      params.set("from", scope.dateRange.from);
-      params.set("to", scope.dateRange.to);
-    }
-    // Paging, rule and allowance changes leave the comparison mounted.
-    const key = JSON.stringify([params.toString(), scope.collectedAt, scope.rateCard, scope.unpricedModels]);
-    params.set("finding", facets.finding);
-    params.set("findingPage", String(facets.findingPage));
-    params.set("policy", facets.policy);
-    return { query: params.toString(), key };
-  }, [scope.collectedAt, scope.rateCard, scope.unpricedModels, scope.days, scope.dateRange, providerKey, familyKey, scope.pathTag, scope.showCache, facets.outliers, facets.finding, facets.effort, facets.findingPage, facets.policy]);
+  const { query, key } = useMemo(
+    () => insightsRequest(scope, facets),
+    // The joined keys stand in for the provider and family arrays.
+    [scope.rateCard, scope.unpricedModels, scope.days, scope.dateRange, providerKey, familyKey, scope.pathTag, scope.showCache, facets.outliers, facets.finding, facets.effort, facets.findingPage, facets.policy],
+  );
 
   useEffect(() => {
     let active = true;

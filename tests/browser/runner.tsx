@@ -2200,6 +2200,8 @@ await test("efficiency signal opens a focused comparison and preserves filters",
   let quotaRequests = 0;
   let failQuota = false;
   let inspectionOnly = false;
+  let advanceSnapshot = false;
+  let pollRevalidating = false;
   history.replaceState({}, "", "?range=7&cache=0");
   window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     if (failStatus && input === "/api/effort/status") return new Response(null, { status: 503 });
@@ -2207,7 +2209,14 @@ await test("efficiency signal opens a focused comparison and preserves filters",
       quotaRequests++;
       if (failQuota) return new Response(null, { status: 503 });
     }
-    if (holdFilter && String(input).startsWith("/api/insights?")) await holdFilter;
+    if (advanceSnapshot && input === "/api/dashboard") {
+      const snapshot = await (await originalFetch(input)).json();
+      return Response.json({ ...snapshot, collectedAt: new Date(Date.parse(snapshot.collectedAt) + 60_000).toISOString() });
+    }
+    if (holdFilter && String(input).startsWith("/api/insights?")) {
+      if (advanceSnapshot) pollRevalidating = true;
+      await holdFilter;
+    }
     const response = await originalFetch(input, init);
     if (String(input).startsWith("/api/insights?") && !location.search.includes("view=")) {
       overviewRequests++;
@@ -2272,6 +2281,20 @@ await test("efficiency signal opens a focused comparison and preserves filters",
     click(".pattern-examples > div:nth-child(2) summary");
     await waitFor(() => document.querySelector(".pattern-examples")?.textContent?.includes("No reliable movement") === true, "Missing quota fallback");
     const open = document.querySelector(".pattern-examples details[open]");
+    // Keep a real background poll's insights request pending while checking the old DOM.
+    link.focus();
+    advanceSnapshot = true;
+    holdFilter = new Promise(resolve => { releaseFilter = resolve; });
+    try {
+      triggerBackgroundPoll();
+      await waitFor(() => pollRevalidating, "Background poll did not revalidate comparisons");
+      assert(comparison.isConnected && open?.matches("details[open]") && open.isConnected, "Background poll closed quota details");
+      assert(document.activeElement === link, "Background poll lost comparison focus");
+    } finally {
+      advanceSnapshot = false;
+      releaseFilter();
+      holdFilter = undefined;
+    }
     const checkRefresh = async (control: string, panel: string) => {
       holdFilter = new Promise(resolve => { releaseFilter = resolve; });
       click(control);
