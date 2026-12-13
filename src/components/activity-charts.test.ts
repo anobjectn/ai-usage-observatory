@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup as render } from "react-dom/server";
+import { dailyHeadroomQuotaSeries } from "../../server/quota";
+import { timelineHeadroomSeries } from "../quota-headroom";
 import { antigravityDailyRows, antigravityQuotaHistory, dashboardFixture, warpGeminiSessionFixture } from "../../tests/fixtures/dashboard";
 import { type AgentSelection, selectionProvider } from "../agent-filter";
 import { remainingLabel } from "../app/format";
@@ -74,8 +76,35 @@ test("charts and dials distinguish fractional headroom from empty and full windo
     const html = render(createElement(HourlyProviderTimeline, {
       ...common, quotaHistory, activeProvider: null, date: period, sessions: [], agent: [],
     }));
-    expect(html).toContain("Week at hour’s end");
-    expect(html).toContain("5h hourly low");
     expect(html).toContain("Last weekly " + label.replace("<", "&lt;").replace(">", "&gt;"));
   }
+});
+
+test("hourly activity plots the two daily dashboard samples at their capture hours", () => {
+  const raw = ["09", "10"].flatMap((hour, i) => {
+    const capturedAt = Date.parse(period + "T" + hour + ":15:00Z");
+    const point = { capturedAt, provider: "codex" as const, resetsAt: null };
+    return [
+      { ...point, window: "weekly" as const, cycleId: "w", usedPercent: [20, 30][i] },
+      { ...point, window: "fiveHour" as const, cycleId: "f", usedPercent: [80, 40][i] },
+    ];
+  });
+  const series = dailyHeadroomQuotaSeries(raw, "UTC");
+  expect(series).toHaveLength(2);
+  const quotaHistory = { ...history, windows: [], series };
+  const samples = (window: "weekly" | "fiveHour") =>
+    Array.from(timelineHeadroomSeries(quotaHistory, ["9", "10"], "UTC", window, period),
+      ([hour, values]) => [hour, values.codex]);
+  expect(samples("weekly")).toEqual([["10", 70]]);
+  expect(samples("fiveHour")).toEqual([["9", 20]]);
+  const html = render(createElement(HourlyProviderTimeline, {
+    ...common, quotaHistory, activeProvider: null, date: period, sessions: [], agent: [],
+  }));
+  expect(html).toContain("the day’s last weekly reading and lowest 5-hour balance");
+  expect(html).toContain("Week at day’s end");
+  expect(html).toContain("5h daily low");
+  expect(html).toContain("Last weekly 70%");
+  expect(html).toContain("5h low 20%");
+  const lines = html.match(/<g data-window="[^"]+" data-provider="codex".*?<\/g>/g);
+  expect(lines?.map(line => line.match(/<circle/g)?.length)).toEqual([1, 1]);
 });

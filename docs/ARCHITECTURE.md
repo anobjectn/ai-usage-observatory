@@ -42,9 +42,14 @@ quota event card without changing the headroom filter. Selecting a card directly
 focuses its provider. Select it again to clear the selection.
 
 Chart layout, measure and the chosen headroom provider persist locally. The default shows
-all agents. The chart includes in-scope providers with quota readings even when they have
-no local token activity. A weekly point uses the last observation in the bucket, and a
-five-hour point uses the lowest remaining balance.
+all agents. When the Agent filter excludes the saved provider, the chart temporarily
+shows all selected agents. Clearing the filter restores the saved choice. Dates without
+readings leave that choice intact. Providers with quota readings can appear even when
+they have no local token activity.
+
+For each provider and reporting day, the dashboard sends at most two headroom samples,
+the last weekly reading and the lowest remaining five-hour balance. The hourly chart plots
+these daily samples at their capture hours. Other hours have no headroom points.
 
 ## In-app update
 

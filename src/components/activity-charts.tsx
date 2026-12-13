@@ -872,8 +872,8 @@ function ActivityDayCard({ row, seriesKeys }: {
         <b>{formatCompact(providerTotal)}</b>
         <b>{formatMoney(providers.reduce((sum, p) => sum + p.cost, 0))}</b>
       </div>
-      <TooltipHeadroom label={row.hour != null ? "Weekly headroom at hour’s end" : "Weekly headroom at day’s end"} values={row?.headroom} />
-      <TooltipHeadroom label={row.hour != null ? "Lowest 5-hour headroom this hour" : "Lowest 5-hour headroom"} values={row?.fiveHourHeadroom} />
+      <TooltipHeadroom label="Weekly headroom at day’s end" values={row?.headroom} />
+      <TooltipHeadroom label="Lowest 5-hour headroom" values={row?.fiveHourHeadroom} />
       {providers.map((provider) => {
         const models = tooltipModels(row, provider.key);
         const visibleModels = models.slice(0, 3);

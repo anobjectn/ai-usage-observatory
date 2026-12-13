@@ -149,7 +149,6 @@ function Reading({ rows, index, providers, cost }: {
   rows: GraphPoint[]; index: number; providers: Provider[]; cost: boolean;
 }) {
   const selected = rows[index];
-  const hourly = rows[0].hour != null;
   const scope = selected ? [selected] : rows;
   const format = cost ? formatMoney : formatTokensShort;
   const totals = providers.map((p) => scope.reduce((sum, row) => sum + amount(row, p.key, cost), 0));
@@ -166,8 +165,8 @@ function Reading({ rows, index, providers, cost }: {
           <div key={key}>
             <span><i style={{ background: color(key) }} />{label}<b>{format(totals[i])}</b></span>
             {key === "warp" ? <small>Monthly plan</small> : (
-              <small>{selected ? (hourly ? "Week at hour’s end" : "Week at close") : "Last weekly"} {percent(weekly && headroom(weekly, key, "headroom"))}
-                {"　·　"}{hourly && selected ? "5h hourly low" : "5h low"} {percent(lows.length ? Math.min(...lows) : null)}</small>
+              <small>{selected ? "Week at close" : "Last weekly"} {percent(weekly && headroom(weekly, key, "headroom"))}
+                {"　·　"}5h low {percent(lows.length ? Math.min(...lows) : null)}</small>
             )}
           </div>
         );
@@ -233,7 +232,7 @@ export function ActivityGraph({
         <Segmented label="Chart style" value={layout} onChange={(v) => setLayout(v as Layout)}
           options={[{ value: "separate", label: "Separate" }, { value: "overlay", label: "Overlay" }, { value: "agents", label: "By agent" }]} />
       </div>
-      {hourlyDate && <p className="caption">Sessions are grouped by their last activity hour and may differ from daily usage. Each hour shows the last weekly reading and the lowest 5-hour balance recorded in that hour.</p>}
+      {hourlyDate && <p className="caption">Sessions are grouped by their last activity hour and may differ from daily usage. Headroom shows the day’s last weekly reading and lowest 5-hour balance at the hours they were recorded.</p>}
       <div className="activity-legend">
         {providers.map(({ key, label }) => (
           <span key={key}><i style={{ background: color(key) }} />{label}
@@ -249,9 +248,7 @@ export function ActivityGraph({
               <button key={win} type="button" data-window={win}
                 aria-pressed={all || (keys.some((id) => shown.includes(id)) ? "mixed" : false)}
                 onClick={() => toggle(keys, !all)}>
-                <i />{win === "headroom"
-                  ? (hourlyDate ? "Week at hour’s end" : "Week at day’s end")
-                  : (hourlyDate ? "5h hourly low" : "5h daily low")}
+                <i />{win === "headroom" ? "Week at day’s end" : "5h daily low"}
               </button>
             );
           })}
