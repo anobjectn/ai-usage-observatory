@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { QuickOverviewModal, benchmarkLoadedAtLabel } from "./components/app-modals";
-import { condensedResetCopy, quickOverviewCards } from "./app/analytics";
+import { resetCountdownParts, quickOverviewCards } from "./app/analytics";
 import {
   quickOverviewModeStorageKey,
   quickOverviewShowSecondsStorageKey,
@@ -10,25 +10,7 @@ import {
   savedQuickOverviewShowSeconds,
   saveQuickOverviewShowSeconds,
 } from "./app/preferences";
-import type { SceneEffects, ProviderColors } from "./scene";
 import type { DashboardData } from "./types";
-
-const sceneEffects: SceneEffects = {
-  starfield: false,
-  parallax: false,
-  twinkle: false,
-  tesseract: false,
-  speed: 3,
-  starDensity: 4,
-};
-
-const providerColors: ProviderColors = {
-  anthropic: "#d97757",
-  openai: "#7d8fff",
-  warp: "#58d9cf",
-  antigravity: "#3f8f86",
-  google: "#34a853",
-};
 
 function quotasFixture(): DashboardData["quotas"] {
   const later = Date.now() + 3_600_000;
@@ -62,7 +44,6 @@ function quotasFixture(): DashboardData["quotas"] {
 
 function renderModal(
   mode: "gauges" | "grid",
-  effects: SceneEffects = sceneEffects,
   size: { width: number; height: number } | null = null,
   options: { showSeconds?: boolean; refreshing?: boolean } = {},
 ) {
@@ -73,9 +54,6 @@ function renderModal(
       onModeChange: () => {},
       showSeconds: options.showSeconds,
       refreshing: options.refreshing,
-      accent: "#78a8ff",
-      providerColors,
-      sceneEffects: effects,
       size,
       onClose: () => {},
     }),
@@ -83,7 +61,7 @@ function renderModal(
 }
 
 test("the quick overview applies a saved size only when one exists", () => {
-  const sized = renderModal("gauges", sceneEffects, { width: 1000, height: 500 });
+  const sized = renderModal("gauges", { width: 1000, height: 500 });
   expect(sized).toContain("quick-overview-modal--sized");
   expect(sized).toContain("width:1000px;height:500px");
   const automatic = renderModal("gauges");
@@ -175,45 +153,50 @@ test("a stale provider without a snapshot is still shown", () => {
   expect(cards[0].buckets.every((b) => b.usedPercent === null)).toBe(true);
 });
 
-test("condensedResetCopy formats a live countdown with a short stamp", () => {
+test("reset countdowns retain local stamps, optional seconds and day boundaries", () => {
   const resetAt = new Date(2026, 7, 28, 19, 40, 0).getTime();
   const now = resetAt - (3 * 3600 + 12 * 60 + 10) * 1000;
-  expect(condensedResetCopy(resetAt, "resets", now, true)).toBe(
-    "resets in 3h 12m 10s · 8/28 7:40p",
-  );
-  expect(condensedResetCopy(resetAt, "resets", now, false)).toBe(
-    "resets in 3h 12m · 8/28 7:40p",
-  );
+  expect(resetCountdownParts(resetAt, now, true)).toEqual({ countdown: "3h 12m 10s", stamp: "8/28 7:40p" });
+  expect(resetCountdownParts(resetAt, now, false)).toEqual({ countdown: "3h 12m", stamp: "8/28 7:40p" });
+  const morning = new Date(2026, 8, 2, 4, 0, 0).getTime();
+  const earlier = morning - ((4 * 86400 + 11 * 3600 + 22 * 60) * 1000 + 5000);
+  expect(resetCountdownParts(morning, earlier, true)).toEqual({ countdown: "4d 11h 22m 5s", stamp: "9/2 4:00a" });
+  expect(resetCountdownParts(resetAt, resetAt + 1000, true)).toBeNull();
 });
 
-test("condensedResetCopy covers days, morning stamps, and elapsed resets", () => {
-  const resetAt = new Date(2026, 8, 2, 4, 0, 0).getTime();
-  const now = resetAt - ((4 * 86400 + 11 * 3600 + 22 * 60) * 1000 + 5000);
-  expect(condensedResetCopy(resetAt, "renews", now, true)).toBe(
-    "renews in 4d 11h 22m 5s · 9/2 4:00a",
-  );
-  expect(condensedResetCopy(resetAt, "resets", resetAt + 1000, true)).toBe(
-    "resets now",
-  );
+test("both quick layouts distinguish fractional headroom from expired readings", () => {
+  const quotas = quotasFixture();
+  quotas.usage!.providers[0]!.snapshot = {
+    kind: "window",
+    fiveHour: { usedPercent: 99.9, resetsAt: Date.now() + 60_000 },
+    weekly: { usedPercent: 10, resetsAt: Date.now() - 60_000 },
+  };
+  for (const mode of ["gauges", "grid"] as const) {
+    const html = renderToStaticMarkup(createElement(QuickOverviewModal, {
+      quotas, mode, onModeChange: () => {}, onClose: () => {},
+    }));
+    expect(html).toContain("&lt;1% left");
+    expect(html).toContain(">expired<");
+    expect(html).not.toContain("90%");
+    expect(html.match(/resets in/g)).toHaveLength(1);
+  }
 });
 
-test("gauges mode renders a headroom dial with a reset countdown per window", () => {
-  const html = renderModal("gauges");
-  // Buckets report 42% and 61% used; dials read out what is left.
-  expect(html).toContain('aria-label="Anthropic 5-hour: 58% left"');
-  expect(html).toContain('aria-label="Anthropic Weekly: 39% left"');
-  expect(html).not.toContain("42%");
-  expect(html).toContain("reset in");
-  // The orrery legend names every provider; only the reported one gets a dial.
-  expect(html).not.toContain('aria-label="OpenAI');
-});
-
-test("grid mode lists each window as a row with headroom and reset info", () => {
-  const html = renderModal("grid");
-  expect(html).toContain("58% left");
-  expect(html).toContain('aria-label="Plenty remaining"');
-  expect(html).toContain("resets in");
-  expect(html).not.toContain('aria-label="Anthropic 5-hour: 58% left"');
+test("gauges share one split arc and both modes retain window balances without a scene", () => {
+  for (const mode of ["gauges", "grid"] as const) {
+    const html = renderModal(mode);
+    expect(html).not.toContain("headroom-orrery");
+    expect(html).not.toContain("<canvas");
+    expect(html.match(/class="quota-arc"/g) ?? []).toHaveLength(mode === "gauges" ? 1 : 0);
+    if (mode === "gauges") {
+      expect(html).toContain('data-window="fiveHour"');
+      expect(html).toContain('data-window="weekly"');
+    }
+    expect(html).toContain("58% left");
+    expect(html).toContain("39% left");
+    expect(html).toContain('aria-label="Plenty remaining"');
+    expect(html).toContain("resets in");
+  }
 });
 
 test("the modal is named for assistive technology and keeps the footer controls", () => {
@@ -233,8 +216,8 @@ test("the modal is named for assistive technology and keeps the footer controls"
 
 test("the show seconds toggle removes seconds from countdowns in both modes", () => {
   for (const mode of ["gauges", "grid"] as const) {
-    const withSeconds = renderModal(mode, sceneEffects, null, { showSeconds: true });
-    const withoutSeconds = renderModal(mode, sceneEffects, null, { showSeconds: false });
+    const withSeconds = renderModal(mode, null, { showSeconds: true });
+    const withoutSeconds = renderModal(mode, null, { showSeconds: false });
     expect(withSeconds).toMatch(/\d+m \d+s/);
     expect(withoutSeconds).not.toMatch(/\d+m \d+s/);
     expect(withoutSeconds).toMatch(/\d+m/);
@@ -244,28 +227,13 @@ test("the show seconds toggle removes seconds from countdowns in both modes", ()
 });
 
 test("the refresh button reflects in-flight refreshes", () => {
-  const idle = renderModal("gauges", sceneEffects, null, { refreshing: false });
+  const idle = renderModal("gauges", null, { refreshing: false });
   expect(idle).toContain("Refresh</button>");
   expect(idle).not.toContain("Refreshing</button>");
-  const busy = renderModal("gauges", sceneEffects, null, { refreshing: true });
+  const busy = renderModal("gauges", null, { refreshing: true });
   expect(busy).toContain("Refreshing</button>");
   expect(busy).toContain("disabled");
   expect(busy).toContain("spin");
-});
-
-test("the orrery is interactive and tesseract only swaps its core icon", () => {
-  const withoutTesseract = renderModal("gauges");
-  expect(withoutTesseract).toContain("headroom-orrery");
-  expect(withoutTesseract).not.toContain("headroom-orrery--static");
-  expect(withoutTesseract).toContain('title="Drag to rotate"');
-  expect(withoutTesseract).toContain("<canvas");
-  expect(withoutTesseract).toContain("scene-icon");
-  const withTesseract = renderModal("gauges", {
-    ...sceneEffects,
-    tesseract: true,
-  });
-  expect(withTesseract).toContain("headroom-orrery");
-  expect(withTesseract).not.toContain("scene-icon");
 });
 
 test("a stale Claude Code token renders a next-step notice in both modes", () => {
@@ -292,9 +260,6 @@ test("a stale Claude Code token renders a next-step notice in both modes", () =>
         quotas,
         mode,
         onModeChange: () => {},
-        accent: "#78a8ff",
-        providerColors,
-        sceneEffects,
         onClose: () => {},
       }),
     );
@@ -340,9 +305,6 @@ test("a rate-limited provider keeps its last values under an aged stale label", 
       quotas,
       mode: "gauges",
       onModeChange: () => {},
-      accent: "#78a8ff",
-      providerColors,
-      sceneEffects,
       onClose: () => {},
     }),
   );

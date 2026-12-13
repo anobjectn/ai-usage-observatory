@@ -1927,9 +1927,7 @@ export function compareModelRows(left: ModelTableRow, right: ModelTableRow, sort
 export const MODEL_TABLE_COLUMN_COUNT = 12;
 
 
-// Only providers that never report (unconfigured) are dropped from the (up to
-// three) sets. A stale provider still appears — its windows may carry no values
-// (e.g. an expired token), but hiding it would misread as "no Anthropic here".
+// Keep stale providers visible even if a failed refresh left them with no readings.
 export function quickOverviewCards(
   quotas: DashboardData["quotas"],
 ): QuotaCard[] {
@@ -1967,15 +1965,4 @@ export function resetCountdownParts(
     .replace(/\s*([AaPp])\.?[Mm]\.?$/, (_, letter) => letter.toLowerCase());
   const stamp = `${datePart} ${timeParts}`;
   return { countdown: parts.join(" "), stamp };
-}
-
-export function condensedResetCopy(
-  resetAt: number,
-  verb: "resets" | "renews",
-  now: number,
-  withSeconds: boolean,
-) {
-  const parts = resetCountdownParts(resetAt, now, withSeconds);
-  if (!parts) return `${verb} now`;
-  return `${verb} in ${parts.countdown} · ${parts.stamp}`;
 }

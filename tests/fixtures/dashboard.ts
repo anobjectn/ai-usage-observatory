@@ -66,6 +66,27 @@ export function antigravityQuotaFixture(includeAntigravity = true): DashboardDat
   };
 }
 
+export function quickQuotaFixture(): DashboardData["quotas"] {
+  const quotas = antigravityQuotaFixture();
+  const now = Date.now();
+  const hour = 3_600_000;
+  quotas.usage!.providers.push(
+    ...(["anthropic", "codex"] as const).map((provider, i) => ({
+      provider, status: "ok" as const, source: "fixture",
+      snapshot: {
+        kind: "window" as const,
+        fiveHour: { usedPercent: i ? 94 : 32, resetsAt: now + 3.5 * hour },
+        weekly: { usedPercent: i ? 61 : 17, resetsAt: now + 66.25 * hour },
+      },
+    })),
+    {
+      provider: "warp", status: "stale", dataAgeMs: 13 * hour, source: "fixture",
+      snapshot: { kind: "pool", pool: { used: 60, limit: 1000, usedPercent: 6, refreshesAt: now + 284 * hour } },
+    },
+  );
+  return quotas;
+}
+
 /** The UTC calendar days ending today, oldest first: the periods the activity chart fixture draws. */
 export function fixtureDays(count: number, now = Date.now()) {
   return Array.from({ length: count }, (_, index) => new Date(now - (count - 1 - index) * 86_400_000).toISOString().slice(0, 10));

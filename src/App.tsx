@@ -1043,9 +1043,6 @@ export function App() {
           onRefresh={() => {
             void load(true);
           }}
-          accent={accent}
-          providerColors={providerColors}
-          sceneEffects={sceneEffects}
           size={quickOverviewSize}
           onSizeChange={setQuickOverviewSize}
           onClose={() => setQuickOverview(false)}

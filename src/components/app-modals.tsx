@@ -14,8 +14,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { HeadroomOrrery, type ProviderColors, type SceneEffects } from "../scene";
-import { providerHeadroom } from "../quota-headroom";
+import type { ProviderColors, SceneEffects } from "../scene";
 import type { DashboardData, Session, AnthropicWebCredits } from "../types";
 import {
   useModalFocusTrap,
@@ -30,9 +29,9 @@ import {
   type ModalSize,
   type ModalSizeBounds,
 } from "../app/preferences";
-import { formatCompact } from "../app/format";
-import { resetCountdownParts, condensedResetCopy, quickOverviewCards } from "../app/analytics";
-import { CLAUDE_USAGE_URL, QuotaNoticeCallout } from "./quota-cards";
+import { formatCompact, remainingLabel } from "../app/format";
+import { resetCountdownParts, quickOverviewCards, type QuotaBucket } from "../app/analytics";
+import { CLAUDE_USAGE_URL, QuotaNoticeCallout, SplitArc, glanceLeft } from "./quota-cards";
 import { PieGlyph } from "./pie-glyph";
 import { type BenchmarkSiteId, BENCHMARK_LINKS, BENCHMARK_SITES, benchmarkFaviconClass } from "./benchmark-launcher";
 import { benchmarkSiteTitle, useBenchmarkStatus } from "../hooks/use-benchmark-status";
@@ -1193,47 +1192,32 @@ export function BenchmarkModal({
   );
 }
 
-function ResetCountdown({
-  resetAt,
-  verb,
-  suspended,
-  layout = "inline",
-  showSeconds = false,
-}: {
-  resetAt: number | null;
-  verb: "resets" | "renews";
-  suspended: boolean;
-  layout?: "inline" | "stacked";
-  showSeconds?: boolean;
+function QuickWindow({ bucket, now, showSeconds }: {
+  bucket: QuotaBucket;
+  now: number;
+  showSeconds: boolean;
 }) {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const interval = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(interval);
-  }, []);
-  if (suspended)
-    return <small className="quick-overview__reset">suspended</small>;
-  if (resetAt === null) return null;
-  if (layout === "stacked") {
-    const parts = resetCountdownParts(resetAt, now, showSeconds);
-    return (
-      <small className="quick-overview__reset quick-overview__reset--stacked">
-        {parts === null ? (
-          `${verb} now`
-        ) : (
-          <>
-            <span>{verb === "renews" ? "renew in" : "reset in"}</span>
-            <b>{parts.countdown}</b>
-            <span>{parts.stamp}</span>
-          </>
-        )}
-      </small>
-    );
-  }
+  const left = glanceLeft(bucket);
+  const headroom = quickHeadroomState(left);
+  const reset = left !== null && bucket.resetAt !== null
+    ? resetCountdownParts(bucket.resetAt, now, showSeconds)
+    : null;
   return (
-    <small className="quick-overview__reset">
-      {condensedResetCopy(resetAt, verb, now, showSeconds)}
-    </small>
+    <div className={`quick-overview__row ${bucket.state}`}>
+      <b>
+        {headroom && left !== null && (
+          <PieGlyph share={left / 100} className={`quick-overview__headroom-dot ${headroom.tone}`} label={headroom.label} />
+        )}
+        {bucket.windowLabel}
+      </b>
+      <strong>{left === null ? bucket.state : `${remainingLabel(left)} left`}</strong>
+      {reset && (
+        <small className="quick-overview__reset">
+          <span>{bucket.resetVerb} in <b>{reset.countdown}</b></span>
+          <span>{reset.stamp}</span>
+        </small>
+      )}
+    </div>
   );
 }
 
@@ -1255,9 +1239,6 @@ export function QuickOverviewModal({
   onShowSecondsChange,
   refreshing = false,
   onRefresh,
-  accent,
-  providerColors,
-  sceneEffects,
   size = null,
   onSizeChange,
   onClose,
@@ -1269,9 +1250,6 @@ export function QuickOverviewModal({
   onShowSecondsChange?: (show: boolean) => void;
   refreshing?: boolean;
   onRefresh?: () => void;
-  accent: string;
-  providerColors: ProviderColors;
-  sceneEffects: SceneEffects;
   /** Saved window size, or null for the automatic default. */
   size?: ModalSize | null;
   onSizeChange?: (size: ModalSize | null) => void;
@@ -1279,7 +1257,19 @@ export function QuickOverviewModal({
 }) {
   const dialogRef = useModalFocusTrap(onClose);
   const visibleViewportHeight = useVisibleViewportHeight();
-  const cards = quickOverviewCards(quotas);
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const interval = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(interval);
+  }, []);
+  const cards = quickOverviewCards(quotas).map(card => ({
+    ...card,
+    windows: card.buckets.filter(bucket => bucket.historyWindow || card.provider === "warp"),
+    models: card.buckets.filter(bucket => !bucket.historyWindow && card.provider !== "warp"),
+  }));
+  const windowRow = (bucket: QuotaBucket) => (
+    <QuickWindow key={bucket.id} bucket={bucket} now={now} showSeconds={showSeconds} />
+  );
   return (
     <div
       className="modal-backdrop quick-overview-backdrop"
@@ -1307,129 +1297,35 @@ export function QuickOverviewModal({
         >
           <X />
         </button>
+        <h2>Quick quota overview</h2>
         <div className="quick-overview__body">
-        {/* The tesseract preference only swaps the orrery's core (hypercube vs
-            telescope), matching the hero orrery; the orrery itself always shows. */}
-        <div className="quick-overview__orrery">
-          <HeadroomOrrery
-            accent={accent}
-            effects={sceneEffects}
-            providerColors={providerColors}
-            headroom={providerHeadroom(quotas)}
-          />
+          {cards.length === 0 ? (
+            <p className="quick-overview__empty">No provider quota windows are currently reported.</p>
+          ) : (
+            <div className="quick-overview__providers">
+              {cards.map((card) => (
+                <section className={`quick-overview__provider ${card.provider} ${card.state}`} key={card.provider}>
+                  <header>
+                    <span>{card.providerLabel}</span>
+                    {card.notice && <QuotaNoticeCallout notice={card.notice} compact />}
+                    <i>{card.stateLabel}</i>
+                  </header>
+                  {mode === "gauges" && <SplitArc card={card} />}
+                  {card.windows.map(windowRow)}
+                  {card.provider === "warp" && card.windows[0] && glanceLeft(card.windows[0]) !== null && (
+                    <small className="quick-overview__requests">{card.windows[0].detail}</small>
+                  )}
+                </section>
+              ))}
+            </div>
+          )}
+          {cards.map(card => card.models.length > 0 && (
+            <section key={card.provider} className={`quick-overview__models ${card.provider}`}>
+              <h3>{card.providerLabel} model limits</h3>
+              <div>{card.models.map(windowRow)}</div>
+            </section>
+          ))}
         </div>
-        {cards.length === 0 ? (
-          <p className="quick-overview__empty">
-            No provider quota windows are currently reported.
-          </p>
-        ) : mode === "gauges" ? (
-          <div className="quick-overview__providers">
-            {cards.map((card) => (
-              <section
-                className={`quick-overview__provider ${card.provider} ${card.state}`}
-                key={card.provider}
-              >
-                <header>
-                  <span>{card.providerLabel}</span>
-                  {card.notice && <QuotaNoticeCallout notice={card.notice} compact />}
-                  <i>{card.stateLabel}</i>
-                </header>
-                <div className="quick-overview__dials">
-                  {card.buckets.map((bucket) => {
-                    const left =
-                      bucket.usedPercent === null
-                        ? null
-                        : Math.max(0, Math.min(100, 100 - bucket.usedPercent));
-                    return (
-                      <div
-                        className={`quick-overview__dial ${bucket.state}`}
-                        key={bucket.id}
-                        aria-label={`${card.providerLabel} ${bucket.windowLabel}: ${left === null ? bucket.state : `${left.toFixed(0)}% left`}`}
-                      >
-                        <div
-                          className="quota-dial"
-                          style={
-                            {
-                              "--fill": `${left ?? 0}%`,
-                            } as React.CSSProperties
-                          }
-                        >
-                          <div>
-                            <strong>
-                              {left === null ? "—" : `${left.toFixed(0)}%`}
-                            </strong>
-                            {/* "suspended" is wider than the ring; the caption below spells it out. */}
-                            <span>
-                              {left === null
-                                ? bucket.state === "suspended" ? "paused" : bucket.state
-                                : "left"}
-                            </span>
-                          </div>
-                        </div>
-                        <small>{bucket.windowLabel}</small>
-                        <ResetCountdown
-                          resetAt={bucket.resetAt}
-                          verb={bucket.resetVerb}
-                          suspended={bucket.state === "suspended"}
-                          layout="stacked"
-                          showSeconds={showSeconds}
-                        />
-                      </div>
-                    );
-                  })}
-                </div>
-              </section>
-            ))}
-          </div>
-        ) : (
-          <div className="quick-overview__groups">
-            {cards.map((card) => (
-              <section
-                className={`quick-overview__group ${card.provider} ${card.state}`}
-                key={card.provider}
-              >
-                <header>
-                  <span>{card.providerLabel}</span>
-                  {card.notice && <QuotaNoticeCallout notice={card.notice} compact />}
-                  <i>{card.stateLabel}</i>
-                </header>
-                {card.buckets.map((bucket) => {
-                  const left =
-                    bucket.usedPercent === null
-                      ? null
-                      : Math.max(0, Math.min(100, 100 - bucket.usedPercent));
-                  const headroom = quickHeadroomState(left);
-                  return (
-                    <div
-                      className={`quick-overview__row ${bucket.state}`}
-                      key={bucket.id}
-                    >
-                      <b>
-                        {headroom && left !== null && (
-                          <PieGlyph
-                            share={left / 100}
-                            className={`quick-overview__headroom-dot ${headroom.tone}`}
-                            label={headroom.label}
-                          />
-                        )}
-                        {bucket.windowLabel}
-                      </b>
-                      <strong>
-                        {left === null ? "—" : `${left.toFixed(0)}% left`}
-                      </strong>
-                      <ResetCountdown
-                        resetAt={bucket.resetAt}
-                        verb={bucket.resetVerb}
-                        suspended={bucket.state === "suspended"}
-                        showSeconds={showSeconds}
-                      />
-                    </div>
-                  );
-                })}
-              </section>
-            ))}
-          </div>
-        )}
         <div className="quick-overview__footer">
           <div className="quick-overview__actions">
             <button
@@ -1473,7 +1369,6 @@ export function QuickOverviewModal({
               <LayoutGrid /> Grid
             </button>
           </div>
-        </div>
         </div>
         <ModalResizeHandle
           dialogRef={dialogRef}

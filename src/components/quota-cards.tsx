@@ -442,7 +442,7 @@ function expiryStage(ms: number): ExpiryStage {
 }
 
 /** Headroom the glance may present as current; an expired window's old percentage is not. */
-function glanceLeft(bucket: QuotaBucket): number | null {
+export function glanceLeft(bucket: QuotaBucket): number | null {
   if (bucket.usedPercent === null || (bucket.state !== "ok" && bucket.state !== "stale")) return null;
   return Math.max(0, Math.min(100, 100 - bucket.usedPercent));
 }
@@ -489,7 +489,7 @@ function ArcScale({ left, from, to, steps, color, compact = false }: {
   );
 }
 
-function SplitArc({ card }: { card: QuotaCard }) {
+export function SplitArc({ card }: { card: QuotaCard }) {
   const windows = primaryWindows(card);
   const split = windows.length === 2;
   return (

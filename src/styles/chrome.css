@@ -2185,35 +2185,47 @@ main {
 
 /* The body scrolls instead of the window, so the resize grip stays in the corner. */
 .quick-overview-modal {
-  width: min(1100px,100%);
+  width: min(1216px,100%);
+  max-width: calc(100vw - var(--space-5) * 2);
+  max-height: calc(var(--quick-overview-visible-height, 100dvh) - 92px);
   padding: 0;
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  container: quick-quota / inline-size;
+  background: var(--gradient-panel);
 }
 
-.quick-overview__body {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow: auto;
-  padding: var(--space-4-5);
+.quick-overview-modal:not(.quick-overview-modal--sized):not(:has(.quick-overview__provider:nth-child(4))) {
+  width: min(930px,100%);
+}
+.quick-overview-modal:not(.quick-overview-modal--sized):not(:has(.quick-overview__provider:nth-child(3))) {
+  width: min(660px,100%);
+}
+.quick-overview-modal:not(.quick-overview-modal--sized):not(:has(.quick-overview__provider:nth-child(2))) {
+  width: min(482px,100%);
+}
+
+.quick-overview-modal h2 {
+  margin: 0;
+  padding: var(--space-4) 52px var(--space-4) var(--space-5);
+  font-size: var(--text-lg);
+  letter-spacing: -.02em;
+}
+.quick-overview-modal .modal-close {
+  top: 12px;
+  right: 12px;
+  width: 32px;
+  height: 32px;
   display: grid;
-  grid-template-columns: 126px minmax(0,1fr);
-  grid-template-rows: auto auto;
-  column-gap: var(--space-2);
+  place-items: center;
+  border-radius: var(--radius-control);
 }
-
-.quick-overview-modal--sized {
-  max-width: calc(100vw - var(--space-5) * 2);
-  max-height: calc(var(--quick-overview-visible-height, 100vh) - 92px);
+.quick-overview-modal .modal-close:hover {
+  background: var(--color-surface-overlay);
+  color: var(--color-text);
 }
-
-.quick-overview-modal--sized .quick-overview__body {
-  grid-template-rows: 1fr auto;
-}
-
-/* A 24px target (WCAG 2.5.8) that still draws the small 14px grip in the corner; the layout
-   buttons keep clear of it. */
+.quick-overview-modal .modal-close svg { width: 18px; }
 .quick-overview-modal .modal-resize-handle {
   right: 3px;
   bottom: 3px;
@@ -2223,377 +2235,184 @@ main {
   background-position: right bottom;
   background-repeat: no-repeat;
 }
-.quick-overview-modal .quick-overview__footer {
-  margin-right: var(--space-3);
-}
 
-.quick-overview-modal .modal-close {
-  top: 8px;
-  right: 5px;
-}
-
-.quick-overview__orrery {
-  grid-column: 1;
-  grid-row: 1 / -1;
-  display: grid;
-  place-items: center;
-  align-self: start;
-}
-
-.quick-overview__orrery .headroom-orrery {
-  position: relative;
-  right: auto;
-  width: 126px;
-  height: auto;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--space-1-5);
-  justify-self: center;
-}
-
-.quick-overview__orrery .headroom-orrery__visual {
-  position: relative;
-  inset: auto;
-  width: 126px;
-  height: 126px;
-  flex: 0 0 126px;
-}
-
-.quick-overview__orrery .headroom-orrery canvas,.quick-overview__orrery .headroom-orrery .scene-icon {
-  opacity: 1;
-}
-
-.headroom-orrery--static canvas,.headroom-orrery--static canvas:active {
-  pointer-events: none;
-  cursor: default;
-}
-
-.quick-overview__orrery .headroom-orrery__legend {
-  position: relative;
-  right: auto;
-  bottom: auto;
-  transform: none;
-  width: 100%;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--space-1);
-  padding: var(--space-1) var(--space-2);
-}
-
-.quick-overview__orrery .headroom-orrery__legend div {
-  flex: 0 0 auto;
-}
-
-.quick-overview__orrery .scene-icon svg {
-  width: 22px;
-  height: 22px;
-}
-
-.quick-overview__providers,.quick-overview__groups {
-  grid-column: 2;
-  grid-row: 1;
-  align-self: start;
-  margin-top: 0;
+.quick-overview__body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 0 var(--space-4) var(--space-4);
+  container: quick-cards / inline-size;
 }
 
 .quick-overview__providers {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
+  display: grid;
+  grid-template-columns: repeat(auto-fit,minmax(min(100%,250px),1fr));
+  gap: var(--space-3);
 }
-
-.quick-overview__provider,.quick-overview__group {
-  --quota-color: var(--color-provider-anthropic);
+.quick-overview__provider,.quick-overview__models {
+  --provider-color: var(--color-provider-anthropic);
   min-width: 0;
-  border: 1px solid var(--color-border);
+  padding: var(--space-3) var(--space-3-5) var(--space-1);
+  border: 1px solid color-mix(in srgb,var(--provider-color) 15%,var(--color-border));
   border-radius: var(--radius-card);
-  background: var(--color-surface-inset);
-  padding: var(--space-2) var(--space-2-5);
+  background: linear-gradient(145deg,color-mix(in srgb,var(--provider-color) 10%,transparent),transparent 72%),var(--color-surface-inset);
 }
-
-.quick-overview__provider {
-  flex: 1 1 auto;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
+.quick-overview__provider.codex { --provider-color: var(--color-provider-openai); }
+.quick-overview__provider.warp { --provider-color: var(--color-provider-warp); }
+.quick-overview__provider.antigravity,.quick-overview__models.antigravity {
+  --provider-color: var(--color-provider-antigravity);
 }
-
-.quick-overview__provider.codex,.quick-overview__group.codex {
-  --quota-color: var(--color-provider-openai);
-}
-.quick-overview__provider.warp,.quick-overview__group.warp {
-  --quota-color: var(--color-provider-warp);
-}
-.quick-overview__provider.antigravity,.quick-overview__group.antigravity {
-  --quota-color: var(--color-provider-antigravity);
-}
-
-.quick-overview__provider>header,.quick-overview__group>header {
+.quick-overview__provider>header {
   position: relative;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
+  gap: var(--space-1) var(--space-1-5);
+  min-height: var(--control-height-sm);
+  margin-bottom: var(--space-2);
+}
+.quick-overview__provider>header>span,.quick-overview__models h3 {
+  display: flex;
+  align-items: center;
   gap: var(--space-2);
-  font: var(--text-2xs) var(--font-label);
-  text-transform: uppercase;
-  letter-spacing: .08em;
+  margin: 0 auto 0 0;
+  font: var(--weight-medium) var(--text-sm) var(--font-heading);
 }
-
-.quick-overview__provider>header>span:first-child,.quick-overview__group>header>span:first-child {
-  color: var(--quota-color);
+.quick-overview__provider>header>span::before,.quick-overview__models h3::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  background: var(--provider-color);
+  border-radius: var(--radius-circle);
 }
-
-/* The folded notice mark sits beside the state pill, at the end of the row. */
-.quick-overview__provider>header .quota-notice,.quick-overview__group>header .quota-notice {
-  margin-left: auto;
-}
-
-.quick-overview__provider>header i,.quick-overview__group>header i {
-  font-style: normal;
+.quick-overview__provider>header i {
   color: var(--color-text-subtle);
-  font-size: var(--text-2xs);
-  border: 1px solid var(--color-border);
-  padding: var(--space-1) var(--space-1-5);
-  border-radius: var(--radius-control);
+  font: var(--text-xs) var(--font-label);
 }
-
-.quick-overview__provider.stale>header i,.quick-overview__provider.expired>header i,.quick-overview__group.stale>header i,.quick-overview__group.expired>header i {
+.quick-overview__provider.stale>header i,.quick-overview__row.expired strong {
   color: var(--color-warn);
 }
-
-.quick-overview__dials {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  justify-content: space-evenly;
+.quick-overview__provider .quota-arc {
+  width: min(100%,280px);
+  margin: var(--space-2) auto var(--space-3);
 }
-
-.quick-overview__dial {
-  width: 82px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--space-1);
-}
-
-.quick-overview__dial .quota-dial {
-  width: 64px;
-  height: 64px;
-}
-
-.quick-overview__dial .quota-dial::before {
-  background: var(--color-surface-raised);
-}
-
-.quick-overview__dial .quota-dial strong {
-  font-size: var(--text-md);
-}
-
-.quick-overview__dial .quota-dial span {
-  font-size: var(--text-2xs);
-  letter-spacing: .06em;
-}
-
-.quick-overview__dial>small {
-  max-width: 82px;
-  text-align: center;
-  font: var(--text-2xs)/1.35 var(--font-label);
-  color: var(--color-text-muted);
-}
-
-.quick-overview__dial .quick-overview__reset {
-  max-width: 82px;
-  text-align: center;
-}
-
-.quick-overview__dial.unavailable .quota-dial,.quick-overview__dial.suspended .quota-dial {
-  background: repeating-conic-gradient(var(--color-border-strong) 0 7deg,transparent 7deg 14deg);
-}
-
-.quick-overview__dial.suspended .quota-dial {
-  opacity: .72;
-}
-
-.quick-overview__dial.expired .quota-dial {
-  --quota-color: var(--color-warn);
-}
-
-.quick-overview__reset {
-  font: var(--text-2xs)/1.35 var(--font-label);
-  color: var(--color-text-subtle);
-  font-variant-numeric: tabular-nums;
-}
-
-.quick-overview__reset--stacked {
-  margin-top: 1px;
-}
-
-.quick-overview__reset--stacked span,.quick-overview__reset--stacked b {
-  display: block;
-  text-align: center;
-}
-
-.quick-overview__reset--stacked b {
-  color: var(--color-text-muted);
-  font-weight: 600;
-  font-size: var(--text-2xs);
-  margin: 1px 0;
-}
-
-.quick-overview__groups {
-  display: grid;
-  grid-template-columns: repeat(2,minmax(0,1fr));
-  gap: var(--space-2);
-}
-
-.quick-overview__group.warp,.quick-overview__group.antigravity {
-  grid-column: 1/-1;
-}
-
-.quick-overview__group {
-  padding: var(--space-2) var(--space-2-5);
-}
-
-.quick-overview__group>header {
-  margin-bottom: var(--space-0-5);
-}
-
 .quick-overview__row {
   display: grid;
   grid-template-columns: minmax(0,1fr) auto;
   align-items: baseline;
-  gap: var(--space-1) var(--space-3);
-  padding: var(--space-1-5) 0;
-}
-
-.quick-overview__row+.quick-overview__row {
+  gap: var(--space-1) var(--space-2);
+  padding: var(--space-2-5) 0;
   border-top: 1px solid var(--color-border);
-}
-
-.quick-overview__row b {
-  font-size: var(--text-xs);
-}
-
-/* A pie of the window's remaining share, toned by headroom. */
-.quick-overview__headroom-dot {
-  width: .78em;
-  height: .78em;
-  margin-right: .45em;
-  vertical-align: -.08em;
-  color: var(--color-up);
-  filter: drop-shadow(0 0 3px color-mix(in srgb,currentColor var(--tint-vivid),transparent));
-}
-
-.quick-overview__headroom-dot.coast {
-  color: var(--color-warn);
-}
-
-.quick-overview__headroom-dot.low {
-  color: var(--color-danger);
-}
-
-.quick-overview__row strong {
   font-size: var(--text-sm);
-  letter-spacing: -.02em;
-  color: var(--quota-color);
-}
-
-.quick-overview__row .quick-overview__reset {
-  grid-column: 1/-1;
-  font-size: var(--text-2xs);
-  text-align: left;
-  min-width: 0;
+  font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
-
-.quick-overview__row.expired strong {
-  color: var(--color-warn);
+.quick-overview__row b { font-weight: var(--weight-medium); }
+.quick-overview__row strong {
+  font-family: var(--font-label);
+  color: var(--color-text);
+  letter-spacing: -.025em;
 }
-
 .quick-overview__row.unavailable strong,.quick-overview__row.suspended strong {
   color: var(--color-text-subtle);
 }
+.quick-overview__headroom-dot {
+  width: .85em;
+  height: .85em;
+  margin-right: .5em;
+  vertical-align: -.05em;
+  color: var(--color-up);
+}
+.quick-overview__headroom-dot.coast { color: var(--color-warn); }
+.quick-overview__headroom-dot.low { color: var(--color-danger); }
 
-.quick-overview__empty {
-  grid-column: 2;
-  grid-row: 1;
-  margin: var(--space-3-5) 0 0;
-  color: var(--color-text-muted);
+.quick-overview__reset {
+  grid-column: 1/-1;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-0-5) var(--space-1);
   font-size: var(--text-xs);
+  color: var(--color-text-muted);
+}
+.quick-overview__reset b { color: var(--color-text); }
+.quick-overview__requests {
+  display: block;
+  padding: var(--space-2-5) 0;
+  border-top: 1px solid var(--color-border);
+  font: var(--text-xs) var(--font-label);
+  color: var(--color-text-muted);
+}
+.quick-overview__models { margin-top: var(--space-3); }
+.quick-overview__models h3 { margin-bottom: var(--space-2); }
+/* Long model names may wrap. Keep reset times on the same baseline across a row. */
+.quick-overview__models .quick-overview__row { grid-template-rows: 1fr auto; }
+.quick-overview__models>div {
+  display: grid;
+  grid-template-columns: repeat(auto-fit,minmax(min(100%,244px),1fr));
+  column-gap: var(--space-5);
 }
 
+/* Keep a four-provider gauge set balanced. In the denser table the monthly pool
+   can use the full row below the three providers with weekly windows. */
+@container quick-cards (774px <= width < 1036px) {
+  .quick-overview-modal--gauges .quick-overview__providers:has(>.quick-overview__provider:nth-child(4)) {
+    grid-template-columns: repeat(2,minmax(0,1fr));
+  }
+  .quick-overview-modal--grid .quick-overview__provider.warp:nth-child(4) {
+    grid-column: 1/-1;
+    display: grid;
+    grid-template-columns: 1fr 1.5fr 1fr;
+    align-items: center;
+    gap: var(--space-5);
+    padding-block: var(--space-2);
+  }
+  .quick-overview-modal--grid .warp:nth-child(4)>header { margin: 0; }
+  .quick-overview-modal--grid .warp:nth-child(4)>:is(.quick-overview__row,.quick-overview__requests) {
+    border-top: 0;
+    border-left: 1px solid var(--color-border);
+    padding: 0 0 0 var(--space-5);
+  }
+}
+@container quick-cards (512px <= width < 774px) {
+  .quick-overview__provider:nth-child(3):last-child { grid-column: 1/-1; }
+}
+
+.quick-overview__empty {
+  margin: var(--space-3) 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
 .quick-overview__footer {
-  grid-column: 2;
-  grid-row: 2;
+  flex: none;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
-  margin-top: var(--space-3);
+  padding: var(--space-3) var(--space-7) var(--space-3) var(--space-4);
+  border-top: 1px solid var(--color-border);
+  background: var(--color-surface-inset);
 }
-
-.quick-overview__actions,
-.quick-overview__mode {
+.quick-overview__actions,.quick-overview__mode {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
 }
-
 .quick-overview__mode {
   margin-left: auto;
+  gap: 0;
 }
-
-/* Below 900px the hero's orrery rules (side offsets, centring transforms) also reach this copy
-   and push its legend over the first provider card. It is decoration here and its legend repeats
-   the dial values, so the modal is the providers alone. */
-@media (max-width:900px) {
-  .quick-overview__orrery {
-    display: none;
-  }
-  .quick-overview__providers,.quick-overview__groups,.quick-overview__empty {
-    grid-column: 1/-1;
-    grid-row: 1;
-    margin-top: 0;
-  }
-  .quick-overview__footer {
-    grid-column: 1/-1;
-  }
+.quick-overview__mode .accent-icon-button:first-child { border-radius: var(--radius-control) 0 0 var(--radius-control); }
+.quick-overview__mode .accent-icon-button:last-child { border-radius: 0 var(--radius-control) var(--radius-control) 0; }
+.quick-overview__footer .accent-icon-button[aria-pressed="true"] {
+  background: color-mix(in srgb,var(--color-accent) 12%,var(--color-surface));
 }
-
-@media (max-width:760px) {
-  .quick-overview__body {
-    display: block;
-    padding: var(--space-4);
-  }
-  .quick-overview-modal {
-    width: min(700px,100%);
-    max-height: calc(100svh - 92px);
-    max-height: calc(100dvh - 92px);
-    max-height: calc(var(--quick-overview-visible-height, 100dvh) - 92px);
-  }
-  .quick-overview__providers,.quick-overview__groups {
-    margin-top: var(--space-3-5);
-  }
-}
-
-@media (max-width:620px) {
-  .quick-overview__providers {
-    flex-direction: column;
-  }
-  .quick-overview__groups {
-    grid-template-columns: 1fr;
-  }
-  .quick-overview__row {
-    grid-template-columns: minmax(0,1fr) auto;
-    gap: var(--space-1) var(--space-3);
-  }
-  .quick-overview__row .quick-overview__reset {
-    grid-column: 1/-1;
-    text-align: left;
-    min-width: 0;
-  }
+@container quick-quota (width < 480px) {
+  .quick-overview__body { padding-inline: var(--space-3); }
+  .quick-overview__actions,.quick-overview__mode { flex: 1 1 100%; }
+  .quick-overview__footer .accent-icon-button { flex: 1 1 auto; }
 }
 
 /* Canonical tesseract: the orrery's hypercube, reused standalone. The canvas fills its box and inherits `color` as the accent when none is passed. */

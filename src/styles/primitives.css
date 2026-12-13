@@ -1907,48 +1907,6 @@ td>small {
   font-size: var(--text-2xs);
 }
 
-.quota-dial {
-  --fill: 0%;
-  width: 84px;
-  height: 84px;
-  display: grid;
-  place-items: center;
-  border-radius: var(--radius-circle);
-  background: conic-gradient(var(--quota-color) var(--fill),var(--color-border) 0);
-  position: relative;
-  box-shadow: 0 0 24px color-mix(in srgb,var(--quota-color) var(--tint-soft),transparent);
-}
-
-.quota-dial::before {
-  content: "";
-  position: absolute;
-  inset: 6px;
-  background: var(--color-surface);
-  border-radius: var(--radius-circle);
-}
-
-.quota-dial div {
-  position: relative;
-  text-align: center;
-}
-
-.quota-dial strong,.quota-dial span {
-  display: block;
-}
-
-.quota-dial strong {
-  font-size: var(--text-lg);
-  letter-spacing: -.04em;
-}
-
-.quota-dial span {
-  font: var(--text-2xs) var(--font-label);
-  color: var(--color-text-subtle);
-  text-transform: uppercase;
-  letter-spacing: .1em;
-  margin-top: var(--space-0-5);
-}
-
 .path-tags,.mini-tags {
   display: flex;
   gap: var(--space-1);

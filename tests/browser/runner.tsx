@@ -7,8 +7,9 @@ import { useUpdate } from "../../src/hooks/use-update";
 import { UpdateControl } from "../../src/components/update-control";
 import { Sessions } from "../../src/views/sessions";
 import { TimeRangeControl } from "../../src/views/chrome";
+import { QuickOverviewModal } from "../../src/components/app-modals";
 import { QuotaDials } from "../../src/components/quota-cards";
-import { antigravityDailyRows, antigravityQuotaFixture, antigravityQuotaHistory, antigravitySessionFixture, dashboardFixture } from "../fixtures/dashboard";
+import { antigravityDailyRows, antigravityQuotaFixture, antigravityQuotaHistory, antigravitySessionFixture, dashboardFixture, quickQuotaFixture } from "../fixtures/dashboard";
 import { EffortByDay, ProviderTimeline } from "../../src/components/activity-charts";
 import { ChartPinProvider } from "../../src/components/chart-pins";
 import type { DashboardData, Session, UpdateCheck, UpdateJob, UpdateStatus } from "../../src/types";
@@ -1149,6 +1150,39 @@ function frameRoot(width: number) {
   doc.body.append(container);
   return { doc, root: createRoot(container), remove: () => frame.remove() };
 }
+
+await test("Quick quota overview uses split arcs and reflows its provider table with the dialog", async () => {
+  const { doc, root: fixtureRoot, remove } = frameRoot(1440);
+  const quotas = quickQuotaFixture();
+  try {
+    for (const [width, columns] of [[1200, 4], [960, 3], [720, 2], [350, 1]] as const) {
+      for (const mode of ["gauges", "grid"] as const) {
+        fixtureRoot.render(<QuickOverviewModal quotas={quotas} mode={mode} showSeconds
+          size={{ width, height: 660 }} onModeChange={() => {}} onClose={() => {}} />);
+        await waitFor(() => doc.querySelector<HTMLElement>(".quick-overview-modal--" + mode)?.offsetWidth === width,
+          "Dialog did not resize");
+        const body = doc.querySelector<HTMLElement>(".quick-overview__body")!;
+        const providers = [...body.querySelectorAll<HTMLElement>(".quick-overview__provider")];
+        // Layout offsets exclude the modal's opening scale transform.
+        const [first, , third, warp] = providers;
+        const count = providers.filter(el => el.offsetTop === first.offsetTop).length;
+        assert(count === (mode === "gauges" && columns === 3 ? 2 : columns), `Wrong ${mode} layout at ${width}`);
+        if (mode === "grid" && columns === 3) {
+          const rowWidth = third.offsetLeft + third.offsetWidth - first.offsetLeft;
+          assert(warp.offsetLeft === first.offsetLeft && Math.abs(warp.offsetWidth - rowWidth) <= 1
+            && warp.offsetTop >= first.offsetTop + first.offsetHeight, "Warp must span row two");
+        }
+        assert(body.scrollWidth === body.clientWidth && !body.querySelector("canvas"), "Unexpected overflow or scene");
+        assert(body.querySelectorAll(".quota-arc").length === (mode === "gauges" ? 4 : 0), "Wrong provider gauge count");
+        assert(body.querySelectorAll(".quick-overview__models .quick-overview__row").length === 3, "Lost model limits");
+        assert(body.querySelectorAll(".quick-overview__reset").length === 10, "Lost window reset times");
+      }
+    }
+  } finally {
+    fixtureRoot.unmount();
+    remove();
+  }
+});
 
 await test("daily effort links a pinned day to both tables and recomputes across controls", async () => {
   const { doc, root: fixtureRoot, remove } = frameRoot(390);
