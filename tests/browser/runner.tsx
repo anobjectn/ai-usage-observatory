@@ -578,6 +578,38 @@ await test("Overview and Explorer show quota events for an explicit day without 
   }
 });
 
+for (const aggregateDay of ["2026-07-09", "2026-07-10"]) {
+  for (const view of ["overview", "explorer"]) {
+    await test(`${view} pins July 10 session activity with the daily aggregate on ${aggregateDay}`, async () => {
+      const originalFetch = window.fetch;
+      const originalUrl = location.href;
+      const data = dashboardFixture();
+      data.daily[0]!.period = aggregateDay;
+      data.sessions = [{ ...data.sessions[0]!, metadata: { lastActivity: "2026-07-10T14:00:00Z" } }];
+      window.fetch = (async (input, init) => String(input).startsWith("/api/dashboard")
+        ? Response.json(data) : originalFetch(input, init)) as typeof window.fetch;
+      history.replaceState(null, "", `?view=${view}&range=custom&from=2026-07-10&to=2026-07-10`);
+      const appRoot = createRoot(rootElement);
+      try {
+        appRoot.render(<App />);
+        await waitFor(() => [...document.querySelectorAll("h2")].some(h => h.textContent === "Hourly activity"),
+          "Missing hourly chart");
+        const hour = document.querySelector<HTMLSelectElement>('select[aria-label="Activity hour"]');
+        assert(hour, "Missing hourly activity for the selected session");
+        hour.value = "14";
+        hour.dispatchEvent(new Event("change", { bubbles: true }));
+        await waitFor(() => !!document.querySelector(".activity-pin"), "Hour did not pin");
+        assert(hour.value === "14" && document.querySelector(".activity-reading b")?.textContent === "150",
+          "Expected 150 tokens at 14:00 UTC");
+      } finally {
+        appRoot.unmount();
+        history.replaceState(null, "", originalUrl);
+        window.fetch = originalFetch;
+      }
+    });
+  }
+}
+
 await test("All time follows selected quota dates and restores a temporarily excluded headroom choice", async () => {
   const originalFetch = window.fetch;
   const originalUrl = location.href;

@@ -439,7 +439,7 @@ export function Overview({
               key={timelineKey}
               agent={agent}
               date={dateRange.from}
-              sessions={sessions}
+              sessions={windowSessions}
               quotaHistory={data.quotas.history}
               timeZone={data.timeZone}
               activeProvider={selectionProvider(agent)}
