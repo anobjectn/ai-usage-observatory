@@ -330,7 +330,9 @@ sessions before existing metrics are computed.
 `/api/insights` reports recurring patterns separately from paginated session rules.
 `efficiency.recurring` contains coverage, a candidate count and up to six comparisons.
 Group whole sessions by normalized working directory, provider and one interactive model
-family after the global, session type and effort filters. Keep same-name directories separate. Exclude every directory
+family after the global, session type and effort filters. Normalize drive and UNC paths using
+Windows separators and preserve literal backslashes in POSIX names. Keep same-name
+directories separate. Exclude every directory
 with the same Projects key from cost peers. Links use an opaque group hash. Where two cards
 would have the same heading, a short prefix of that hash distinguishes their folders.
 Cost-only cards pair sessions nearest the target and peer median input cost shares.
@@ -371,7 +373,11 @@ all four token buckets regardless of the cache display toggle.
   checks the response index version and phase against the status poll and settings response.
   Scope, price or index changes hide old comparisons during revalidation. Routine snapshot
   refreshes, paging, changing the review rule or choosing a different allowance policy keep the
-  comparison open until the next response arrives.
+  comparison open until the next response arrives. The dashboard reports pricing source and
+  fetch time, but only a change in rates or missing models invalidates a comparison on pricing
+  grounds. An index revision in the insights response clears open quota evidence even if the
+  status poll is late. A later revision retries a failed request. If daily totals are missing,
+  comparison headings retain the selected preset.
 
 See the [pilot verification record](efficiency-signal-pilot.md) for fixture results and limits.
 
