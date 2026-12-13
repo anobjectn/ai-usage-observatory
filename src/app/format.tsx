@@ -75,6 +75,7 @@ export const formatCompactDate = (
 export const formatSessionDate = (value: string) => formatCompactDate(value);
 
 export function SessionDateStamp({ value }: { value: string }) {
+  if (!Number.isFinite(Date.parse(value))) return <>—</>;
   return <time dateTime={value}>{formatSessionDate(value)}</time>;
 }
 

@@ -610,6 +610,48 @@ for (const aggregateDay of ["2026-07-09", "2026-07-10"]) {
   }
 }
 
+await test("Overview and Explorer classify project tokens without a matching daily rollup", async () => {
+  const originalFetch = window.fetch;
+  const originalUrl = location.href;
+  const data = dashboardFixture();
+  data.timeZone = "UTC";
+  data.daily[0]!.period = "2026-07-09";
+  const session = data.sessions[0]!;
+  session.metadata = { lastActivity: "2026-07-10T14:00:00Z" };
+  data.sessions = [session, { ...session, sessionId: "invalid", metadata: { lastActivity: "invalid" } }];
+  data.projectActivity = [{
+    date: "2026-07-10", provider: "codex", projectId: session.cwd!, projectName: "project",
+    tokens: 150, cost: 0.001, sessions: 1, models: [{ model: "gpt-fixture", tokens: 150, cost: 0.001 }],
+  }];
+  window.fetch = (async (input, init) => String(input).startsWith("/api/dashboard")
+    ? Response.json(data) : originalFetch(input, init)) as typeof window.fetch;
+  history.replaceState(null, "", "?view=overview&range=custom&from=2026-07-09&to=2026-07-10");
+  const appRoot = createRoot(rootElement);
+  try {
+    appRoot.render(<App />);
+    await waitFor(() => !!document.querySelector(".activity-project-row button"), "Missing Overview project");
+    assert([...document.querySelectorAll(".recent-session__activity")].some(cell => cell.textContent === "—"),
+      "Invalid session timestamp should use the missing-time fallback");
+    for (const view of ["Overview", "Explorer"]) {
+      if (view === "Explorer") {
+        click('aside nav button[aria-label="Explorer"]');
+        await waitFor(() => !!document.querySelector(".explorer-main .activity-project-row button"), "Missing Explorer project");
+      }
+      click(".activity-project-row button");
+      await waitFor(() => !!document.querySelector(".activity-project-type"), "Missing project breakdown");
+      const rows = [...document.querySelectorAll(".activity-project-type")];
+      const value = (type: string) => rows.find(row => row.querySelector("th")?.textContent?.startsWith(type))
+        ?.querySelector("td")?.textContent;
+      assert(value("Input") === "100" && value("Output") === "50" && !value("Unclassified"),
+        `${view} lost input/output attribution`);
+    }
+  } finally {
+    appRoot.unmount();
+    history.replaceState(null, "", originalUrl);
+    window.fetch = originalFetch;
+  }
+});
+
 await test("All time follows selected quota dates and restores a temporarily excluded headroom choice", async () => {
   const originalFetch = window.fetch;
   const originalUrl = location.href;

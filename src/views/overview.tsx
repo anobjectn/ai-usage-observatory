@@ -268,8 +268,8 @@ export function Overview({
     ? Math.round((previousTotals.cache / previousTotals.traffic) * 100)
     : 0;
   const projectActivity = useMemo(
-    () => timelineProjects(data.projectActivity, agent, pathTag, sessions, data.timeZone),
-    [data.projectActivity, agent, pathTag, sessions, data.timeZone],
+    () => timelineProjects(data.projectActivity, agent, pathTag, windowSessions, data.timeZone),
+    [data.projectActivity, agent, pathTag, windowSessions, data.timeZone],
   );
   const timelineKey = JSON.stringify([dateRange, agent, pathTag]);
   const rangeLabel = metricRangeLabel(metricRange, customRange);
