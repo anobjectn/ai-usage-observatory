@@ -311,7 +311,6 @@ function ReachPattern({
   const clockSummary = reachClockSummary(hours);
   const weekMax = Math.max(1, ...weeks.map((week) => week.count));
   const hourMax = Math.max(1, ...hours.map((bucket) => bucket.count));
-  const strip = weeks.length > 0 && weeks.some((week) => week.count > 0);
   const reachDetails = reachedAt.map((instant) =>
     reaches?.find((reach) => reach.reachedAt === instant) ?? {
       reachedAt: instant,
@@ -327,46 +326,47 @@ function ReachPattern({
         : "No tier recorded";
   return (
     <div className="reach-pattern">
-      {strip && (
-        <div
-          className="reach-pattern__weeks"
-          role="img"
-          aria-label={`${providerLabel} ${windowLabel} reaches per week: ${weeks
-            .map((week) => `${week.label} ${week.count}`)
-            .join(", ")}`}
-        >
-          {weeks.map((week) => (
-            <div className="reach-pattern__week" key={week.key} title={`Week of ${week.label}: ${week.count === 1 ? "1 reach" : `${week.count} reaches`}`}>
-              <i
-                style={{ "--reach": `${Math.round((week.count / weekMax) * 100)}%` } as CSSProperties}
-                data-empty={week.count === 0 ? "" : undefined}
-              />
-              <span>{week.count > 0 ? week.count : ""}</span>
+      <div className="reach-pattern__charts">
+        {weeks.length > 0 && (
+          <div>
+            <span>Last {weeks.length} weeks</span>
+            <div className="reach-pattern__weeks" role="img"
+              aria-label={`${providerLabel} ${windowLabel} reaches per week: ${weeks.map((week) => `${week.label} ${week.count}`).join(", ")}`}>
+              {weeks.map((week) => (
+                <div className="reach-pattern__week" key={week.key}
+                  title={`Week of ${week.label}: ${week.count === 1 ? "1 reach" : `${week.count} reaches`}`}>
+                  {week.count > 0 && <span>{week.count}</span>}
+                  <i style={{ "--reach": `${week.count / weekMax * 100}%` } as CSSProperties}
+                    data-empty={week.count === 0 ? "" : undefined} />
+                </div>
+              ))}
             </div>
-          ))}
+            <div className="reach-pattern__axis" aria-hidden="true">
+              <span>{weeks[0].label}</span><span>This week</span>
+            </div>
+          </div>
+        )}
+        <div>
+          <span>Time of day · all reaches</span>
+          <div className="reach-pattern__hours" role="img"
+            aria-label={`${providerLabel} ${windowLabel} reaches by hour of day: ${hours.filter((h) => h.count).map((h) => `${h.hour}:00 · ${h.count}`).join(", ")}`}>
+            {hours.map((bucket) => (
+              <i key={bucket.hour}
+                style={{ "--reach": `${bucket.count / hourMax * 100}%` } as CSSProperties}
+                data-empty={bucket.count === 0 ? "" : undefined}
+                title={`${bucket.hour}:00 · ${bucket.count === 1 ? "1 reach" : `${bucket.count} reaches`}`} />
+            ))}
+          </div>
+          <div className="reach-pattern__axis" aria-hidden="true">
+            <span>00</span><span>06</span><span>12</span><span>18</span><span>24</span>
+          </div>
         </div>
-      )}
+      </div>
       {clockSummary && <small className="reach-pattern__clock">{clockSummary}</small>}
-      {strip && (
-        <div
-          className="reach-pattern__hours"
-          role="img"
-          aria-label={`${providerLabel} ${windowLabel} reaches by hour of day`}
-        >
-          {hours.map((bucket) => (
-            <i
-              key={bucket.hour}
-              style={{ "--reach": `${Math.round((bucket.count / hourMax) * 100)}%` } as CSSProperties}
-              data-empty={bucket.count === 0 ? "" : undefined}
-              title={`${bucket.hour}:00 · ${bucket.count === 1 ? "1 reach" : `${bucket.count} reaches`}`}
-            />
-          ))}
-        </div>
-      )}
       {reachedAt.length > 0 && (
         <details className="reach-pattern__log">
           <summary>
-            {reachedAt.length === 1 ? "1 recorded reach" : `All ${reachedAt.length} reaches`}
+            <ChevronRight aria-hidden="true" /> Reach log <span>({reachedAt.length})</span>
           </summary>
           <div className="reach-pattern__tiers">
             <span>Reaches by account tier</span>
@@ -400,10 +400,6 @@ function ReachPattern({
           </ol>
         </details>
       )}
-      <ChartTooltipContext
-        className="reach-pattern__tier-note"
-        description="The expanded log uses the plan recorded when each quota cycle first reached its limit. Compare reach frequency within the same tier."
-      />
     </div>
   );
 }
@@ -469,6 +465,33 @@ function primaryWindows(card: QuotaCard) {
   );
 }
 
+/** The same scale draws each half of the overview and the individual window dials. */
+function ArcScale({ left, from, to, steps, color, compact = false }: {
+  left: number | null;
+  from: number;
+  to: number;
+  steps: number;
+  color: string;
+  compact?: boolean;
+}) {
+  const end = from + (to - from) * (left ?? 0) / 100;
+  const [x, y] = arcPoint(end);
+  const track = "var(--color-border)";
+  return (
+    <>
+      {Array.from({ length: steps + 1 }, (_, tick) => (
+        <line key={tick} y1={-102} y2={tick % 6 ? -89 : -85}
+          transform={`rotate(${from + (to - from) * tick / steps})`}
+          stroke={left && tick / steps <= left / 100 ? color : track}
+          strokeWidth={compact ? 5 : 3.5} strokeLinecap="round" />
+      ))}
+      <path d={arcPath(from, to)} stroke={track} strokeWidth={compact ? 3 : 2} />
+      {left !== null && left > 0 && <path d={arcPath(from, end)} stroke={color} strokeWidth={compact ? 3 : 2} />}
+      {left !== null && <circle cx={x} cy={y} r={compact ? 5 : 4} fill={color} />}
+    </>
+  );
+}
+
 function SplitArc({ card }: { card: QuotaCard }) {
   const windows = primaryWindows(card);
   const split = windows.length === 2;
@@ -476,25 +499,11 @@ function SplitArc({ card }: { card: QuotaCard }) {
     <svg className="quota-arc" viewBox="-135 -115 270 181" fill="none" aria-hidden="true">
       {windows.map((bucket, i) => {
         const left = glanceLeft(bucket);
-        const from = i ? 123 : -123;
-        const to = split ? (i ? 4 : -4) : 123;
-        const steps = split ? 36 : 76;
-        const end = from + (to - from) * (left ?? 0) / 100;
-        const [x, y] = arcPoint(end);
-        const track = "var(--color-border)";
         const color = left === 0 ? "var(--color-danger)" :
           split && !i ? "var(--color-text)" : "var(--provider-color)";
         return (
           <g key={bucket.id} data-window={bucket.historyWindow ?? "pool"}>
-            {Array.from({ length: steps + 1 }, (_, tick) => (
-              <line key={tick} y1={-102} y2={tick % 6 ? -89 : -85}
-                transform={`rotate(${from + (to - from) * tick / steps})`}
-                stroke={left && tick / steps <= left / 100 ? color : track}
-                strokeWidth={3.5} strokeLinecap="round" />
-            ))}
-            <path d={arcPath(from, to)} stroke={track} strokeWidth={2} />
-            {left !== null && left > 0 && <path d={arcPath(from, end)} stroke={color} strokeWidth={2} />}
-            {left !== null && <circle cx={x} cy={y} r={4} fill={color} />}
+            <ArcScale left={left} color={color} from={i ? 123 : -123} to={split ? (i ? 4 : -4) : 123} steps={split ? 36 : 76} />
             <g textAnchor="middle" transform={`translate(${split ? (i ? 40 : -40) : 0} 0)`}>
               <text fill={left === 0 ? color : "var(--color-text)"} fontSize={split ? 26 : 42} fontWeight={550} letterSpacing="-1">
                 {left === null ? "—" : remainingLabel(left)}
@@ -506,6 +515,63 @@ function SplitArc({ card }: { card: QuotaCard }) {
       })}
       {split && <path d="M0 -24V24" stroke="var(--color-border)" />}
     </svg>
+  );
+}
+
+function QuotaWindowDetail({ provider, bucket, timeZone, trackingSince }: {
+  provider: string;
+  bucket: QuotaBucket;
+  timeZone: string;
+  trackingSince: string | null;
+}) {
+  const left = glanceLeft(bucket);
+  const remaining = left === null ? dialStateLabel(bucket.state) : remainingLabel(left);
+  const color = left === 0 ? "var(--color-danger)" : "var(--quota-color)";
+  const count = bucket.reachedCount;
+  const hasLog = Boolean(bucket.reachedAt?.length);
+  const historyLabel = count === undefined ? "Reaches not tracked" : `${count} recorded ${count === 1 ? "reach" : "reaches"}`;
+  const since = count !== undefined && trackingSince ? ` since ${trackingSince}` : "";
+  // Most providers repeat the dial's percentage. Keep additional detail such as Warp request totals.
+  const detail = bucket.state === "expired" ? `Last reading · ${bucket.detail}` : left === null ? bucket.state :
+    bucket.detail === `${left.toFixed(0)}% left` ? `${remainingLabel(100 - left)} used` : bucket.detail;
+  return (
+    <div className={`quota-bucket ${bucket.state}`}
+      aria-label={`${provider} ${bucket.windowLabel}: ${left === null ? bucket.state : remaining + " left"}`}>
+      <svg className="quota-window-dial" viewBox="-110 -110 220 178" fill="none" textAnchor="middle" aria-hidden="true">
+        <ArcScale left={left} color={color} from={-123} to={123} steps={48} compact />
+        <text y={5} fill={left === 0 ? color : "var(--color-text)"} fontSize={43} fontWeight={600} letterSpacing="-1">
+          {left === null ? "—" : remaining}
+        </text>
+        <text y={42} fontSize={28} fill="var(--color-text-muted)">{left === null ? remaining : "left"}</text>
+      </svg>
+      <div className="quota-bucket__copy">
+        <div className="quota-bucket__top">
+          <b>{bucket.windowLabel}</b>
+          <span>{detail}</span>
+        </div>
+        {bucket.scope && <small className="quota-bucket__scope">{bucket.scope}</small>}
+        <small className="quota-bucket__reset">
+          <Clock3 aria-hidden="true" />
+          {bucket.state === "suspended" ? "Rate limit temporarily suspended" : resetCopy(bucket.resetAt, bucket.resetVerb)}
+        </small>
+        {bucket.historyWindow && !hasLog && <small>{historyLabel}{since}</small>}
+      </div>
+      {bucket.historyWindow && hasLog && bucket.reachedAt && (
+        <div className="quota-history">
+          <div className="quota-history__head">
+            <strong>{historyLabel}</strong>
+            {since && <span>{since}</span>}
+            <ChartTooltipContext
+              className="reach-pattern__tier-note"
+              infoLabel={`${provider} ${bucket.windowLabel} reach history`}
+              description="The expanded log uses the plan recorded when each quota cycle first reached its limit. Compare reach frequency within the same tier."
+            />
+          </div>
+          <ReachPattern providerLabel={provider} windowLabel={bucket.windowLabel}
+            reachedAt={bucket.reachedAt} reaches={bucket.reaches} timeZone={timeZone} />
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -772,72 +838,10 @@ export function QuotaDials({
               </div>
               {card.notice?.kind === "act" && <QuotaNoticeCallout notice={card.notice} />}
               <div className="quota-buckets">
-                {card.buckets.map((bucket) => {
-                  const left =
-                    bucket.usedPercent === null
-                      ? null
-                      : Math.max(0, Math.min(100, 100 - bucket.usedPercent));
-                  return (
-                    <div
-                      className={`quota-bucket ${bucket.state}`}
-                      key={bucket.id}
-                      aria-label={`${card.providerLabel} ${bucket.windowLabel}: ${left === null ? bucket.state : `${remainingLabel(left)} left`}`}
-                    >
-                      <div
-                        className="quota-dial"
-                        style={
-                          {
-                            "--fill": `${left ?? 0}%`,
-                          } as React.CSSProperties
-                        }
-                      >
-                        <div>
-                          <strong>
-                            {left === null ? "—" : remainingLabel(left)}
-                          </strong>
-                          <span>
-                            {left === null ? dialStateLabel(bucket.state) : "left"}
-                          </span>
-                        </div>
-                      </div>
-                      <div className="quota-bucket__copy">
-                        <div className="quota-bucket__top">
-                          <b>{bucket.windowLabel}</b>
-                          <span>
-                            {left === null ? bucket.state : bucket.detail}
-                          </span>
-                        </div>
-                        <small>
-                          {bucket.state === "suspended"
-                            ? "Rate limit temporarily suspended"
-                            : resetCopy(bucket.resetAt, bucket.resetVerb)}
-                        </small>
-                        {bucket.scope && <small className="quota-bucket__scope">{bucket.scope}</small>}
-                        {bucket.historyWindow && (
-                          <div className="quota-history">
-                            <div className="quota-history__head">
-                              <span>Recorded reaches</span>
-                              <b>
-                                {bucket.reachedCount === undefined
-                                  ? "Not tracked"
-                                  : `${bucket.reachedCount}× observed${trackingSince ? ` since ${trackingSince}` : ""}`}
-                              </b>
-                            </div>
-                            {bucket.reachedAt && bucket.reachedAt.length > 0 && (
-                              <ReachPattern
-                                providerLabel={card.providerLabel}
-                                windowLabel={bucket.windowLabel}
-                                reachedAt={bucket.reachedAt}
-                                reaches={bucket.reaches}
-                                timeZone={timeZone}
-                              />
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
+                {card.buckets.map((bucket) => (
+                  <QuotaWindowDetail key={bucket.id} provider={card.providerLabel} bucket={bucket}
+                    trackingSince={trackingSince} timeZone={timeZone} />
+                ))}
               </div>
               {card.notice?.kind === "wait" && <QuotaNoticeCallout notice={card.notice} />}
               {card.provider === "warp" && <WarpQuotaDetails report={warpReport} />}

@@ -1127,7 +1127,14 @@ await test("the Antigravity quota card reads at desktop and narrow widths, and i
       assert(cards.join(",") === "anthropic,codex,antigravity,warp", `Unexpected card order at ${width}px: ${cards.join(",")}`);
       const text = card()!.textContent ?? "";
       assert(text.includes("Google AI Pro") && text.includes("Limits: Gemini 4 Argon") && text.includes("Limits: partner models"), `The Antigravity card is missing its plan or scopes at ${width}px`);
-      // The card clips its decorative glow, so overflow is measured on each window's text.
+      const dials = [...card()!.querySelectorAll<SVGSVGElement>(".quota-window-dial")];
+      assert(dials.length === names.length && dials.every((dial) => dial.getBoundingClientRect().height > 55),
+        `A quota window lost its dial at ${width}px`);
+      const history = card()!.querySelector<HTMLDetailsElement>(".reach-pattern__log")!;
+      history.querySelector("summary")!.click();
+      assert(history.open && history.querySelectorAll("time").length === 1 && !!history.querySelector(".reach-pattern__tiers"),
+        "The reach log lost its timestamp or tier breakdown");
+      assert(card()!.scrollWidth <= card()!.clientWidth + 1, `Open reach log overflowed at ${width}px`);
       for (const copy of card()!.querySelectorAll<HTMLElement>(".quota-bucket__copy")) {
         assert(copy.scrollWidth <= copy.clientWidth + 1, `A window's text overflows the Antigravity card at ${width}px: ${copy.querySelector("b")?.textContent}`);
       }
