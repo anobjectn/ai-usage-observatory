@@ -68,6 +68,7 @@ describe("recurring input", () => {
   test("missing observations, larger input per event and Codex never imply a longer workflow", () => {
     const partial = new Map(events);
     partial.delete("demo9");
+    expect(efficiencyPatterns(group(), prices, partial).patterns[0].input?.examples.map(e => e.events)).toEqual([null, null]);
     for (const map of [new Map(), partial, new Map(group().map((s, i) => [s.sessionId, i < 4 ? 4 : 2]))]) {
       expect(efficiencyPatterns(group(), prices, map).patterns[0].input?.checkpoint).toBe(false);
     }
@@ -115,6 +116,41 @@ describe("recurring input", () => {
       db.run("ROLLBACK TO disabled_effort");
       db.run("RELEASE disabled_effort");
     }
+  });
+
+  test("normalize directory aliases without leaking Windows paths or merging dated runs", () => {
+    const rows = group().map((row, index) => ({ ...row,
+      cwd: index % 2 ? "C:/private/2026-07-01/./task-2/" : "C:\\private\\2026-07-01\\task-2",
+    }));
+    const report = efficiencyPatterns(rows, prices, events);
+    expect(report.patterns[0]).toMatchObject({ automation: true, project: "task", sessions: 10 });
+    expect(JSON.stringify(report)).not.toContain("private");
+    expect(efficiencyPatterns(rows.map((row, i) => i % 2 ? row : { ...row, cwd: "C:/private/2026-07-02/task-2" }), prices, events).count).toBe(0);
+  });
+
+  test("checkpoint ties use the stable key regardless of cost eligibility", () => {
+    const rows = [...group("a", 4, 10, 25_000, 55_000), ...group("b", 4, 10, 10_000, 50_000), ...group("other", 0, 30, 5_000)];
+    const counts = new Map(rows.map(row => [row.sessionId, row.inputTokens >= 50_000 ? 12 : 2]));
+    const ranked = efficiencyPatterns(rows, prices, counts).patterns;
+    expect(ranked.filter(p => p.input?.checkpoint)).toHaveLength(2);
+    expect(ranked.filter(p => p.cost)).toHaveLength(1);
+    expect(ranked.map(p => p.id)).toEqual(ranked.map(p => p.id).sort());
+    expect(efficiencyPatterns(rows.toReversed(), { ...prices, unpricedModels: [family] }, counts).patterns.map(p => p.id))
+      .toEqual(ranked.map(p => p.id));
+  });
+
+  test("count each session once and use local last activity with a period fallback", () => {
+    const rows = group();
+    rows[0].metadata.lastActivity = "2026-07-02T01:00:00Z";
+    rows[1].metadata.lastActivity = "";
+    rows[1].period = "2026/07/01";
+    const snapshot = { ...data, ...prices, timeZone: "America/New_York", sessions: [...rows, ...rows] };
+    const result = buildInsights(snapshot, resolveScope(new URLSearchParams("range=custom&from=2026-07-01&to=2026-07-03")));
+    expect(result.facets.sessionsShown).toBe(10);
+    expect(result.efficiency.recurring.patterns[0].input).toMatchObject({ dates: 2, matches: 4 });
+    const day = buildInsights(snapshot, resolveScope(new URLSearchParams("range=custom&from=2026-07-01&to=2026-07-01")));
+    expect(day.facets.sessionsShown).toBe(5);
+    expect(day.efficiency.recurring.count).toBe(0);
   });
 
   test("the API honors path, date and agent filters, independent of paging, rule and cache visibility", () => {
@@ -187,7 +223,7 @@ describe("input cost share", () => {
   });
 
   const render = (result: ReturnType<typeof report>) => renderToStaticMarkup(createElement(RecurringPatterns, {
-    report: result, data, target: null, onOpenSession: () => {}, onRated: () => {},
+    report: result, data, range: null, target: null, onOpenSession: () => {}, onRated: () => {},
   }));
 
   test("same-name folders have distinct private labels and example links to the correct sessions", () => {
@@ -203,7 +239,10 @@ describe("input cost share", () => {
     for (const [i, pattern] of result.patterns.entries()) {
       expect(html).toContain(labels[i]);
       expect(pattern.input).toBeNull();
-      const id = pattern.cost!.exampleId;
+      const [local, peer] = pattern.cost!.examples!;
+      const id = local.id;
+      expect(peer.id).toBe("peer2");
+      expect(html).toContain("session=" + peer.id);
       expect((i === 0 ? target : second).some(row => row.sessionId === id)).toBe(true);
       expect(html).toContain("session=" + id);
     }
@@ -237,10 +276,20 @@ describe("input cost share", () => {
     }
   });
 
+  test("unpriced peers in small directories are visible even when every target is priced", () => {
+    const pool = [...group("a", 0, 4, 10_000), ...group("b", 0, 4, 10_000)];
+    pool[0].modelBreakdowns[0].cost = 0;
+    const result = report([...target, ...pool]);
+    expect(result.coverage).toMatchObject({ groups: 1, pricedGroups: 1, missingPeerPrices: 1 });
+    expect(result.patterns).toHaveLength(0);
+    expect(render(result)).toContain("Cost breakdown unavailable for peers of 1 group");
+  });
+
   test("one missing price or inconsistent contributor suppresses the comparison on either side", () => {
     const rows = [...target, ...peers];
     for (const index of [0, target.length]) {
       expect(report(rows.map((s, i) => i === index ? { ...s, totalCost: 10 } : s)).count).toBe(0);
+      expect(report(rows.map((s, i) => i === index ? { ...s, totalTokens: 1 } : s)).count).toBe(0);
       expect(report(rows.map((s, i) => i === index ? { ...s, cacheReadTokens: 1 } : s)).count).toBe(0);
     }
     expect(efficiencyPatterns(rows, { ...prices, unpricedModels: [family] }, new Map()).count).toBe(0);

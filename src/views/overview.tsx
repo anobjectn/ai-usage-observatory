@@ -43,7 +43,8 @@ import {
   type MetricRange,
 } from "../time-range";
 import { useInsights } from "./data/insights";
-import { PatternExplanation, patternScope, patternTitle } from "./data/pattern-copy";
+import { useActivityCache } from "../components/activity-settings";
+import { PatternExplanation, PatternScope, patternTitle } from "./data/pattern-copy";
 import { viewHref, sessionHref } from "../app/preferences";
 import { formatMoney, formatCompact, SessionDateStamp, formatSessionDate } from "../app/format";
 import {
@@ -117,20 +118,19 @@ export function Overview({
   providerColors: ProviderColors;
   sceneEffects: SceneEffects;
 }) {
-  // The top-finding card follows the same range, agent, and path filters as the
-  // summary above it; cache stays included because the finding rules reason
-  // over cache traffic. Facets beyond that are the Data view's defaults.
+  // Both views use the global filters. Input always excludes reads and includes recorded writes.
+  const showCache = useActivityCache();
   const statusRequest = useEffortStatus();
   const overviewAgentParams = useMemo(() => agentSelectionParams(agent), [agent]);
   const { insights: overviewInsights, changingScope } = useInsights(
     {
-      days: metricRange === "custom" ? "30" : metricRange,
+      days: metricRange,
       dateRange,
       indexKey: statusRequest.data ? `${statusRequest.data.indexVersion}-${statusRequest.data.phase}` : undefined,
       providers: overviewAgentParams.providers,
       modelFamilies: overviewAgentParams.modelFamilies,
       pathTag,
-      showCache: true,
+      showCache,
       collectedAt: data.collectedAt,
       quotasCollectedAt: data.quotas.collectedAt,
       quotaRevision: data.quotaRevision,
@@ -666,7 +666,7 @@ export function Overview({
               <div>
                 <span className="overline">EFFICIENCY SIGNAL</span>
                 <h2>{patternTitle(pattern)}</h2>
-                <p>{patternScope(pattern)} · {rangeLabel}</p>
+                <p><PatternScope pattern={pattern} range={dateRange} /></p>
               </div>
               <a className="text-link" href={`${viewHref("sources")}#pattern-${pattern.id}`}
                 onClick={event => {
@@ -682,7 +682,11 @@ export function Overview({
               <summary>How we calculated this</summary>
               Input counts uncached input and recorded cache writes. We compare sessions in the same
               directory with the same provider and model family. The high-input group reached at least
-              50K tokens and twice the overall median. Usage events include agent activity between messages.
+              50K tokens and twice the group median on at least two reporting dates. The pattern persisted
+              after removing the largest session. {pattern.provider === "anthropic"
+                ? "Claude usage events are assistant responses with usage data, including agent activity between messages."
+                : "Antigravity counts usage-bearing model calls, including background work."}
+              {" "}The counts cannot tell whether that work was necessary.
             </details>
           </article>
         )}

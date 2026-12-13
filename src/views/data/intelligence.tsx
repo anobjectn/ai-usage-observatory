@@ -158,7 +158,7 @@ export function UsageIntelligence({
         </p>
       ) : (
         <>
-          <RecurringPatterns filtered={facets.effort !== "all" || facets.outliers !== "all"}
+          <RecurringPatterns range={dateRange} filtered={facets.effort !== "all" || facets.outliers !== "all"}
             report={insights.efficiency.recurring} data={data} target={patternTarget}
             onWiden={["1", "3", "7", "14"].includes(days) ? onWiden : undefined}
             onRated={() => { onRated(); void effort.board.load(); }} onOpenSession={onOpenSession} />

@@ -1,4 +1,4 @@
-import { efficiencyPatterns } from "./efficiency-patterns";
+import { comparisonDirectory, efficiencyPatterns } from "./efficiency-patterns";
 import type { DashboardData, Session } from "../src/types";
 import { providerFromAgent } from "../src/provider";
 import { familyToken } from "../src/agent-filter";
@@ -116,8 +116,7 @@ function ratio(numerator: number, denominator: number) {
   return denominator > 0 ? numerator / denominator : null;
 }
 function projectOf(row: Session) {
-  if (row.cwd) return row.cwd.split("/").filter(Boolean).at(-1) ?? "unknown";
-  return row.pathTags[0] ?? "unknown";
+  return comparisonDirectory(row.cwd).split("/").at(-1) || "unknown";
 }
 function compactTokens(value: number) {
   if (value >= 1e6) return `${(value / 1e6).toFixed(1)}M`;
@@ -406,9 +405,12 @@ function scopeInsights(data: DashboardData, scope: AnalysisScope) {
   const today = dateKeyInTimeZone(new Date(), timeZone);
   const rangeStart = scope.rangeDays === null || !today ? null : shiftDateKey(today, -(scope.rangeDays - 1));
   const effortSessions = sessionsMatchingEffortFacet(data, scope);
+  const seen = new Set<string>();
   const base: InsightSession[] = data.sessions
     .filter((row) => {
       const itemProvider = provider(row.agent);
+      if (seen.has(row.sessionId)) return false;
+      seen.add(row.sessionId);
       const date = insightDate(row, timeZone);
       return itemProvider
         // A missing index cannot establish a match for a requested effort, even "unknown".
