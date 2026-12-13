@@ -378,7 +378,7 @@ to its last-activity day cannot suppress otherwise-valid model cells. Days prese
 denominator are returned as all-unknown coverage rather than disappearing.
 
 `/api/effort/combos` is the scoreboard. Tokens, observations, appearances, and reasoning share are
-combo-attributable. Median tokens, median cost, efficiency flag rate, and verdict are *whole-session*
+combo-attributable. Median tokens, median cost, share matching an individual review rule, and verdict are *whole-session*
 statistics over the sessions a combo **uniquely led** — the single combo with strictly more
 attributed tokens than every other. A tie is not broken alphabetically: those sessions contribute
 volume to every combo present and outcomes to none. Comparative cells need five led sessions;

@@ -60,7 +60,7 @@ export function InferenceVolume({ insights }: { insights: Insights }) {
         <div>
           <span>API-equivalent</span>
           <b>${volume.cost.toFixed(2)}</b>
-          <small>what this would have cost on pay-as-you-go</small>
+          <small>estimated pay-as-you-go cost for priced models</small>
         </div>
       </div>
       <h4>By provider</h4>
@@ -172,12 +172,12 @@ export function CacheComposition({ insights }: { insights: Insights }) {
         <Database />
         <div>
           <span className="overline">CACHE COMPOSITION</span>
-          <h3>Where the tokens went, and how often they paid off</h3>
+          <h3>Recorded input, output and cache traffic</h3>
         </div>
         <span className="measure-chip">measurement · local records</span>
       </header>
       <p>
-        Writes count tokens stored in cache. Reads count tokens served from cache. Their ratio
+        Composition includes cache reads even when hidden from processed totals. Writes count tokens stored in cache. The ratio of reads to writes
         describes recorded traffic. Reuse can span sessions, and prices vary by model.
       </p>
       <CompositionBar

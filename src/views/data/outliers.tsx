@@ -4,9 +4,9 @@ import { compactTokens, type Insights, percent, providerColor, providerLabel, se
 
 const pageSize = 8;
 const reasonText: Record<string, string> = {
-  "long-context": "far more total tokens than its cohort",
-  "cache-heavy": "far more cache reads than its cohort",
-  "output-heavy": "far more generated output than its cohort",
+  "long-context": "unusual processed token count",
+  "cache-heavy": "unusual cache read count",
+  "output-heavy": "unusual output count",
 };
 
 export function OutlierSessions({ insights, onOpenSession }: { insights: Insights; onOpenSession: (sessionId: string) => void }) {
@@ -19,13 +19,13 @@ export function OutlierSessions({ insights, onOpenSession }: { insights: Insight
       <header className="data-section__head">
         <div>
           <span className="overline">OUTLIER SESSIONS</span>
-          <h2>The sessions that move every average.</h2>
+          <h2>Unusual token counts</h2>
         </div>
         <p>
-          Detected within cohorts of the same provider, model family, and cache mode using a modified
-          z-score over log token counts — never against your whole history. Cohorts under eight
-          sessions are skipped rather than guessed at. Nothing here is dropped from any total; use the
-          session-type facet above to see what a figure looks like without them.
+          We compare processed tokens, cache reads and output within each provider, model family
+          and cache mode before applying the session type filter. Counts can be unusually high or low.
+          We flag absolute modified z-scores above 3.5 on log counts, skipping groups under eight
+          sessions and measures with zero median absolute deviation.
         </p>
       </header>
 
@@ -45,7 +45,7 @@ export function OutlierSessions({ insights, onOpenSession }: { insights: Insight
       </div>
 
       {visible.length === 0 ? (
-        <p className="data-empty">No cohort in this scope produced an outlier. That is a result, not a gap — every session sat within 3.5 modified z-scores of its cohort median.</p>
+        <p className="data-empty">{outliers.cohortsEvaluated ? "No measured count crossed the outlier threshold." : "Too few comparable sessions to test for outliers."}</p>
       ) : (
         <ul className="outlier-list">
           {visible.map((row) => (
@@ -70,7 +70,7 @@ export function OutlierSessions({ insights, onOpenSession }: { insights: Insight
                   ? "No cohort median to compare against"
                   : row.timesCohortMedian >= 1
                     ? `${row.timesCohortMedian.toFixed(1)}x the ${row.family} median of ${compactTokens.format(row.cohortMedian)}`
-                    : `Smaller than the ${row.family} median of ${compactTokens.format(row.cohortMedian)}, but skewed in shape`}
+                    : `Below the ${row.family} median of ${compactTokens.format(row.cohortMedian)} processed tokens`}
                 {" — "}
                 {row.reasons.map((reason) => reasonText[reason] ?? reason).join("; ")}.
               </p>

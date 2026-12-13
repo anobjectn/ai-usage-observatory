@@ -114,6 +114,14 @@ test("dashboard ETags expose failure, recovery, and annotation changes", async (
 describe("advice lifecycle", () => {
   const finding = { ruleId: "fixture-rule@1", dedupeKey: "all", severity: "notice" as const, scope: { scope: "all" }, evidence: { n: 1 } };
 
+  test("retired cache advice resolves on collection and keeps its history", async () => {
+    const { upsertAdvice, listAdvice } = await import("./store");
+    const { reconcileAdvice } = await import("./advice");
+    const saved = upsertAdvice({ ...finding, ruleId: "cache-write-amortization@1" });
+    reconcileAdvice({ profiles: [], outliers: { count: 0, tokenShare: 0 } });
+    expect(listAdvice().find(entry => entry.id === saved.id)).toMatchObject({ state: "resolved", evidence: finding.evidence });
+  });
+
   test("an action on an unknown advice id is a 404 and records nothing", async () => {
     const before = (db.query("SELECT COUNT(*) AS count FROM usage_advice_events").get() as { count: number }).count;
     const response = await request("/api/advice/999999/dismiss", "POST", {});
