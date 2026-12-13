@@ -1759,7 +1759,19 @@
 .agent-follow-up details[open] {
   flex-basis: 100%;
 }
+.agent-follow-up label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+  cursor: pointer;
+  color: var(--color-text);
+}
+.agent-follow-up input {
+  accent-color: var(--color-accent);
+}
 .agent-follow-up p {
+  white-space: pre-wrap;
   max-width: 72ch;
   margin-block: var(--space-2);
   border-left: 2px solid var(--color-accent);

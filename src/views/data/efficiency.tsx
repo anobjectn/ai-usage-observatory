@@ -1,4 +1,5 @@
 import { ArrowUpRight, ChevronLeft, ChevronRight, Lightbulb } from "lucide-react";
+import type { Session } from "../../types";
 import { AgentFollowUp } from "./agent-follow-up";
 import { ComboPill } from "../../components/effort";
 import { type DecodedSessionEffort } from "../../hooks/use-effort";
@@ -7,6 +8,7 @@ import { compactTokens, type DataFacets, type Insights, percent, providerColor, 
 
 export function EfficiencyFindings({
   updating,
+  sessions,
   insights,
   facets,
   onChange,
@@ -15,6 +17,7 @@ export function EfficiencyFindings({
   aside,
 }: {
   updating: boolean;
+  sessions: Map<string, Session>;
   insights: Insights;
   facets: DataFacets;
   onChange: (next: Partial<DataFacets>) => void;
@@ -129,7 +132,7 @@ export function EfficiencyFindings({
                         </div>
                       ))}
                     </dl>
-                    <AgentFollowUp topic={finding.ruleId} provider={group.provider} model={group.model} />
+                    <AgentFollowUp topic={finding.ruleId} provider={group.provider} model={group.model} evidence={{ group, finding, session: sessions.get(group.sessionId) }} />
                   </li>
                 ))}
               </ol>

@@ -1,9 +1,10 @@
 import { useState } from "react";
 import { ArrowUpRight, Copy } from "lucide-react";
-import { isGeminiModel } from "../../provider";
+import { isGeminiModel, providerFromModel } from "../../provider";
+import { investigationPrompt, type Investigation } from "./investigation";
 import type { Provider } from "./insights";
 
-// Only fixed text leaves the page on Copy. Never interpolate paths, session IDs, notes or transcripts.
+// The default prompt is standalone. Session evidence requires a separate opt-in for each card.
 const prompts = {
   checkpoint: "On the next task, pause after the first working result. Run the agreed checks. Show what passed, what failed and what remains. Wait for my decision before you continue.",
   input: "Compare the two task summaries I provide. Did they require the same work? List the context each task needed. Mark anything you cannot verify.",
@@ -28,7 +29,8 @@ const guides = {
     "cold-cache": ["Claude API · Cache reuse", "https://platform.claude.com/docs/en/build-with-claude/prompt-caching#caching-strategies-and-considerations"],
   },
   codex: {
-    checkpoint: ["Codex · Verify a change", "https://learn.chatgpt.com/docs/prompting#cli-workflow-tight-loop-with-reproduction-and-verification"],
+    // Reserved for type completeness. Codex falls back to input guidance below.
+    checkpoint: ["Codex · Supply task context", "https://learn.chatgpt.com/docs/prompting#prompting-codex"],
     input: ["Codex · Supply task context", "https://learn.chatgpt.com/docs/prompting#prompting-codex"],
     cost: ["OpenAI API · Text token prices", "https://developers.openai.com/api/docs/pricing#text-tokens"],
     "split-session": ["Codex CLI · Start a new chat", "https://learn.chatgpt.com/docs/developer-commands?surface=cli#start-a-new-chat-with-new"],
@@ -46,6 +48,10 @@ const guides = {
 } satisfies Record<Provider, Record<Topic, Guide>>;
 
 function guideFor(provider: Provider, topic: Topic, model: string): Guide {
+  if (provider === "antigravity" && topic === "cost") {
+    const vendor = providerFromModel(model);
+    if (vendor === "anthropic" || vendor === "codex") return guides[vendor].cost;
+  }
   if (provider === "antigravity" && isGeminiModel(model)) {
     if (topic === "cost") return ["Gemini API · Token prices", "https://aistudio.google.com/docs/pricing"];
     if (topic === "cold-cache") return ["Gemini API · Context caching", "https://aistudio.google.com/docs/caching"];
@@ -61,29 +67,67 @@ function PracticeLink({ guide: [label, href] }: { guide: Guide }) {
   );
 }
 
-export function AgentFollowUp({ topic, provider, model, includeCost }: {
+export function AgentFollowUp({ topic, provider, model, includeCost, evidence }: {
   topic: string;
   provider: Provider;
+  // A pattern family or a session model name. Vendor matching uses the prefix.
   model: string;
   includeCost?: boolean;
+  evidence?: Investigation;
 }) {
   if (!Object.hasOwn(prompts, topic)) return null;
-  const key = topic as Topic;
+  // Codex records turn context, not the usage events required for a checkpoint.
+  const key = provider === "codex" && topic === "checkpoint" ? "input" : topic as Topic;
+  let guideModel = model;
+  if (provider === "antigravity" && key === "cold-cache" && evidence && "group" in evidence) {
+    const session = evidence.session;
+    const contributors = session?.modelBreakdowns.filter(row => row.cacheReadTokens || row.cacheCreationTokens);
+    const known = session && contributors?.length &&
+      contributors.every(row => isGeminiModel(row.modelName)) &&
+      contributors.reduce((total, row) => total + row.cacheCreationTokens, 0) === session.cacheCreationTokens &&
+      contributors.reduce((total, row) => total + row.cacheReadTokens, 0) === session.cacheReadTokens;
+    guideModel = known ? contributors[0].modelName : "unknown";
+  }
   return (
     <div className="agent-follow-up">
-      <Prompt key={key} prompt={prompts[key]} />
-      <PracticeLink guide={guideFor(provider, key, model)} />
+      <Prompt key={key} prompt={prompts[key]} evidence={evidence} />
+      <PracticeLink guide={guideFor(provider, key, guideModel)} />
       {includeCost && key !== "cost" && <PracticeLink guide={guideFor(provider, "cost", model)} />}
     </div>
   );
 }
 
-function Prompt({ prompt }: { prompt: string }) {
-  const [status, setStatus] = useState("");
+function Prompt({ prompt, evidence }: { prompt: string; evidence?: Investigation }) {
+  const [include, setInclude] = useState(false);
+  const [revision, setRevision] = useState(0);
+  const text = include && evidence ? investigationPrompt(evidence, new URL(window.location.href)) : prompt;
 
+  return (
+    <details onToggle={event => {
+      if (!event.currentTarget.open) {
+        setInclude(false);
+        setRevision(n => n + 1);
+      }
+    }}>
+      <summary>Agent prompt</summary>
+      {evidence && <label>
+        <input type="checkbox" checked={include} onChange={event => setInclude(event.currentTarget.checked)} />
+        Include session links and metrics
+      </label>}
+      <p>{text}</p>
+      <CopyPrompt key={revision + text} text={text} />
+      <small>{include
+        ? "Links contain session IDs. The agent needs access to this app to open them. No transcript text is copied."
+        : "Only the prompt is copied. Choose what to share with your agent."}</small>
+    </details>
+  );
+}
+
+function CopyPrompt({ text }: { text: string }) {
+  const [status, setStatus] = useState("");
   async function copy() {
     try {
-      await navigator.clipboard.writeText(prompt);
+      await navigator.clipboard.writeText(text);
       setStatus("Prompt copied.");
     } catch {
       setStatus("Select the prompt and copy it manually.");
@@ -91,12 +135,9 @@ function Prompt({ prompt }: { prompt: string }) {
   }
 
   return (
-    <details onToggle={event => { if (!event.currentTarget.open) setStatus(""); }}>
-      <summary>Agent prompt</summary>
-      <p>{prompt}</p>
+    <>
       <button type="button" className="secondary-button" onClick={copy}><Copy aria-hidden="true" />Copy prompt</button>
       <span role="status">{status}</span>
-      <small>Only the prompt is copied. Choose what to share with your agent.</small>
-    </details>
+    </>
   );
 }

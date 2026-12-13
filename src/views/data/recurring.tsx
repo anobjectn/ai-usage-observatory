@@ -1,10 +1,11 @@
-import { useCallback, useMemo } from "react";
+import { useCallback } from "react";
 import { quotaResourceApplies } from "../../app/analytics";
 import { SessionQuotaContextPanel, SessionVerdictControl } from "../../components/session-detail";
 import { quotaContextVersion, useSessionQuotaContexts } from "../../hooks/use-session-quota-contexts";
 import type { DashboardData, PatternExample, PatternReport, Session } from "../../types";
 import { compactTokens, percent, sessionHref } from "./insights";
 import type { DateRange, MetricRange } from "../../time-range";
+import { exampleLabel } from "./investigation";
 import { AgentFollowUp } from "./agent-follow-up";
 import { CostExplanation, PatternExplanation, PatternScope, patternTitle } from "./pattern-copy";
 
@@ -38,7 +39,7 @@ function Examples({ examples, kind, provider, sessions, collectedAt, onOpenSessi
   return (
     <div className="pattern-examples">
       {examples.map((example, index) => {
-        const label = kind === "input" ? (index ? "Typical input" : "High input") : (index ? "Other project" : "This folder");
+        const label = exampleLabel(kind, index);
         const session = sessions.get(example.id);
         const context = contexts[example.id];
         const resources = context?.resources.filter(r => r.measurable && r.episodes.length > 0 && (r.deltaPercentagePoints !== null || r.deltaUnits !== null) &&
@@ -113,17 +114,17 @@ function Coverage({ report }: { report: PatternReport }) {
   );
 }
 
-export function RecurringPatterns({ report, data, onOpenSession, onRated, onWiden, target, filtered, range, preset, indexKey }: Actions & {
+export function RecurringPatterns({ report, data, sessions = new Map(data.sessions.map(s => [s.sessionId, s])), onOpenSession, onRated, onWiden, target, filtered, range, preset, indexKey }: Actions & {
   report: PatternReport;
   range: DateRange | null;
   preset: MetricRange;
   indexKey: string;
   data: DashboardData;
+  sessions?: Map<string, Session>;
   onWiden?: () => void;
   filtered?: boolean;
   target: string | null;
 }) {
-  const sessions = useMemo(() => new Map(data.sessions.map(s => [s.sessionId, s])), [data.sessions]);
   const { patterns, coverage } = report;
   return (
     <section className="data-section patterns" id="patterns" tabIndex={-1}>
@@ -148,7 +149,7 @@ export function RecurringPatterns({ report, data, onOpenSession, onRated, onWide
             <h3>{patternTitle(pattern)}</h3>
             <PatternExplanation pattern={pattern} />
             <CostExplanation pattern={pattern} />
-            <AgentFollowUp provider={pattern.provider} model={pattern.family} includeCost={Boolean(pattern.cost)}
+            <AgentFollowUp provider={pattern.provider} model={pattern.family} includeCost={Boolean(pattern.cost)} evidence={{ pattern, range }}
               topic={pattern.input?.checkpoint ? "checkpoint" : pattern.input ? "input" : "cost"} />
             {/* Drop settled and pending quota readings even when insights outruns the index poll. */}
             {examples && <Examples key={indexKey} kind={pattern.input ? "input" : "cost"} examples={examples} provider={pattern.provider} sessions={sessions} collectedAt={data.collectedAt}

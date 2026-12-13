@@ -2359,6 +2359,25 @@ await test("efficiency signal opens a focused comparison and preserves filters",
       await waitFor(() => comparison.textContent?.includes("Prompt copied.") === true, "No copy feedback");
       assert(copied === comparison.querySelector(".agent-follow-up p")?.textContent &&
         copied.includes("first working result") && !copied.includes("comparison"), "Copied more than the fixed prompt");
+      const include = ".pattern .agent-follow-up input";
+      click(include);
+      await waitFor(() => comparison.querySelector(".agent-follow-up p")?.textContent?.includes("High input ·") === true,
+        "No investigation preview");
+      assert(!comparison.textContent?.includes("Prompt copied."), "Old copy status for the new prompt");
+      click(".pattern .agent-follow-up button");
+      await waitFor(() => comparison.textContent?.includes("Prompt copied.") === true, "No investigation copy feedback");
+      assert(copied === comparison.querySelector(".agent-follow-up p")?.textContent, "Copied evidence differed from preview");
+      const urls = copied.split("\n").filter(line => line.startsWith(location.origin));
+      // The suite runs on its own HTML page. Copied links must instead open the app root.
+      const examples = Array.from(comparison.querySelectorAll<HTMLAnchorElement>(".pattern-actions a"), a => a.origin + "/" + a.search);
+      assert(urls.length === 2 && urls.every((url, i) => url === examples[i]), "Wrong session links or filters");
+      assert(copied.includes("Claude") && copied.includes("75,000 input tokens") &&
+        copied.includes("12 assistant usage events") && !copied.includes("/fixture/"), "Incorrect investigation details");
+      click(".pattern .agent-follow-up summary");
+      await waitFor(() => !document.querySelector<HTMLInputElement>(include)?.checked, "Sharing choice persisted after closing");
+      click(".pattern .agent-follow-up summary");
+      assert(!comparison.querySelector(".agent-follow-up p")?.textContent?.includes("session="), "Reopening exposed links");
+      click(include);
       Object.defineProperty(navigator, "clipboard", { configurable: true, value: undefined });
       click(".pattern .agent-follow-up button");
       await waitFor(() => comparison.textContent?.includes("copy it manually") === true, "Missing manual copy fallback");

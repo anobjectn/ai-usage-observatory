@@ -36,7 +36,11 @@ A future “Trying this” action could store an opaque group key, experiment ve
 
 Open **Data → Recurring patterns**. Compare the goals and the results of the two sessions. **Open session** shows the selected record. If the transcript is unavailable, the session summary still shows recorded token counts. **Retry** reads the local record again.
 
-**Agent prompt** shows a suggested question or instruction. **Copy prompt** copies only that text. The user decides which details to provide to an agent. The app sends no session data to an agent. Each link opens the provider’s guide for that observation without a referrer. A card with both input and cost evidence includes both guides. Antigravity uses Gemini API pricing and caching guides only for a known Gemini model. Other Antigravity models link to the agent’s token accounting reference. A cost share describes the mix of tokens at pay-as-you-go rates. It cannot establish savings.
+**Agent prompt** starts with a standalone question or instruction. Select **Include session links and metrics** to preview an investigation prompt. **Copy prompt** copies exactly the preview. Close the prompt to clear this choice. The app sends nothing to an agent.
+
+The investigation includes the provider, model, dates and measurements for the observation. It links to one session for a finding or both examples for a comparison. Links contain session IDs. An agent with access to this app can open those records. The copied text excludes transcripts, notes, ratings, project names, path tags and unrelated URL parameters. Agents without access can use the measurements and report what they cannot verify.
+
+Each practice link opens the provider’s guide for that observation without a referrer. A card with both input and cost evidence includes both guides. Antigravity cost links use the model vendor’s rate guide where available. Mixed or uncertain cache traffic links to Antigravity token accounting. A cost share describes the mix of tokens at pay-as-you-go rates. It cannot establish savings.
 
 ## Reproduction
 
