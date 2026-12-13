@@ -186,7 +186,9 @@ export function UsageIntelligence({
           <OutlierSessions insights={insights} onOpenSession={onOpenSession} />
         </>
       )}
-      {!changingScope && <EffortProvenance effort={effort} />}
+      {!changingScope && (!insights.facets.effortAvailable && effort.status?.enabled
+        ? <p role="status" className="effort-empty">Indexing is off. Waiting for the latest privacy settings.</p>
+        : <EffortProvenance effort={effort} />)}
     </>
   );
 }

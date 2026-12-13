@@ -2263,6 +2263,8 @@ await test("disabled insights clear open quota details before the status poll", 
     assert(!measured() && !document.querySelector(".pattern-examples details[open]"), "Old quota evidence survived");
     assert(!document.querySelector(".provider-effort-pie, .effort-board tbody tr"), "Old effort evidence survived");
     assert(document.querySelector(".provider-effort")?.textContent?.includes("Enable transcript-derived effort indexing"), "Wrong disabled state");
+    assert(!document.querySelector(".effort-index-actions") && document.body.textContent?.includes("Waiting for the latest privacy settings."),
+      "Old indexing controls survived a cross-tab change");
     assert(!document.querySelector(".pattern")?.textContent?.includes("Prompt copied."), "Copy feedback survived a topic change");
     assert(document.querySelector(".pattern .agent-follow-up a")?.getAttribute("href")?.endsWith("#write-a-specific-prompt"), "Old checkpoint guide survived");
     assert(document.querySelector("#effort-analysis")?.getAttribute("tabindex") === "-1", "Disabled effort target cannot take focus");

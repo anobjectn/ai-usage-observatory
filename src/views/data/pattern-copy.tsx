@@ -23,6 +23,8 @@ export function PatternExplanation({ pattern }: { pattern: EfficiencyPattern }) 
   const { input, provider } = pattern;
   if (!input) return null;
   const workflow = input.workflow;
+  const high = workflow && compactTokens.format(workflow.high.perEvent);
+  const rest = workflow && compactTokens.format(workflow.rest.perEvent);
   const unit = provider === "anthropic" ? "event" : "call";
   return (
     <>
@@ -34,10 +36,10 @@ export function PatternExplanation({ pattern }: { pattern: EfficiencyPattern }) 
       {workflow && <p>
         High-input sessions had a median of {workflow.high.events} {provider === "anthropic" ? "assistant usage event" : "model call"}{workflow.high.events === 1 ? "" : "s"} each,
         versus {workflow.rest.events} in the other {pattern.sessions - input.matches} sessions.
-        {" "}Median input per {unit} was {workflow.high.perEvent === workflow.rest.perEvent
-          ? <>the same in both sets ({compactTokens.format(workflow.high.perEvent)} tokens).</>
+        {" "}Median input per {unit} was {high === rest
+          ? <>{workflow.high.perEvent === workflow.rest.perEvent ? "the same" : "about the same"} in both sets ({high} tokens).</>
           : <>{workflow.high.perEvent < workflow.rest.perEvent ? "lower" : "higher"} in high-input sessions
-            {" "}(<b>{compactTokens.format(workflow.high.perEvent)}</b> versus <b>{compactTokens.format(workflow.rest.perEvent)}</b> tokens).</>}
+            {" "}(<b>{high}</b> versus <b>{rest}</b> tokens).</>}
       </p>}
       {input.checkpoint ? (
         <p><strong>Try a checkpoint.</strong> Ask the agent to pause after the first working result.

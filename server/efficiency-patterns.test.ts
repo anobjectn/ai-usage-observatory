@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { patternScope, patternTitle } from "../src/views/data/pattern-copy";
+import { PatternExplanation, patternScope, patternTitle } from "../src/views/data/pattern-copy";
 import { RecurringPatterns } from "../src/views/data/recurring";
 import { dashboardFixture } from "../tests/fixtures/dashboard";
 import { efficiencyPatterns } from "./efficiency-patterns";
@@ -182,6 +182,14 @@ describe("recurring input", () => {
       expect(html).not.toContain("pause after the first working result");
       expect(html).toContain(rows === claudeRows ? "1 assistant usage event each" : "1 model call each");
     }
+  });
+
+  test("rounded activity medians do not imply a visible difference", () => {
+    const rows = group("rounding", 4, 10, 24_999, 50_000);
+    const counts = new Map(rows.map((row, i) => [row.sessionId, i < 4 ? 4 : 2]));
+    const pattern = efficiencyPatterns(rows, prices, counts).patterns[0];
+    const html = renderToStaticMarkup(createElement(PatternExplanation, { pattern }));
+    expect(html).toContain("about the same in both sets (12.5K tokens)");
   });
 
   test("checkpoint ties use the stable key regardless of cost eligibility", () => {
