@@ -12,6 +12,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - Keep **Quick Quota Overview** above your work with **Pin on top** in browsers that support Document Picture-in-Picture. Other browsers offer **Pop out** in a regular window. Keep the dashboard tab open for live updates and use **Dock** to bring the panel back. Close any open dashboard dialog before docking. Closing the popout or pressing Escape dismisses the overview.
 - Turn on **Dense** in Gauges or Grid to see smaller dials or single-line balances and reset countdowns. The dashboard remembers the setting. Use the layers button for model limits and **Fit** if the browser opens an oversized window.
 
+[![Dense Quick Quota Overview pinned above a darkened desktop, showing four providers and their reset countdowns](docs/screenshots/16.quick-quota-pinned.png)](docs/screenshots/16.quick-quota-pinned.png)
+
 ### Changed
 
 - Quick Quota Overview takes up less space by default. Dropdowns such as **Path** and **All days** have more even spacing around the text and arrow.
