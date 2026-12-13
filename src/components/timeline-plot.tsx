@@ -140,10 +140,14 @@ export function TimelinePlot({
 }
 
 export function markerTime(marker: QuotaMarker, timeZone: string) {
-  return marker.entries.flatMap((entry) => entry.timestamps).sort((a, b) => a - b)
-    .map((time) => new Date(time).toLocaleString(undefined, {
-      month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone, timeZoneName: "short",
-    })).join(" · ");
+  return marker.entries.flatMap((entry) => entry.timestamps.map((time) => ({ time, label: entry.label })))
+    .sort((a, b) => a.time - b.time)
+    .map(({ time, label }) => {
+      const stamp = new Date(time).toLocaleString(undefined, {
+        month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone, timeZoneName: "short",
+      });
+      return marker.kind === "mixed" ? `${label} · ${stamp}` : stamp;
+    }).join(" · ");
 }
 
 export function QuotaEvents({ markers, timeZone, activeMarker, onSelect }: {

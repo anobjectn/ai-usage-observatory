@@ -447,7 +447,9 @@ function glanceLeft(bucket: QuotaBucket): number | null {
 }
 
 function remainingLabel(left: number) {
-  return left > 0 && left < 1 ? "<1%" : left.toFixed(0) + "%";
+  if (left > 0 && left < 1) return "<1%";
+  if (left > 99 && left < 100) return ">99%";
+  return left.toFixed(0) + "%";
 }
 
 function arcPoint(angle: number) {
@@ -654,8 +656,8 @@ function GlanceBucket({
             rows={[
               left === null
                 ? ["Status", bucket.detail]
-                : ["Left", `${remainingLabel(left)} · ${(100 - left).toFixed(0)}% used`],
-              left !== null && bucket.detail !== `${remainingLabel(left)} left` && ["Used", bucket.detail],
+                : ["Left", `${remainingLabel(left)} · ${remainingLabel(100 - left)} used`],
+              left !== null && bucket.detail !== `${left.toFixed(0)}% left` && ["Used", bucket.detail],
               Boolean(bucket.scope) && ["Limits", bucket.scope!.replace(/^Limits: /, "")],
               bucket.state === "suspended"
                 ? ["Status", "Rate limit temporarily suspended"]

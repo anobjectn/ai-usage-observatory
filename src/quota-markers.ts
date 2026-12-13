@@ -78,7 +78,7 @@ function groupMarkers(
     bucket.set(event.kind, [...(bucket.get(event.kind) ?? []), event.timestamp]);
     buckets.set(key, bucket);
   }
-  return [...buckets.entries()].map(([bucketKey, kinds]) => {
+  return [...buckets.entries()].map(([bucketKey, kinds]): QuotaMarker => {
     const separator = bucketKey.lastIndexOf(":");
     const x = bucketKey.slice(0, separator);
     const provider = bucketKey.slice(separator + 1) as MarkerProvider;
@@ -100,16 +100,11 @@ function groupMarkers(
         .join(" · "),
       entries,
     };
+  }).sort((a, b) => {
+    // Badge lanes, numbering and the event strip all follow the same time axis.
+    const order = a.x.includes("-") ? a.x.localeCompare(b.x) : Number(a.x) - Number(b.x);
+    return order || markerProviderOrder.indexOf(a.provider) - markerProviderOrder.indexOf(b.provider);
   });
-}
-
-/** Markers sharing one chart x value, so a tooltip opened over that point can
- * restate the marker labels its card covers. Claude first, then Codex, then Antigravity. */
-export function quotaMarkersAt(markers: QuotaMarker[], x: string | number | undefined) {
-  if (x === undefined) return [];
-  return markers
-    .filter((marker) => marker.x === String(x))
-    .sort((left, right) => markerProviderOrder.indexOf(left.provider) - markerProviderOrder.indexOf(right.provider));
 }
 
 export function dailyQuotaMarkers(

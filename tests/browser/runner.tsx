@@ -1102,9 +1102,19 @@ await test("quota info fades out beside its trigger without jumping to the viewp
   document.body.append(host);
   const fixtureRoot = createRoot(host);
   try {
-    fixtureRoot.render(<QuotaDials quotas={antigravityQuotaFixture()} timeZone="UTC" />);
+    const quotas = antigravityQuotaFixture();
+    const snapshot = quotas.usage!.providers[0].snapshot!;
+    assert(snapshot.kind === "window", "Expected window quotas");
+    snapshot.fiveHour!.usedPercent = 99.4;
+    snapshot.weekly!.usedPercent = 99.9;
+    fixtureRoot.render(<QuotaDials quotas={quotas} timeZone="UTC" />);
     const selector = ".quota-glance__provider.antigravity .chart-tooltip__info";
     await waitFor(() => !!host.querySelector(selector), "Missing quota info trigger");
+    for (const info of [...host.querySelectorAll(selector)].slice(0, 2)) {
+      const tip = document.getElementById(info.getAttribute("aria-describedby")!)!;
+      assert(tip.textContent?.includes("<1% · >99% used"), "Near-limit usage rounded to exhaustion");
+      assert(!tip.textContent?.match(/[01]% left/), "Popover repeated a contradictory remaining percentage");
+    }
     const trigger = host.querySelector<HTMLButtonElement>(selector)!;
     const popover = document.getElementById(trigger.getAttribute("aria-describedby")!)!.parentElement!;
     trigger.scrollIntoView({ block: "center", behavior: "instant" });

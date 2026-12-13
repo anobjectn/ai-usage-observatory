@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { dailyQuotaMarkers, hourlyQuotaMarkers, quotaMarkersAt } from "./quota-markers";
+import { dailyQuotaMarkers, hourlyQuotaMarkers } from "./quota-markers";
 import type { QuotaHistory } from "./types";
 
 const timeZone = "America/New_York";
@@ -102,28 +102,20 @@ test("agent filtering only returns events for the selected provider", () => {
   expect(dailyQuotaMarkers(mixedHistory, ["2026-07-18"], "warp", timeZone)).toEqual([]);
 });
 
-test("tooltip lookup takes only the markers standing at one chart point", () => {
-  const markers = dailyQuotaMarkers(
-    {
-      ...history,
-      windows: [
-        ...history.windows,
-        { provider: "anthropic", window: "fiveHour", reachedCount: 1, lastReachedAt: quotaAt, reachedAt: [quotaAt] },
-      ],
-    },
-    ["2026-07-18"],
-    null,
-    timeZone,
-  );
-
-  expect(quotaMarkersAt(markers, "2026-07-18").map((marker) => marker.provider)).toEqual([
-    "anthropic",
-    "codex",
-  ]);
-  expect(quotaMarkersAt(markers, "2026-07-19")).toEqual([]);
-  expect(quotaMarkersAt(markers, undefined)).toEqual([]);
-  // Hourly buckets key on numeric hours, which Recharts hands back as numbers.
-  expect(quotaMarkersAt(hourlyQuotaMarkers(history, "2026-07-18", null, timeZone), 10)).toHaveLength(1);
+test("out-of-order providers are numbered by day and by numeric hour", () => {
+  const early = Date.parse("2026-07-18T12:00:00Z");
+  const late = Date.parse("2026-07-21T12:00:00Z");
+  const multi: QuotaHistory = {
+    ...history,
+    windows: [
+      { provider: "anthropic", window: "fiveHour", reachedCount: 2, lastReachedAt: late, reachedAt: [late, quotaAt] },
+      { provider: "codex", window: "weekly", reachedCount: 1, lastReachedAt: early, reachedAt: [early] },
+    ],
+    codexBankedResets: { usedCount: 0, used: [] },
+  };
+  expect(dailyQuotaMarkers(multi, ["2026-07-18", "2026-07-21"], null, timeZone).map(m => m.x))
+    .toEqual(["2026-07-18", "2026-07-18", "2026-07-21"]);
+  expect(hourlyQuotaMarkers(multi, "2026-07-18", null, timeZone).map(m => m.x)).toEqual(["8", "10"]);
 });
 
 test("Antigravity reaches draw as their own markers, after Claude and Codex at a shared point", () => {
@@ -136,7 +128,7 @@ test("Antigravity reaches draw as their own markers, after Claude and Codex at a
     ],
   };
   const markers = dailyQuotaMarkers(withAntigravity, ["2026-07-18"], null, timeZone);
-  expect(quotaMarkersAt(markers, "2026-07-18").map((marker) => marker.provider)).toEqual(["anthropic", "codex", "antigravity"]);
+  expect(markers.map((marker) => marker.provider)).toEqual(["anthropic", "codex", "antigravity"]);
   expect(shown(dailyQuotaMarkers(withAntigravity, ["2026-07-18"], "antigravity", timeZone))).toEqual([
     {
       x: "2026-07-18",
