@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { DashboardData, QuotaProvider } from "../types";
+import { quotaCards } from "../app/analytics";
 import { QuotaDials } from "./quota-cards";
 
 function renderGlance(
@@ -314,3 +315,21 @@ for (const provider of ["codex", "anthropic"] as const) {
     expect(unexpired).toContain("18% used");
   });
 }
+
+test("only unavailable or missing windows use the provider error as their status", () => {
+  for (const provider of ["codex", "anthropic", "antigravity"] as const) {
+    for (const status of ["unavailable", "unknown", "stale"] as const) {
+      const error = "token expired";
+      const card = quotaCards({
+        available: true, collectedAt: new Date().toISOString(),
+        usage: { generatedAt: Date.now(), providers: [{
+          provider, status, source: "fixture", error,
+          snapshot: { kind: "window", fiveHour: null, weekly: { usedPercent: 42, resetsAt: null } },
+        }] },
+      }).find(item => item.provider === provider)!;
+      expect(card.buckets[0]!.detail).toBe(error);
+      expect(card.buckets[1]!.detail).toBe(status === "stale" ? "58% left" : error);
+      expect(card.notice?.raw).toBe(error);
+    }
+  }
+});

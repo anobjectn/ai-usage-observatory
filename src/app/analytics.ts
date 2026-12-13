@@ -772,7 +772,7 @@ function quotaBucket(
   usedPercent: number | null,
   resetAt: number | null,
   resetVerb: "resets" | "renews",
-  reportStatus: string | undefined,
+  report: QuotaProvider | undefined,
   detail?: string,
   suspended = false,
   historyWindow?: "fiveHour" | "weekly",
@@ -781,14 +781,15 @@ function quotaBucket(
   reaches?: QuotaReach[],
 ): QuotaBucket {
   const hasValue = usedPercent !== null && Number.isFinite(usedPercent);
-  const expired = hasValue && resetAt !== null && resetAt <= Date.now();
+  const readable = hasValue && report?.status !== "unavailable" && report?.status !== "unknown";
+  const expired = resetAt !== null && resetAt <= Date.now();
   const state = suspended
     ? "suspended"
-    : reportStatus === "unavailable" || reportStatus === "unknown" || !hasValue
+    : !readable
       ? "unavailable"
       : expired
         ? "expired"
-        : reportStatus === "stale"
+        : report?.status === "stale"
           ? "stale"
           : "ok";
   return {
@@ -798,13 +799,9 @@ function quotaBucket(
     resetAt,
     resetVerb,
     state,
-    detail:
-      detail ??
-      (hasValue
-        ? `${remainingLabel(Math.max(0, Math.min(100, 100 - usedPercent)))} left`
-        : suspended
-          ? "temporarily suspended"
-          : "not currently reported"),
+    detail: !readable || suspended
+      ? report?.error ?? (suspended ? "temporarily suspended" : "not currently reported")
+      : detail ?? `${remainingLabel(Math.max(0, Math.min(100, 100 - usedPercent)))} left`,
     historyWindow,
     reachedCount,
     reachedAt,
@@ -855,8 +852,8 @@ export function quotaCards(quotas: DashboardData["quotas"]): QuotaCard[] {
       anthropicSnapshot?.fiveHour?.usedPercent ?? null,
       anthropicSnapshot?.fiveHour?.resetsAt ?? null,
       "resets",
-      anthropic?.status,
-      anthropicSnapshot?.fiveHour ? undefined : anthropic?.error,
+      anthropic,
+      undefined,
       false,
       "fiveHour",
       reachHistory("anthropic", "fiveHour")?.reachedCount,
@@ -869,8 +866,8 @@ export function quotaCards(quotas: DashboardData["quotas"]): QuotaCard[] {
       anthropicSnapshot?.weekly?.usedPercent ?? null,
       anthropicSnapshot?.weekly?.resetsAt ?? null,
       "resets",
-      anthropic?.status,
-      anthropicSnapshot?.weekly ? undefined : anthropic?.error,
+      anthropic,
+      undefined,
       false,
       "weekly",
       reachHistory("anthropic", "weekly")?.reachedCount,
@@ -885,7 +882,7 @@ export function quotaCards(quotas: DashboardData["quotas"]): QuotaCard[] {
           window.usedPercent,
           window.resetsAt,
           "resets",
-          anthropic?.status,
+          anthropic,
         ),
     ),
   ];
@@ -899,8 +896,8 @@ export function quotaCards(quotas: DashboardData["quotas"]): QuotaCard[] {
       codexSnapshot?.fiveHour?.usedPercent ?? null,
       codexSnapshot?.fiveHour?.resetsAt ?? null,
       "resets",
-      codex?.status,
-      codexSnapshot?.fiveHour ? undefined : codex?.error,
+      codex,
+      undefined,
       Boolean(codexSnapshot && !codexSnapshot.fiveHour),
       "fiveHour",
       reachHistory("codex", "fiveHour")?.reachedCount,
@@ -913,8 +910,8 @@ export function quotaCards(quotas: DashboardData["quotas"]): QuotaCard[] {
       codexSnapshot?.weekly?.usedPercent ?? null,
       codexSnapshot?.weekly?.resetsAt ?? null,
       "resets",
-      codex?.status,
-      codexSnapshot?.weekly ? undefined : codex?.error,
+      codex,
+      undefined,
       false,
       "weekly",
       reachHistory("codex", "weekly")?.reachedCount,
@@ -931,10 +928,10 @@ export function quotaCards(quotas: DashboardData["quotas"]): QuotaCard[] {
       pool?.usedPercent ?? null,
       pool?.refreshesAt ?? null,
       "renews",
-      warp?.status,
+      warp,
       pool
         ? `${pool.used.toLocaleString()} / ${pool.limit.toLocaleString()} requests`
-        : warp?.error,
+        : undefined,
     ),
   ];
   const antigravity = reports.get("antigravity");
@@ -955,8 +952,8 @@ export function quotaCards(quotas: DashboardData["quotas"]): QuotaCard[] {
           value?.usedPercent ?? null,
           value?.resetsAt ?? null,
           "resets",
-          antigravity?.status,
-          value ? undefined : antigravity?.error,
+          antigravity,
+          undefined,
           false,
           window,
           history?.reachedCount,
@@ -975,7 +972,7 @@ export function quotaCards(quotas: DashboardData["quotas"]): QuotaCard[] {
           window.usedPercent,
           window.resetsAt,
           "resets",
-          antigravity?.status,
+          antigravity,
         ),
         scope: windowScopeLabel(identity),
         compactLabel: compactWindowLabel(name, identity),
