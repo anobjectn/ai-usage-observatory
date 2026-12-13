@@ -1,5 +1,5 @@
 import { TimelinePlot, QuotaEvents, scaleStep, markerTime, color, tint, type PlotGeometry } from "./timeline-plot";
-import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
+import { useState, type CSSProperties, type ReactNode } from "react";
 import { CalendarDays, Clock3 } from "lucide-react";
 import { formatCompact, formatMoney, formatTokensShort, providerSeries } from "../app/format";
 import { savedHeadroomLines, saveHeadroomLines, type HeadroomLineKey } from "../app/preferences";
@@ -187,26 +187,21 @@ export function ActivityGraph({
   hover: number;
   setHover: (index: number) => void;
 }) {
-  const { layout, setLayout, cost, setCost, events, setEvents, choice, setChoice } = useActivitySettings();
+  const { layout, setLayout, cost, setCost, events, setEvents, headroom: choice, setHeadroom } = useActivitySettings();
   const [shown, setShown] = useState(savedHeadroomLines);
   const active = focus ? rows.findIndex((row) => pointKey(row) === focus.point) : hover;
   const pinned = !!focus && active >= 0;
   const activeMarker = markers.find((marker) => marker.key === focus?.marker);
   const selectedEvent = events && rows[active] && (activeMarker?.x === pointKey(rows[active])
     ? activeMarker : markers.find((marker) => marker.x === pointKey(rows[active])));
-  // The initial suggestion follows usage rank. Keep the controls in provider order
-  // and retain the chosen provider even if this period has no readings for it.
+  // Event buttons temporarily focus a provider without changing the saved choice.
+  // Keep that choice available even when the period has no readings for it.
+  const who = activeMarker?.provider ?? choice;
   const candidates = providerSeries.filter((p): p is Exclude<Provider, { key: "warp" }> =>
-    p.key !== "warp" && (p.key === choice || p.key === activeMarker?.provider || providers.some(({ key }) => key === p.key)));
+    p.key !== "warp" && (p.key === choice || p.key === who || providers.some(({ key }) => key === p.key)));
   const lines = candidates.flatMap(({ key }) =>
     windows.filter((window) => rows.some((row) => headroom(row, key, window) !== null))
       .map((window) => ({ key, window, id: lineKeys[window][key] })));
-  const suggested = providers.find((p): p is Exclude<Provider, { key: "warp" }> =>
-    p.key !== "warp" && lines.some((line) => line.key === p.key))?.key;
-  useEffect(() => {
-    if (!choice && suggested) setChoice(suggested);
-  }, [choice, suggested, setChoice]);
-  const who = activeMarker?.provider ?? choice ?? suggested;
   const agents = candidates.filter(({ key }) => key === who || key === choice || lines.some((line) => line.key === key));
   const scoped = lines.filter((line) => layout === "agents" || who === "all" || line.key === who);
   const visible = scoped.filter((line) => shown.includes(line.id));
@@ -265,7 +260,7 @@ export function ActivityGraph({
             {[...agents, { key: "all", label: "All agents" } as const].map(({ key, label }) => (
               <button type="button" key={key} style={key === "all" ? undefined : tint(key)} aria-pressed={who === key}
                 onClick={() => {
-                  setChoice(key);
+                  setHeadroom(key);
                   if (focus?.marker) setFocus({ point: focus.point });
                 }}>{label}</button>
             ))}

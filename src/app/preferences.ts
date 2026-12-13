@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Activity, Atom, FolderGit2, Gauge, Layers3, Orbit } from "lucide-react";
 import { type ProviderColors, type SceneEffects } from "../scene";
+import type { HeadroomProvider } from "../quota-headroom";
 import type { DashboardData, Session, SessionDetail } from "../types";
 import { carryUrlFilters } from "../url-filters";
 
@@ -205,23 +206,26 @@ export function saveHeadroomLines(lines: HeadroomLineKey[]) {
 export type ActivityDisplay = {
   layout: "separate" | "overlay" | "agents";
   cost: boolean;
+  headroom: HeadroomProvider | "all";
 };
 
 export function savedActivityDisplay(): ActivityDisplay {
   try {
     const value = JSON.parse(localStorage.getItem(activityDisplayStorageKey) ?? "null");
+    const headroom = value?.headroom;
     return {
       layout: value?.layout === "overlay" || value?.layout === "agents" ? value.layout : "separate",
       cost: value?.cost === true,
+      headroom: headroom === "anthropic" || headroom === "codex" || headroom === "antigravity" ? headroom : "all",
     };
   } catch {
-    return { layout: "separate", cost: false };
+    return { layout: "separate", cost: false, headroom: "all" };
   }
 }
 
-export function saveActivityDisplay({ layout, cost }: ActivityDisplay) {
+export function saveActivityDisplay({ layout, cost, headroom }: ActivityDisplay) {
   try {
-    localStorage.setItem(activityDisplayStorageKey, JSON.stringify({ layout, cost }));
+    localStorage.setItem(activityDisplayStorageKey, JSON.stringify({ layout, cost, headroom }));
   } catch {
     // The current chart still works when browser storage is disabled.
   }

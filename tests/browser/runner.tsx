@@ -583,6 +583,10 @@ await test("date changes keep global agents and the chosen headroom through miss
   try {
     appRoot.render(<App />);
     await waitFor(() => !!button("Codex"), "Missing second headroom provider");
+    assert(active("All agents"), "Headroom should default to all agents regardless of usage rank");
+    assert(!!document.querySelector('.activity-plot [data-window][data-provider="codex"]') &&
+      !!document.querySelector('.activity-plot [data-window][data-provider="antigravity"]'),
+      "Default headroom did not show both providers");
     button("Codex")!.click();
     button("Overlay")!.click();
     button("Cost")!.click();
@@ -632,13 +636,19 @@ await test("date changes keep global agents and the chosen headroom through miss
     await waitFor(() => !document.querySelector(".activity-graph") && location.search.includes("range=custom"), "Empty period did not clear data");
     await changeRange("3d");
     assert(active("Codex") && active("Overlay") && active("Cost"), "Empty period discarded chart settings");
+    click(".activity-events button");
+    await waitFor(() => active("Antigravity"), "The quota event did not focus its provider");
+    const focusedPlot = document.querySelector(".activity-plot")!;
+    appRoot.render(<App key="reopened-with-choice" />);
+    await waitFor(() => !focusedPlot.isConnected && active("Codex"),
+      "A temporary quota event replaced the saved headroom choice on reopen");
     button("All agents")!.click();
     await changeRange("14d");
     assert(active("All agents"), "Combined headroom was reset");
     const oldPlot = document.querySelector(".activity-plot")!;
     appRoot.render(<App key="reopened" />);
-    await waitFor(() => !oldPlot.isConnected && active("Overlay") && active("Cost"),
-      "Reopening the app lost the chart style or measure");
+    await waitFor(() => !oldPlot.isConnected && active("Overlay") && active("Cost") && active("All agents"),
+      "Reopening the app lost the chart style, measure or combined headroom");
     assert(!document.querySelector(".activity-pin"), "A previous date was pinned on reopen");
   } finally {
     appRoot.unmount();

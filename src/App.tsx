@@ -864,7 +864,7 @@ export function App() {
             {data.unpricedModels.length > 1 ? "these models" : "this model"}.
           </div>
         )}
-        <ActivitySettingsProvider scope={JSON.stringify(agent)} showCache={showCache}>
+        <ActivitySettingsProvider showCache={showCache}>
           <ChartPinProvider key={view}>
             <div className="content">
           <Suspense fallback={<div className="empty" role="status">Loading view…</div>}>

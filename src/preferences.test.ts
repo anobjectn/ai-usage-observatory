@@ -45,20 +45,34 @@ test("both Google colours are adjustable and survive a reload", () => {
 
 test("activity layout and measure survive reloads and fall back independently", () => {
   withStorage((stored) => {
-    const defaults = { layout: "separate", cost: false } as const;
+    const defaults = { layout: "separate", cost: false, headroom: "all" } as const;
     expect(savedActivityDisplay()).toEqual(defaults);
     for (const layout of ["overlay", "agents", "separate"] as const) {
       for (const cost of [true, false]) {
-        saveActivityDisplay({ layout, cost });
-        expect(savedActivityDisplay()).toEqual({ layout, cost });
+        saveActivityDisplay({ layout, cost, headroom: "codex" });
+        expect(savedActivityDisplay()).toEqual({ layout, cost, headroom: "codex" });
       }
     }
     stored.set(activityDisplayStorageKey, JSON.stringify({ layout: "unknown", cost: true }));
-    expect(savedActivityDisplay()).toEqual({ layout: "separate", cost: true });
+    expect(savedActivityDisplay()).toEqual({ ...defaults, cost: true });
     stored.set(activityDisplayStorageKey, JSON.stringify({ layout: "agents", cost: "false" }));
-    expect(savedActivityDisplay()).toEqual({ layout: "agents", cost: false });
+    expect(savedActivityDisplay()).toEqual({ ...defaults, layout: "agents" });
     stored.set(activityDisplayStorageKey, "{broken");
     expect(savedActivityDisplay()).toEqual(defaults);
+  });
+});
+
+test("headroom defaults to all agents for existing preferences and remembers explicit choices", () => {
+  withStorage((stored) => {
+    const previous = { layout: "overlay", cost: true } as const;
+    for (const headroom of [undefined, "warp", "unknown", null]) {
+      stored.set(activityDisplayStorageKey, JSON.stringify({ ...previous, headroom }));
+      expect(savedActivityDisplay()).toEqual({ ...previous, headroom: "all" });
+    }
+    for (const headroom of ["anthropic", "codex", "antigravity", "all"] as const) {
+      saveActivityDisplay({ ...previous, headroom });
+      expect(savedActivityDisplay()).toEqual({ ...previous, headroom });
+    }
   });
 });
 
