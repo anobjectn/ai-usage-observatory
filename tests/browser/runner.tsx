@@ -587,6 +587,19 @@ await test("date changes keep global agents and the chosen headroom through miss
     await waitFor(() => active("Codex") && active("Overlay") && active("Cost"), "Could not set chart preferences");
     await changeRange("3d");
     assert(active("Codex") && active("Cost") && active("Overlay"), "A rolling period reset chart controls");
+    const clickMarker = (part: string) => {
+      const target = document.querySelector(`.activity-plot [data-event] ${part}`);
+      assert(target, `Missing quota marker ${part}`);
+      target.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    };
+    clickMarker("text");
+    await waitFor(() => !!document.querySelector(".activity-pin"), "Quota number did not pin its day");
+    const day = document.querySelector<HTMLSelectElement>('select[aria-label="Activity day"]')!;
+    assert(day.value === data.daily[2].period && active("Codex"), "Quota number changed the day or headroom filter");
+    assert(document.querySelector(".activity-events button")?.getAttribute("aria-pressed") === "false", "Quota number activated the event filter");
+    clickMarker("path");
+    await waitFor(() => !document.querySelector(".activity-pin"), "Quota guide did not toggle the same day off");
+    assert(active("Codex"), "Unpinning a quota day changed the headroom filter");
     click(".activity-events button");
     await waitFor(() => active("Antigravity"), "The event did not highlight its provider");
     await changeRange("1d");

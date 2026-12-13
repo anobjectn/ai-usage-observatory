@@ -33,7 +33,7 @@ type TimelineProps = {
   active: number;
   pinned: boolean;
   onInspect: (index: number) => void;
-  onSelect: (index: number, marker?: QuotaMarker) => void;
+  onSelect: (index: number) => void;
   children: (geometry: PlotGeometry) => ReactNode;
 };
 
@@ -109,9 +109,11 @@ export function TimelinePlot({
         {!pinned && active >= 0 && !badges.some((b) => b.index === active) && (
           <path d={`M${x(active)} 28V${floor}`} stroke="var(--color-text-muted)" strokeDasharray="3 4" />
         )}
+        {/* Use the badge's column even when the circle extends into a neighboring
+            day. Only the event buttons below the plot focus a provider. */}
         {badges.map(({ marker, cx, cy, index, radius }, i) => (
           <g key={marker.key} data-event={marker.key} aria-label={marker.label} className="activity-plot__event"
-            onClick={(event) => { event.stopPropagation(); onSelect(index, marker); }}>
+            onClick={(event) => { event.stopPropagation(); onSelect(index); }}>
             <path d={`M${cx} ${cy + radius}V${pinned && active === index ? top : floor}`} stroke={color(marker.provider)}
               strokeWidth={active === index ? 1.8 : 1.1} strokeDasharray="4 4" opacity={0.85} />
             <circle cx={cx} cy={cy} r={radius} fill={color(marker.provider)} />

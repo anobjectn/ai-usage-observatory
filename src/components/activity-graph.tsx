@@ -49,7 +49,7 @@ type PlotProps = {
   active: number;
   pinned: boolean;
   onInspect: (index: number) => void;
-  onSelect: (index: number, marker?: QuotaMarker) => void;
+  onSelect: (index: number) => void;
 };
 
 /** One x coordinate per period across all panels. Every usage bar starts at the same
