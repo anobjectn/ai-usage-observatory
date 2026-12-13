@@ -605,8 +605,8 @@ summary.activity-provider-row {
   .day-chart .activity-scope { gap: var(--space-1); }
   .day-chart .activity-detail header :is(select,button) {
     font-size: var(--text-xs);
-    padding-inline: var(--space-1);
   }
+  .day-chart .activity-detail header button { padding-inline: var(--space-1); }
 }
 @container day-table (width < 505px) {
   .day-chart .activity-detail :is(td,th) {

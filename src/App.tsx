@@ -58,6 +58,8 @@ import {
   savedSidebarCollapsed,
   type QuickOverviewMode,
   savedQuickOverviewMode,
+  savedQuickOverviewDense,
+  saveQuickOverviewDense,
   savedQuickOverviewShowSeconds,
   saveQuickOverviewShowSeconds,
   savedAccent,
@@ -194,10 +196,12 @@ export function App() {
   const [appearanceSize, setAppearanceSize] = useState(() =>
     savedModalSize(appearanceModalSizeStorageKey, appearanceModalSizeBounds),
   );
+  const quotaWindow = useRef<Window | null>(null);
   const [quickOverview, setQuickOverview] = useState(false);
   const [quickOverviewMode, setQuickOverviewMode] = useState<QuickOverviewMode>(
     savedQuickOverviewMode,
   );
+  const [quickOverviewDense, setQuickOverviewDense] = useState(savedQuickOverviewDense);
   const [quickOverviewShowSeconds, setQuickOverviewShowSeconds] = useState(
     savedQuickOverviewShowSeconds,
   );
@@ -736,7 +740,10 @@ export function App() {
             <button
               type="button"
               className="quick-overview-button"
-              onClick={() => setQuickOverview(true)}
+              onClick={() => {
+                if (quotaWindow.current && !quotaWindow.current.closed) quotaWindow.current.focus();
+                else setQuickOverview(true);
+              }}
               title="Quick quota overview"
               aria-label="Open quick quota overview"
             >
@@ -1034,6 +1041,13 @@ export function App() {
       )}
       {quickOverview && (
         <QuickOverviewModal
+          popoutRef={quotaWindow}
+          dockBlocked={Boolean(session || rules || webImport || appearance || benchmarkOpen)}
+          dense={quickOverviewDense}
+          onDenseChange={(value) => {
+            setQuickOverviewDense(value);
+            saveQuickOverviewDense(value);
+          }}
           quotas={data.quotas}
           mode={quickOverviewMode}
           onModeChange={setQuickOverviewMode}

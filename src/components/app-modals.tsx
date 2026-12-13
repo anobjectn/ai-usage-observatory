@@ -1,12 +1,17 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
+import { useCallback, useEffect, useImperativeHandle, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import {
   Check,
+  Clock3,
   ExternalLink,
   Copy,
   Gauge,
   LayoutGrid,
+  Layers,
+  Minimize2,
   PencilLine,
+  PictureInPicture2,
+  PanelsTopLeft,
   RefreshCw,
   RotateCcw,
   Tag,
@@ -31,7 +36,8 @@ import {
 } from "../app/preferences";
 import { formatCompact, remainingLabel } from "../app/format";
 import { resetCountdownParts, quickOverviewCards, type QuotaBucket } from "../app/analytics";
-import { CLAUDE_USAGE_URL, QuotaNoticeCallout, SplitArc, glanceLeft } from "./quota-cards";
+import { CLAUDE_USAGE_URL, QuotaNoticeCallout, SplitArc, glanceLeft, shortWindowLabel } from "./quota-cards";
+import { fitQuotaPopout, useQuotaPopout } from "../hooks/use-quota-popout";
 import { PieGlyph } from "./pie-glyph";
 import { type BenchmarkSiteId, BENCHMARK_LINKS, BENCHMARK_SITES, benchmarkFaviconClass } from "./benchmark-launcher";
 import { benchmarkSiteTitle, useBenchmarkStatus } from "../hooks/use-benchmark-status";
@@ -1221,6 +1227,33 @@ function QuickWindow({ bucket, now, showSeconds }: {
   );
 }
 
+/** The gauge already contains the balance and window label. The line below
+ * each half gives its reset, with the full reading available on hover. */
+function DenseWindow({ bucket, now, gauge }: {
+  bucket: QuotaBucket;
+  now: number;
+  gauge: boolean;
+}) {
+  const left = glanceLeft(bucket);
+  const reset = left !== null && bucket.resetAt !== null
+    ? resetCountdownParts(bucket.resetAt, now, false) : null;
+  const status = bucket.state === "unavailable" ? "n/a" : bucket.state;
+  const value = left === null ? "—" : remainingLabel(left);
+  const label = [
+    bucket.windowLabel,
+    left === null ? bucket.state : value + " left",
+    reset && `${bucket.resetVerb} in ${reset.countdown} · ${reset.stamp}`,
+    !bucket.historyWindow && bucket.detail,
+  ].filter(Boolean).join(" · ");
+  return (
+    <div className="quick-balance" title={label} data-tone={quickHeadroomState(left)?.tone}>
+      <span className="sr-only">{label}</span>
+      {!gauge && <><span aria-hidden>{shortWindowLabel(bucket)}</span><strong aria-hidden>{value}</strong></>}
+      <span aria-hidden>{left === null ? status : reset?.countdown.split(" ").slice(0, 2).join("")}</span>
+    </div>
+  );
+}
+
 function quickHeadroomState(left: number | null) {
   if (left === null) return null;
   if (left > 50) return { tone: "go", label: "Plenty remaining" } as const;
@@ -1231,8 +1264,15 @@ function quickHeadroomState(left: number | null) {
 /** The backdrop's top and bottom padding (.quick-overview-backdrop). */
 const quickOverviewVerticalMargin = 92;
 
+const densePopout = { minWidth: 320, column: 124, gutters: 12, gauges: 172, grid: 128 };
+const regularPopout = { minWidth: 360, column: 168, gutters: 16, gauges: 400, grid: 300 };
+
 export function QuickOverviewModal({
   quotas,
+  popoutRef,
+  dockBlocked = false,
+  dense = false,
+  onDenseChange,
   mode,
   onModeChange,
   showSeconds = false,
@@ -1244,6 +1284,10 @@ export function QuickOverviewModal({
   onClose,
 }: {
   quotas: DashboardData["quotas"];
+  popoutRef?: RefObject<Window | null>;
+  dockBlocked?: boolean;
+  dense?: boolean;
+  onDenseChange?: (dense: boolean) => void;
   mode: QuickOverviewMode;
   onModeChange: (mode: QuickOverviewMode) => void;
   showSeconds?: boolean;
@@ -1255,21 +1299,203 @@ export function QuickOverviewModal({
   onSizeChange?: (size: ModalSize | null) => void;
   onClose: () => void;
 }) {
-  const dialogRef = useModalFocusTrap(onClose);
+  const [modelsOpen, setModelsOpen] = useState(false);
+  const [denseSize, setDenseSize] = useState<ModalSize | null>(null);
+  const { child, pending, error, canPin, open, dock } = useQuotaPopout(onClose);
+  useImperativeHandle<Window | null, Window | null>(popoutRef, () => child, [child]);
+  const dialogRef = useModalFocusTrap(onClose, !child);
   const visibleViewportHeight = useVisibleViewportHeight();
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
-    const interval = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(interval);
-  }, []);
+    const host = child ?? window;
+    const interval = host.setInterval(() => setNow(Date.now()), 1000);
+    return () => host.clearInterval(interval);
+  }, [child]);
   const cards = quickOverviewCards(quotas).map(card => ({
     ...card,
     windows: card.buckets.filter(bucket => bucket.historyWindow || card.provider === "warp"),
     models: card.buckets.filter(bucket => !bucket.historyWindow && card.provider !== "warp"),
   }));
   const windowRow = (bucket: QuotaBucket) => (
-    <QuickWindow key={bucket.id} bucket={bucket} now={now} showSeconds={showSeconds} />
+    <QuickWindow key={bucket.id} bucket={bucket} now={now} showSeconds={!dense && showSeconds} />
   );
+  const modelCount = cards.reduce((sum, card) => sum + card.models.length, 0);
+  const showingModels = dense && modelsOpen && modelCount > 0;
+  // Aim for one row with a little more than the CSS minimum per card (108/144px).
+  // Browser chrome and text scaling can change the usable space, so the body can scroll.
+  const popoutSize = (compact: boolean, layout: QuickOverviewMode) => {
+    const target = compact ? densePopout : regularPopout;
+    return {
+      width: Math.max(target.minWidth, cards.length * target.column + target.gutters),
+      height: target[layout],
+    };
+  };
+  const changeMode = (layout: QuickOverviewMode) => {
+    setModelsOpen(false);
+    if (dense && child && layout !== mode) fitQuotaPopout(child, popoutSize(true, layout));
+    onModeChange(layout);
+  };
+  const toggleDense = () => {
+    onDenseChange?.(!dense);
+    setModelsOpen(false);
+    if (child) fitQuotaPopout(child, popoutSize(!dense, mode));
+  };
+  const controls = (
+    <>
+      <div className="quick-overview__actions">
+        <button
+          type="button"
+          className="accent-icon-button"
+          onClick={() => onRefresh?.()}
+          disabled={refreshing}
+          aria-label="Refresh" title="Refresh quota and usage data"
+        >
+          <RefreshCw className={refreshing ? "spin" : ""} />
+          {!dense && (refreshing ? "Refreshing" : "Refresh")}
+        </button>
+        {!dense && <button
+          type="button"
+          className="accent-icon-button"
+          aria-pressed={showSeconds}
+          onClick={() => onShowSecondsChange?.(!showSeconds)}
+        >
+          <Timer /> Show seconds
+        </button>}
+      </div>
+      <div
+        className="quick-overview__mode"
+        role="group"
+        aria-label="Overview layout"
+      >
+        <button
+          type="button"
+          className="accent-icon-button"
+          aria-label="Gauges" title="Gauges"
+          aria-pressed={mode === "gauges"}
+          onClick={() => changeMode("gauges")}
+        >
+          <Gauge />{!dense && " Gauges"}
+        </button>
+        <button
+          type="button"
+          className="accent-icon-button"
+          aria-label="Grid" title="Grid"
+          aria-pressed={mode === "grid"}
+          onClick={() => changeMode("grid")}
+        >
+          <LayoutGrid />{!dense && " Grid"}
+        </button>
+      </div>
+    </>
+  );
+  const dialogSize = dense ? denseSize : size;
+  const blocked = Boolean(child && dockBlocked);
+  const detachLabel = child ? "Dock" : canPin ? "Pin on top" : "Pop out";
+  const dockReason = blocked ? "Close the dashboard dialog before docking" : undefined;
+  const panel = (
+    <div
+      ref={dialogRef}
+      className={`${child ? "quick-overview-window" : "modal"} quick-overview-modal quick-overview-modal--${mode}${!child && dialogSize ? " quick-overview-modal--sized" : ""}`}
+      data-dense={dense || undefined}
+      style={child ? undefined : dialogSize ?? (dense ? { width: popoutSize(true, mode).width } : undefined)}
+      role={child ? "main" : "dialog"}
+      aria-modal={child ? undefined : true}
+      aria-label="Quick quota overview"
+      tabIndex={-1}
+    >
+      <div className="quick-overview__title">
+        <h2>{dense ? "Quota" : "Quick quota overview"}</h2>
+        {dense && child && (
+          <button type="button" className="accent-icon-button quick-overview__fit"
+            title="Fit window to compact layout" onClick={() => fitQuotaPopout(child, popoutSize(true, mode))}>
+            Fit
+          </button>
+        )}
+        {dense && controls}
+        {dense && modelCount > 0 && (
+          <button type="button" className="accent-icon-button" aria-pressed={showingModels}
+            aria-label="Model limits" title="Model limits" onClick={() => setModelsOpen(!modelsOpen)}>
+            <Layers /> {modelCount}
+          </button>
+        )}
+        <button type="button" className="accent-icon-button quick-overview__density"
+          aria-label="Dense" title="Dense layout" aria-pressed={dense} onClick={toggleDense}>
+          <Minimize2 /><span>Dense</span>
+        </button>
+        <button
+          type="button"
+          className="accent-icon-button quick-overview__detach"
+          aria-label={detachLabel}
+          aria-description={dockReason}
+          disabled={pending || blocked}
+          title={dockReason ?? (child ? "Return to dashboard" : canPin ? "Pop out in an always-on-top window" : "Open in a separate window")}
+          onClick={() => {
+            if (child) return dock();
+            void open(popoutSize(dense, mode), dense);
+          }}
+        >
+          {child ? <PanelsTopLeft /> : canPin ? <PictureInPicture2 /> : <ExternalLink />}
+          {!dense && <span>{detachLabel}</span>}
+        </button>
+        <button type="button" className="modal-close" onClick={onClose} aria-label="Close quick overview">
+          <X />
+        </button>
+      </div>
+      {error && <div className="quick-overview__error" role="alert">{error}</div>}
+      <div className="quick-overview__body" key={showingModels ? "models" : "providers"}>
+        {cards.length === 0 ? (
+          <p className="quick-overview__empty">No provider quota windows are currently reported.</p>
+        ) : !showingModels && (
+          <div className="quick-overview__providers">
+            {cards.map((card) => (
+              <section className={`quick-overview__provider ${card.provider} ${card.state}`} key={card.provider}>
+                <header>
+                  <span title={dense ? card.providerLabel : undefined}>{card.providerLabel}</span>
+                  {card.notice && <QuotaNoticeCallout notice={card.notice} compact />}
+                  {(!dense || card.state !== "ok") && (
+                    <i title={card.stateLabel} aria-label={card.stateLabel}>
+                      {dense && !card.notice && card.state === "stale" && <Clock3 />}
+                      {dense ? card.stateLabel.replace(/^stale · /, "") : card.stateLabel}
+                    </i>
+                  )}
+                </header>
+                {mode === "gauges" && <SplitArc card={card} compact={dense} />}
+                {dense ? (
+                  <div className="quick-balances">
+                    {card.windows.filter(bucket => bucket.state !== "suspended").map(bucket => (
+                      <DenseWindow key={bucket.id} bucket={bucket} now={now} gauge={mode === "gauges"} />
+                    ))}
+                  </div>
+                ) : card.windows.map(windowRow)}
+                {!dense && card.provider === "warp" && card.windows[0] && glanceLeft(card.windows[0]) !== null && (
+                  <small className="quick-overview__requests">{card.windows[0].detail}</small>
+                )}
+              </section>
+            ))}
+          </div>
+        )}
+        {(!dense || showingModels) && cards.map(card => card.models.length > 0 && (
+          <section key={card.provider} className={`quick-overview__models ${card.provider}`}>
+            <h3>{card.providerLabel} model limits
+              {showingModels && card.state !== "ok" && <small>{card.stateLabel}</small>}
+            </h3>
+            {showingModels && card.notice && <QuotaNoticeCallout notice={card.notice} />}
+            <div>{card.models.map(windowRow)}</div>
+          </section>
+        ))}
+      </div>
+      {!dense && <div className="quick-overview__footer">{controls}</div>}
+      {!child && (
+        <ModalResizeHandle
+          dialogRef={dialogRef}
+          bounds={dense ? { minWidth: 288, minHeight: 112, max: 4000 } : quickOverviewModalSizeBounds}
+          onSizeChange={dense ? setDenseSize : onSizeChange}
+          topAnchoredMargin={quickOverviewVerticalMargin}
+        />
+      )}
+    </div>
+  );
+  if (child) return createPortal(panel, child.document.body);
   return (
     <div
       className="modal-backdrop quick-overview-backdrop"
@@ -1280,103 +1506,7 @@ export function QuickOverviewModal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div
-        ref={dialogRef}
-        className={`modal quick-overview-modal quick-overview-modal--${mode}${size ? " quick-overview-modal--sized" : ""}`}
-        style={size ? { width: size.width, height: size.height } : undefined}
-        role="dialog"
-        aria-modal="true"
-        aria-label="Quick quota overview"
-        tabIndex={-1}
-      >
-        <button
-          type="button"
-          className="modal-close"
-          onClick={onClose}
-          aria-label="Close quick overview"
-        >
-          <X />
-        </button>
-        <h2>Quick quota overview</h2>
-        <div className="quick-overview__body">
-          {cards.length === 0 ? (
-            <p className="quick-overview__empty">No provider quota windows are currently reported.</p>
-          ) : (
-            <div className="quick-overview__providers">
-              {cards.map((card) => (
-                <section className={`quick-overview__provider ${card.provider} ${card.state}`} key={card.provider}>
-                  <header>
-                    <span>{card.providerLabel}</span>
-                    {card.notice && <QuotaNoticeCallout notice={card.notice} compact />}
-                    <i>{card.stateLabel}</i>
-                  </header>
-                  {mode === "gauges" && <SplitArc card={card} />}
-                  {card.windows.map(windowRow)}
-                  {card.provider === "warp" && card.windows[0] && glanceLeft(card.windows[0]) !== null && (
-                    <small className="quick-overview__requests">{card.windows[0].detail}</small>
-                  )}
-                </section>
-              ))}
-            </div>
-          )}
-          {cards.map(card => card.models.length > 0 && (
-            <section key={card.provider} className={`quick-overview__models ${card.provider}`}>
-              <h3>{card.providerLabel} model limits</h3>
-              <div>{card.models.map(windowRow)}</div>
-            </section>
-          ))}
-        </div>
-        <div className="quick-overview__footer">
-          <div className="quick-overview__actions">
-            <button
-              type="button"
-              className="accent-icon-button"
-              onClick={() => onRefresh?.()}
-              disabled={refreshing}
-              title="Refresh quota and usage data"
-            >
-              <RefreshCw className={refreshing ? "spin" : ""} />
-              {refreshing ? "Refreshing" : "Refresh"}
-            </button>
-            <button
-              type="button"
-              className="accent-icon-button"
-              aria-pressed={showSeconds}
-              onClick={() => onShowSecondsChange?.(!showSeconds)}
-            >
-              <Timer /> Show seconds
-            </button>
-          </div>
-          <div
-            className="quick-overview__mode"
-            role="group"
-            aria-label="Overview layout"
-          >
-            <button
-              type="button"
-              className="accent-icon-button"
-              aria-pressed={mode === "gauges"}
-              onClick={() => onModeChange("gauges")}
-            >
-              <Gauge /> Gauges
-            </button>
-            <button
-              type="button"
-              className="accent-icon-button"
-              aria-pressed={mode === "grid"}
-              onClick={() => onModeChange("grid")}
-            >
-              <LayoutGrid /> Grid
-            </button>
-          </div>
-        </div>
-        <ModalResizeHandle
-          dialogRef={dialogRef}
-          bounds={quickOverviewModalSizeBounds}
-          onSizeChange={onSizeChange}
-          topAnchoredMargin={quickOverviewVerticalMargin}
-        />
-      </div>
+      {panel}
     </div>
   );
 }

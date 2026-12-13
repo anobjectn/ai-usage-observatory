@@ -489,23 +489,33 @@ function ArcScale({ left, from, to, steps, color, compact = false }: {
   );
 }
 
-export function SplitArc({ card }: { card: QuotaCard }) {
+export function shortWindowLabel(bucket: QuotaBucket) {
+  if (bucket.historyWindow === "fiveHour") return "5h";
+  if (bucket.historyWindow === "weekly") return "Wk";
+  return bucket.windowLabel.toLowerCase() === "monthly" ? "Mo" : bucket.windowLabel;
+}
+
+export function SplitArc({ card, compact = false }: { card: QuotaCard; compact?: boolean }) {
   const windows = primaryWindows(card);
   const split = windows.length === 2;
   return (
-    <svg className="quota-arc" viewBox="-135 -115 270 181" fill="none" aria-hidden="true">
+    <svg className="quota-arc" viewBox={compact ? "-110 -110 220 174" : "-135 -115 270 181"} fill="none" aria-hidden="true">
       {windows.map((bucket, i) => {
         const left = glanceLeft(bucket);
         const color = left === 0 ? "var(--color-danger)" :
           split && !i ? "var(--color-text)" : "var(--provider-color)";
         return (
           <g key={bucket.id} data-window={bucket.historyWindow ?? "pool"}>
-            <ArcScale left={left} color={color} from={i ? 123 : -123} to={split ? (i ? 4 : -4) : 123} steps={split ? 36 : 76} />
+            <ArcScale left={left} color={color} from={i ? 123 : -123} to={split ? (i ? 4 : -4) : 123}
+              compact={compact} steps={compact ? (split ? 18 : 38) : (split ? 36 : 76)} />
             <g textAnchor="middle" transform={`translate(${split ? (i ? 40 : -40) : 0} 0)`}>
-              <text fill={left === 0 ? color : "var(--color-text)"} fontSize={split ? 26 : 42} fontWeight={550} letterSpacing="-1">
+              <text fill={compact && left !== null && left <= 20 ? "var(--color-danger)" : left === 0 ? color : "var(--color-text)"}
+                fontSize={split ? 26 : 42} fontWeight={550} letterSpacing="-1">
                 {left === null ? "—" : remainingLabel(left)}
               </text>
-              <text y={23} fontSize={14} fill="var(--color-text-muted)">{bucket.windowLabel}</text>
+              <text y={compact ? 28 : 23} fontSize={compact ? 21 : 14} fill="var(--color-text-muted)">
+                {compact ? shortWindowLabel(bucket) : bucket.windowLabel}
+              </text>
             </g>
           </g>
         );

@@ -6,6 +6,8 @@ import { resetCountdownParts, quickOverviewCards } from "./app/analytics";
 import {
   quickOverviewModeStorageKey,
   quickOverviewShowSecondsStorageKey,
+  savedQuickOverviewDense,
+  saveQuickOverviewDense,
   savedQuickOverviewMode,
   savedQuickOverviewShowSeconds,
   saveQuickOverviewShowSeconds,
@@ -110,6 +112,28 @@ test("savedQuickOverviewShowSeconds defaults to off and persists explicit choice
   expect(savedQuickOverviewShowSeconds()).toBe(false);
 });
 
+test("Dense defaults to off, restores explicit choices and tolerates blocked storage", () => {
+  const realStorage = globalThis.localStorage;
+  const stored = new Map<string, string>();
+  try {
+    globalThis.localStorage = {
+      getItem: (key: string) => stored.get(key) ?? null,
+      setItem: (key: string, value: string) => { stored.set(key, value); },
+    } as Storage;
+    expect(savedQuickOverviewDense()).toBe(false);
+    for (const dense of [true, false]) {
+      saveQuickOverviewDense(dense);
+      expect(savedQuickOverviewDense()).toBe(dense);
+    }
+    const blocked = () => { throw new DOMException("Storage disabled", "SecurityError"); };
+    globalThis.localStorage = { getItem: blocked, setItem: blocked } as unknown as Storage;
+    expect(savedQuickOverviewDense()).toBe(false);
+    expect(() => saveQuickOverviewDense(true)).not.toThrow();
+  } finally {
+    globalThis.localStorage = realStorage;
+  }
+});
+
 test("benchmarkLoadedAtLabel includes a full local date and time", () => {
   const loadedAt = new Date(2026, 8, 7, 15, 42).getTime();
   expect(benchmarkLoadedAtLabel(null, "AI Charts")).toBe("Loading AI Charts...");
@@ -210,7 +234,7 @@ test("the modal is named for assistive technology and keeps the footer controls"
     expect(html).toContain('role="group" aria-label="Overview layout"');
     // Show seconds is off by default; only the active layout button is pressed.
     expect(html.match(/aria-pressed="true"/g)).toHaveLength(1);
-    expect(html.match(/aria-pressed="false"/g)).toHaveLength(2);
+    expect(html.match(/aria-pressed="false"/g)).toHaveLength(3);
   }
 });
 
@@ -222,7 +246,7 @@ test("the show seconds toggle removes seconds from countdowns in both modes", ()
     expect(withoutSeconds).not.toMatch(/\d+m \d+s/);
     expect(withoutSeconds).toMatch(/\d+m/);
     expect(withoutSeconds.match(/aria-pressed="true"/g)).toHaveLength(1);
-    expect(withoutSeconds.match(/aria-pressed="false"/g)).toHaveLength(2);
+    expect(withoutSeconds.match(/aria-pressed="false"/g)).toHaveLength(3);
   }
 });
 
@@ -311,4 +335,37 @@ test("a rate-limited provider keeps its last values under an aged stale label", 
   expect(html).toContain("stale · 18m");
   expect(html).toContain("60%");
   expect(html).toContain("Showing the last reading, from 18m ago.");
+});
+
+test("dense layouts keep short timers, expired states and plans without a five-hour window distinct", () => {
+  const quotas = quotasFixture();
+  const now = Date.now();
+  quotas.usage!.providers[0]!.snapshot = {
+    kind: "window",
+    fiveHour: { usedPercent: 99.9, resetsAt: now + 330_000 },
+    weekly: { usedPercent: 25, resetsAt: now - 1_000 },
+  };
+  Object.assign(quotas.usage!.providers[1]!, {
+    status: "ok", error: undefined,
+    snapshot: { kind: "window", fiveHour: null, weekly: { usedPercent: 5, resetsAt: now + 189_000_000 } },
+  });
+  const render = (mode: "gauges" | "grid", showSeconds: boolean) =>
+    renderToStaticMarkup(createElement(QuickOverviewModal, {
+      quotas, mode, dense: true, showSeconds, onModeChange: () => {}, onClose: () => {},
+    }));
+  for (const mode of ["gauges", "grid"] as const) {
+    const html = render(mode, true);
+    expect(html).toContain('data-dense="true"');
+    expect(html).toContain("&lt;1% left");
+    expect(html).toContain(">expired<");
+    expect(html).not.toContain("75%");
+    expect(html).not.toContain("suspended");
+    expect(html.match(/class="quick-balance"/g)).toHaveLength(3);
+    expect(html).toContain(">5m<");
+    expect(html).toContain(">2d4h<");
+    expect(render(mode, false)).toContain(">5m<");
+    expect(html).toContain('data-tone="low"');
+    expect(html).toContain(">Wk<");
+    expect(html).toContain(">5h<");
+  }
 });

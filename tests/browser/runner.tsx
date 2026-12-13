@@ -1151,6 +1151,191 @@ function frameRoot(width: number) {
   return { doc, root: createRoot(container), remove: () => frame.remove() };
 }
 
+await test("A pinned quota window protects an open rules draft and recovers after native closure", async () => {
+  const preference = "usage-observatory:quick-overview-dense";
+  const originalDensity = localStorage.getItem(preference);
+  localStorage.setItem(preference, "bogus");
+  const original = Object.getOwnPropertyDescriptor(window, "documentPictureInPicture");
+  const originalOpen = window.open;
+  const frame = document.createElement("iframe");
+  document.body.append(frame);
+  const child = frame.contentWindow!;
+  const app = createRoot(rootElement);
+  const detach = ".quick-overview__detach";
+  let rejectPin = false;
+  Object.defineProperty(window, "documentPictureInPicture", {
+    configurable: true, value: { requestWindow: async () => {
+      if (rejectPin) throw new DOMException("Not allowed", "NotAllowedError");
+      return child;
+    } },
+  });
+  try {
+    app.render(<App />);
+    await waitFor(() => !!document.querySelector(".quick-overview-button"), "Dashboard missing");
+    click(".quick-overview-button");
+    await waitFor(() => !!document.querySelector(detach), "Quick quota missing");
+    assert(!document.querySelector("[data-dense]"), "Malformed preference enabled dense mode");
+    click(".quick-overview__density");
+    await waitFor(() => localStorage.getItem(preference) === "true", "Density was not saved");
+    click(detach);
+    await waitFor(() => !!child.document.querySelector(detach), "No popout");
+    await waitFor(() => child.document.activeElement?.tagName === "BUTTON", "No initial keyboard focus");
+    document.documentElement.style.setProperty("--quota-test", "live");
+    await waitFor(() => child.document.documentElement.style.getPropertyValue("--quota-test") === "live",
+      "Theme did not sync");
+    let focused = false;
+    child.focus = () => { focused = true; };
+    click(".quick-overview-button");
+    assert(focused, "Quota shortcut did not focus the existing window");
+    click('button[data-tooltip="Path rules"]');
+    await waitFor(() => !!document.querySelector(".rules-modal input"), "No rules modal");
+    enter(".rules-modal input", "draft");
+    const dock = child.document.querySelector<HTMLButtonElement>(detach)!;
+    assert(dock.disabled && dock.title.includes("dialog"), "Dock must explain why it is unavailable");
+    dock.click();
+    assert(document.querySelector<HTMLInputElement>(".rules-modal input")?.value === "draft", "Lost draft");
+    assert(!document.querySelector(".quick-overview-backdrop"), "Overlapping focus traps");
+    click(".rules-modal .modal-close");
+    await waitFor(() => !dock.disabled && !document.body.style.overflow, "Dock did not reactivate");
+    child.dispatchEvent(new Event("pagehide"));
+    await waitFor(() => !child.document.querySelector(detach), "Window close did not release the portal");
+    rejectPin = true;
+    click(".quick-overview-button");
+    await waitFor(() => !!document.querySelector(detach), "Cannot reopen after native closure");
+    assert(!!document.querySelector("[data-dense]"), "Reopening lost density");
+    click(detach);
+    await waitFor(() => document.querySelector(detach)?.getAttribute("aria-label") === "Pop out", "No fallback after denied PiP");
+    window.open = () => child;
+    click(detach);
+    await waitFor(() => !!child.document.querySelector(detach), "Regular popout did not open");
+    child.document.querySelector<HTMLButtonElement>(".quick-overview__density")!.click();
+    await waitFor(() => !child.document.querySelector("[data-dense]"), "Standard layout missing");
+    frame.style.width = "430px";
+    click(".appearance-button");
+    const popupDock = child.document.querySelector<HTMLButtonElement>(detach)!;
+    await waitFor(() => popupDock.disabled && !!document.querySelector(".appearance-modal"), "Appearance left Dock active");
+    assert(popupDock.getAttribute("aria-description")?.includes("dialog"), "Missing accessible Dock explanation");
+    assert(popupDock.scrollWidth <= popupDock.clientWidth, "Blocked Dock label overflows the narrow toolbar");
+    click(".appearance-modal .modal-close");
+    await waitFor(() => !popupDock.disabled, "Dock did not reactivate after closing Appearance");
+    popupDock.click();
+    await waitFor(() => !!document.querySelector(".quick-overview-backdrop"), "Could not dock fallback");
+    click(detach);
+    await waitFor(() => !!child.document.querySelector(detach), "Second popup missing");
+    child.document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await waitFor(() => !child.document.querySelector(detach), "Escape left the popup open");
+  } finally {
+    app.unmount();
+    document.documentElement.style.removeProperty("--quota-test");
+    if (originalDensity === null) localStorage.removeItem(preference);
+    else localStorage.setItem(preference, originalDensity);
+    frame.remove();
+    window.open = originalOpen;
+    if (original) Object.defineProperty(window, "documentPictureInPicture", original);
+    else Reflect.deleteProperty(window, "documentPictureInPicture");
+  }
+});
+
+await test("Quick quota can pin, refresh, dock and recover from a blocked popout", async () => {
+  // A real second document with a stub for the user-activation-only browser API.
+  const preference = "usage-observatory:quick-overview-dense";
+  const originalDensity = localStorage.getItem(preference);
+  localStorage.removeItem(preference);
+  const frame = document.createElement("iframe");
+  frame.style.cssText = "width:640px;height:400px;border:0";
+  document.body.append(frame);
+  const child = frame.contentWindow!;
+  const doc = child.document;
+  const original = Object.getOwnPropertyDescriptor(window, "documentPictureInPicture");
+  const originalOpen = window.open;
+  const fixture = createRoot(rootElement);
+  let refreshes = 0;
+  let closed = false;
+  child.resizeBy = (dx = 0, dy = 0) => {
+    frame.style.width = (child.innerWidth + dx) + "px";
+    frame.style.height = (child.innerHeight + dy) + "px";
+  };
+  child.close = () => { closed = true; };
+  Object.defineProperty(window, "documentPictureInPicture", {
+    configurable: true, value: { requestWindow: async () => child },
+  });
+  const detach = ".quick-overview__detach";
+  const quotas = quickQuotaFixture();
+  Object.assign(quotas.usage!.providers.find(p => p.provider === "antigravity")!,
+    { status: "stale", dataAgeMs: 1_080_000, error: "HTTP 503" });
+  const render = (mode: "gauges" | "grid", dense = false) => fixture.render(
+    <QuickOverviewModal quotas={quotas} mode={mode} dense={dense}
+      onDenseChange={value => render(mode, value)} onModeChange={value => render(value, dense)}
+      onRefresh={() => refreshes++} onClose={() => fixture.render(null)} />,
+  );
+  try {
+    render("gauges");
+    await waitFor(() => !!document.querySelector(detach), "Quick quota missing");
+    click(detach);
+    await waitFor(() => !!doc.querySelector(".quick-overview-window") && !document.body.style.overflow,
+      "Popout did not release the dashboard");
+    assert(!document.querySelector(".quick-overview-backdrop"), "Dashboard is still covered");
+    assert(doc.querySelectorAll(".quota-arc").length === 4 && !doc.querySelector(".modal-resize-handle"),
+      "Popout must show four gauges and use native resizing");
+    const body = doc.querySelector<HTMLElement>(".quick-overview__body")!;
+    assert(body.scrollWidth === body.clientWidth && body.clientWidth > 0, "Popout overflow");
+    const footer = doc.querySelector(".quick-overview__footer")!.getBoundingClientRect();
+    for (const card of doc.querySelectorAll(".quick-overview__provider")) {
+      assert(card.getBoundingClientRect().bottom <= footer.top, "A provider is clipped below the popout footer");
+    }
+    doc.querySelector<HTMLButtonElement>(".quick-overview__actions button")!.click();
+    assert(refreshes === 1, "Refresh did not reach dashboard");
+    doc.querySelector<HTMLButtonElement>(".quick-overview__density")!.click();
+    await waitFor(() => !!doc.querySelector("[data-dense]"), "No dense gauges");
+    assert(doc.querySelectorAll(".quota-arc").length === 4 && doc.querySelectorAll(".quick-balance").length === 7,
+      "Dense gauges lost a provider or window");
+    assert(!doc.querySelector(".quick-overview__footer") && child.innerHeight < 200, "Pinned gauges did not compact");
+    assert(body.scrollHeight === body.clientHeight && body.scrollWidth === body.clientWidth, "Dense gauges overflow");
+    frame.style.width = "900px";
+    const fit = doc.querySelector<HTMLButtonElement>(".quick-overview__fit")!;
+    assert(fit.offsetWidth > 0, "Fit hidden in a short, wide popout");
+    fit.click();
+    assert(child.innerWidth < 600, "Fit did not tighten the width");
+    doc.querySelector<HTMLButtonElement>("[aria-label='Model limits']")!.click();
+    await waitFor(() => doc.querySelectorAll(".quick-overview__models .quick-overview__row").length === 3,
+      "Dense layout lost model limits");
+    const models = doc.querySelector(".quick-overview__models")!;
+    assert(models.querySelector(".quota-notice") && models.textContent?.includes("stale · 18m"),
+      "Stale model limits lost their age or warning");
+    doc.querySelector<HTMLButtonElement>(".quick-overview__mode button:last-child")!.click();
+    await waitFor(() => !!doc.querySelector(".quick-overview-modal--grid"), "Popout mode did not change");
+    const grid = doc.querySelector<HTMLElement>(".quick-overview__body")!;
+    assert(!doc.querySelector(".quota-arc") && grid.querySelectorAll(".quick-balance strong").length === 7,
+      "Dense grid did not switch back to all primary balances");
+    assert(child.innerHeight < 150 && grid.clientHeight === grid.scrollHeight && grid.clientWidth === grid.scrollWidth,
+      "Dense grid did not fit");
+    doc.querySelector<HTMLButtonElement>(detach)!.click();
+    await waitFor(() => closed && !!document.querySelector(".quick-overview-modal--grid"),
+      "Dock did not return the grid and close the popout");
+    assert(!!document.querySelector("[data-dense]"), "Dock lost density");
+    const grip = document.querySelector<HTMLElement>(".quick-overview-modal .modal-resize-handle")!;
+    const last = document.querySelector<HTMLElement>(".quick-overview__provider.warp")!;
+    assert(grip.offsetTop >= last.offsetTop + last.offsetHeight, "Resize grip covers a quota card");
+    click(".quick-overview__density");
+    await waitFor(() => !!document.querySelector(".quick-overview__footer"), "Could not restore regular mode");
+    Object.defineProperty(window, "documentPictureInPicture", { configurable: true, value: undefined });
+    window.open = () => null;
+    render("grid");
+    await waitFor(() => document.querySelector(detach)?.textContent === "Pop out", "No regular window fallback");
+    click(detach);
+    await waitFor(() => !!document.querySelector(".quick-overview__error"), "No popup blocker feedback");
+    assert(!!document.querySelector(".quick-overview-modal--grid"), "Blocked popup lost the modal");
+  } finally {
+    fixture.unmount();
+    frame.remove();
+    window.open = originalOpen;
+    if (originalDensity === null) localStorage.removeItem(preference);
+    else localStorage.setItem(preference, originalDensity);
+    if (original) Object.defineProperty(window, "documentPictureInPicture", original);
+    else Reflect.deleteProperty(window, "documentPictureInPicture");
+  }
+});
+
 await test("Quick quota overview uses split arcs and reflows its provider table with the dialog", async () => {
   const { doc, root: fixtureRoot, remove } = frameRoot(1440);
   const quotas = quickQuotaFixture();

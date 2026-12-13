@@ -62,6 +62,7 @@ export const sidebarCollapsedStorageKey = "usage-observatory:sidebar-collapsed";
 export const quotaDetailsOpenStorageKey = "usage-observatory:quota-details-open";
 
 export const quickOverviewModeStorageKey = "usage-observatory:quick-overview-mode";
+const quickOverviewDenseStorageKey = "usage-observatory:quick-overview-dense";
 
 export const quickOverviewShowSecondsStorageKey = "usage-observatory:quick-overview-show-seconds";
 
@@ -333,6 +334,20 @@ export function saveQuotaDetailsOpen(open: boolean) {
 }
 
 export type QuickOverviewMode = "gauges" | "grid";
+
+export function savedQuickOverviewDense() {
+  try {
+    return localStorage.getItem(quickOverviewDenseStorageKey) === "true";
+  } catch {
+    return false;
+  }
+}
+
+export function saveQuickOverviewDense(dense: boolean) {
+  try {
+    localStorage.setItem(quickOverviewDenseStorageKey, String(dense));
+  } catch { /* Keep the in-memory choice when storage is disabled. */ }
+}
 
 export function savedQuickOverviewMode(): QuickOverviewMode {
   try {
