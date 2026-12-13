@@ -135,9 +135,6 @@
   color: var(--color-text-subtle);
 }
 
-.explorer-main .chart-wrap {
-  height: 390px;
-}
 .split-grid {
   display: grid;
   grid-template-columns: 1.35fr 1fr;

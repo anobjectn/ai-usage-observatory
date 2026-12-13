@@ -948,11 +948,6 @@ td>small {
   z-index: 2;
 }
 
-.chart-wrap {
-  height: 260px;
-  margin-top: var(--space-3);
-}
-
 .tooltip-headroom {
   margin: var(--space-0-5) 0 var(--space-1);
   font: var(--text-2xs) var(--font-label);
@@ -1010,22 +1005,6 @@ td>small {
   margin: 0 0 var(--space-2);
   padding: 0 var(--space-0-5) var(--space-2);
   border-bottom: 1px solid var(--color-divider);
-}
-.chart-tooltip .chart-tooltip__context--inline {
-  min-height: 0;
-  margin: 0;
-  padding: 0;
-  border: 0;
-  display: inline-flex;
-  vertical-align: baseline;
-  white-space: nowrap;
-}
-.chart-tooltip .chart-tooltip__context--inline::before {
-  content: "·";
-  color: var(--color-text-subtle);
-  font: var(--text-xs) var(--font-label);
-  line-height: 1;
-  margin-right: 1px;
 }
 .chart-tooltip__context-label {
   display: block;
@@ -1249,16 +1228,6 @@ td>small {
 
 .pinnable-chart-tooltip[data-tooltip-interactive="true"] {
   pointer-events: auto;
-}
-
-.provider-tooltip {
-  --tooltip-x: -50%;
-  width: var(--tooltip-width,calc(410px + 10ch));
-  animation: tooltip-rise .16s ease-out both;
-}
-
-.provider-tooltip:not(.pinned-chart-tooltip) {
-  transform: translate(var(--tooltip-x),var(--tooltip-y,-6px));
 }
 
 .tooltip-provider+.tooltip-provider {
@@ -1568,17 +1537,6 @@ td>small {
   margin: var(--space-2) 0 0 var(--space-3);
   font: var(--text-2xs) var(--font-label);
   color: var(--color-text-muted);
-}
-
-@keyframes tooltip-rise {
-  from {
-    opacity: 0;
-    transform: translate(var(--tooltip-x),calc(var(--tooltip-y,-6px) + 6px));
-  }
-  to {
-    opacity: 1;
-    transform: translate(var(--tooltip-x),var(--tooltip-y,-6px));
-  }
 }
 
 /* Explorer effort-by-day */

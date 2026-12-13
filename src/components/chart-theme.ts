@@ -15,8 +15,6 @@ export const chartAxisProps = { tickLine: false, axisLine: false } as const;
 
 const tick = (fill: string, fontSize: string) => ({ fill, fontSize, fontFamily: "var(--chart-font)" });
 
-export const chartTick = tick("var(--color-chart-label)", "var(--chart-text)");
-
 export const chartTickCompact = tick("var(--color-chart-label)", "var(--chart-text-compact)");
 
 /** Category axes whose labels name things (models) rather than measure them. */
