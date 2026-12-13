@@ -30,6 +30,7 @@ import {
   buildAgentTree,
   matchesEntry,
   matchesAgentSelection,
+  selectionProvider,
   familyEntry,
   modelEntry,
   toggleBranch,
@@ -37,9 +38,9 @@ import {
   toggleModel,
   type AgentSelection,
 } from "./agent-filter";
+import { activityDates, activityQuotaHistory, quotaScope } from "./activity-timeline";
 import { familyOf } from "./model-family";
 import {
-  availableDateRange,
   metricRangeRows,
   resolvedDateRange,
   type DateRange,
@@ -475,10 +476,6 @@ export function App() {
       ) ?? [],
     [data, agent, pathTag],
   );
-  const availableRange = useMemo(
-    () => (data ? availableDateRange(data.daily) : null),
-    [data],
-  );
   const resolvedRange = useMemo(
     () => (data ? resolvedDateRange(data.daily, days, customRange) : null),
     [data, days, customRange],
@@ -492,6 +489,13 @@ export function App() {
     if (!data) return [];
     return selectedDailyRows(rangeRows, sessions, pathTag, agent, data.timeZone);
   }, [data, agent, pathTag, rangeRows, sessions]);
+  const availableRange = useMemo(() => {
+    if (!data) return null;
+    if (days !== "all" || (view !== "overview" && view !== "explorer")) return resolvedRange;
+    const history = activityQuotaHistory(data.quotas.history, quotaScope(agent, selectionProvider(agent)));
+    const dates = activityDates(daily.map(row => row.period), null, data.timeZone, history);
+    return dates.length ? { from: dates[0], to: dates.at(-1)! } : null;
+  }, [data, days, view, daily, agent, resolvedRange]);
   const rangeSessions = useMemo(() => {
     if (!data) return [];
     const periods = new Set(rangeRows.map((row) => row.period));
@@ -800,7 +804,7 @@ export function App() {
                 value={days}
                 customRange={customRange}
                 availableRange={availableRange}
-                resolvedRange={resolvedRange}
+                resolvedRange={activeDateRange}
                 onChange={changeTimeRange}
               />
             )}

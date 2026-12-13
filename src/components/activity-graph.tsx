@@ -177,11 +177,12 @@ function Reading({ rows, index, providers, cost }: {
 }
 
 export function ActivityGraph({
-  rows, providers, markers, timeZone, hourlyDate, focus, setFocus, hover, setHover, children,
+  rows, providers, markers, scope, timeZone, hourlyDate, focus, setFocus, hover, setHover, children,
 }: {
   rows: GraphPoint[];
   providers: Provider[];
   markers: QuotaMarker[];
+  scope: ReadonlySet<ActivityProvider> | null;
   timeZone: string;
   hourlyDate?: string;
   children: ReactNode;
@@ -190,13 +191,15 @@ export function ActivityGraph({
   hover: number;
   setHover: (index: number) => void;
 }) {
-  const { layout, setLayout, cost, setCost, events, setEvents, headroom: choice, setHeadroom } = useActivitySettings();
+  const { layout, setLayout, cost, setCost, events, setEvents, headroom: saved, setHeadroom } = useActivitySettings();
   const [shown, setShown] = useState(savedHeadroomLines);
   const active = focus ? rows.findIndex((row) => pointKey(row) === focus.point) : rows[hover] ? hover : -1;
   const pinned = !!focus && active >= 0;
   const activeMarker = markers.find((marker) => marker.key === focus?.marker);
   const selectedEvent = events && rows[active] && (activeMarker?.x === pointKey(rows[active])
     ? activeMarker : markers.find((marker) => marker.x === pointKey(rows[active])));
+  // An excluded choice is dormant until the Agent filter includes it again.
+  const choice = saved !== "all" && scope && !scope.has(saved) ? "all" : saved;
   // Event buttons temporarily focus a provider without changing the saved choice.
   // Keep that choice available even when the period has no readings for it.
   const who = focus?.fromCard && activeMarker ? activeMarker.provider : choice;

@@ -6,13 +6,17 @@ import type { QuotaHistory } from "./types";
 
 /** Dates, headroom and event markers must all use the same provider scope.
  * An explicit selection with no quota provider has no matching history. */
+export function quotaScope(agent: AgentSelection | undefined, activeProvider: ActivityProvider | null) {
+  if (activeProvider) return new Set([activeProvider]);
+  if (!agent?.length) return null;
+  return new Set(agent.map(entry => selectionProvider([entry])).filter(provider => provider !== null));
+}
+
 export function activityQuotaHistory(
-  history: QuotaHistory | undefined, agent: AgentSelection | undefined, activeProvider: ActivityProvider | null,
+  history: QuotaHistory | undefined, providers: ReadonlySet<ActivityProvider> | null,
 ): QuotaHistory | undefined {
   if (!history?.available) return undefined;
-  if (!activeProvider && !agent?.length) return history;
-  const providers = new Set(activeProvider ? [activeProvider] :
-    agent?.map(entry => selectionProvider([entry])).filter(provider => provider !== null));
+  if (!providers) return history;
   return {
     ...history,
     series: history.series?.filter(point => providers.has(point.provider)),
@@ -29,7 +33,7 @@ export function activityDates(
   const maxPaddedDays = 3660;
   const today = dateKeyInTimeZone(now, timeZone);
   const wide = range && rangeLength(range) > maxPaddedDays;
-  const recorded = new Set(periods);
+  const recorded = new Set(range ? periods.filter(day => day >= range.from && day <= range.to) : periods);
   if (history && (!range || wide || (today && range.to > today))) {
     const include = (time: number) => {
       const date = dateKeyInTimeZone(new Date(time), timeZone);

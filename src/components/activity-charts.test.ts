@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup as render } from "react-dom/server";
-import { antigravityQuotaHistory, dashboardFixture, warpGeminiSessionFixture } from "../../tests/fixtures/dashboard";
+import { antigravityDailyRows, antigravityQuotaHistory, dashboardFixture, warpGeminiSessionFixture } from "../../tests/fixtures/dashboard";
 import { type AgentSelection, selectionProvider } from "../agent-filter";
 import { remainingLabel } from "../app/format";
 import { Explorer } from "../views/explorer";
@@ -42,6 +42,16 @@ test("All time ignores unrelated older usage but includes quota-only dates for t
   }));
   expect(html).toContain('aria-valuemax="4"');
   expect(html).toContain('data-event="2026-07-10:antigravity:quota"');
+});
+
+test("recorded future days survive trimming while empty future dates do not", () => {
+  const [first, second, end] = antigravityDailyRows(Date.now() + 4 * 86_400_000);
+  const html = render(createElement(ProviderTimeline, {
+    ...common, rows: [first, second], activeProvider: null, projectActivity: [], quotaHistory: undefined,
+    dateRange: { from: first.period, to: end.period },
+  }));
+  expect(html).toContain('aria-valuemax="2"');
+  expect(html.match(/<rect data-provider="antigravity"/g)).toHaveLength(2);
 });
 
 test("quota-only lines leave the visible bar centered on its date", () => {

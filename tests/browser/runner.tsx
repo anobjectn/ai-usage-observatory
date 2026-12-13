@@ -578,6 +578,54 @@ await test("Overview and Explorer show quota events for an explicit day without 
   }
 });
 
+await test("All time follows selected quota dates and restores a temporarily excluded headroom choice", async () => {
+  const originalFetch = window.fetch;
+  const originalUrl = location.href;
+  const data = dashboardFixture();
+  const now = Date.parse("2026-07-11T18:00:00Z");
+  data.timeZone = "UTC";
+  data.daily = [{ ...data.daily[0]!, period: "2020-01-01" }, antigravityDailyRows(now)[1]!];
+  data.quotas = antigravityQuotaFixture();
+  const quota = antigravityQuotaHistory(now);
+  quota.series!.push(...quota.series!.map(point => ({ ...point, provider: "codex" as const })));
+  data.quotas.history = quota;
+  window.fetch = (async (input, init) => String(input).startsWith("/api/dashboard")
+    ? Response.json(data) : originalFetch(input, init)) as typeof window.fetch;
+  localStorage.setItem(activityDisplayStorageKey, JSON.stringify({ headroom: "codex" }));
+  history.replaceState(null, "", "?range=all&agent=agent:antigravity");
+  const appRoot = createRoot(rootElement);
+  const selected = () => document.querySelector('.activity-tools button[aria-pressed="true"]')?.textContent;
+  try {
+    appRoot.render(<App />);
+    for (const view of ["Overview", "Explorer"]) {
+      if (view === "Explorer") click('aside nav button[aria-label="Explorer"]');
+      const toolbar = view === "Explorer" ? ".explorer-main .activity-toolbar" : ".activity-toolbar";
+      await waitFor(() => !!document.querySelector(toolbar), "Missing " + view + " chart");
+      const dates = document.querySelector(toolbar + " span")!.textContent!;
+      assert(document.querySelector<HTMLButtonElement>(".time-range-custom")!.title.includes(dates),
+        view + " All time label disagrees with chart dates");
+      click(".time-range-custom");
+      await waitFor(() => !!document.querySelector(".date-range-fields input"), "Missing calendar");
+      const bounds = [...document.querySelectorAll<HTMLInputElement>(".date-range-fields input")].map(input => input.value);
+      assert(bounds.join() === "2026-07-08,2026-07-11", view + " calendar missed scoped quota dates");
+      click(".time-range-custom");
+      await waitFor(() => !document.querySelector(".date-range-popover"), "Calendar stayed open");
+      assert(selected() === "All agents" && document.querySelectorAll('g[data-window][data-provider="antigravity"]').length === 2,
+        "An excluded preference hid the selected agent's readings");
+    }
+    click(".agent-filter__button");
+    await waitFor(() => !!document.querySelector(".agent-filter__menu-head button"), "Missing Agent filter");
+    click(".agent-filter__menu-head button");
+    await waitFor(() => selected() === "Codex" && !!document.querySelector('g[data-window][data-provider="codex"]'),
+      "Clearing the filter did not restore the saved headroom choice");
+  } finally {
+    appRoot.unmount();
+    localStorage.removeItem(activityDisplayStorageKey);
+    history.replaceState(null, "", originalUrl);
+    window.fetch = originalFetch;
+  }
+});
+
 await test("date changes keep global agents and the chosen headroom through missing readings and hourly activity", async () => {
   localStorage.removeItem(activityDisplayStorageKey);
   const originalFetch = window.fetch;

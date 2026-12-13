@@ -42,7 +42,7 @@ import { Empty, Segmented } from "../views/chrome";
 import { agentSelectionParams, selectAgentRow, type AgentSelection } from "../agent-filter";
 import { familyOf } from "../model-family";
 import type { DateRange } from "../time-range";
-import { activityDates, activityQuotaHistory } from "../activity-timeline";
+import { activityDates, activityQuotaHistory, quotaScope } from "../activity-timeline";
 import { PinnableChartTooltip, useChartTooltipHold } from "./chart-pins";
 import { TooltipMoreDisclosure } from "./tooltip-disclosure";
 import { PieGlyph } from "./pie-glyph";
@@ -1399,7 +1399,8 @@ export function ProviderTimeline({
   // Keep an empty day on the time axis so a quiet day cannot compress the
   // distance between spikes or remove an observed quota event.
   const series = new Map(rows.map((row) => [row.period, row]));
-  const history = activityQuotaHistory(quotaHistory, agent, activeProvider);
+  const scope = quotaScope(agent, activeProvider);
+  const history = activityQuotaHistory(quotaHistory, scope);
   const dates = activityDates([...series.keys()], dateRange ?? null, timeZone, history);
   const data = dates.map((period) => {
     const row = series.get(period);
@@ -1448,14 +1449,15 @@ export function ProviderTimeline({
       }),
     };
   });
-  return <ActivityPlot data={data} quotaHistory={history}
+  return <ActivityPlot data={data} quotaHistory={history} scope={scope}
     timeZone={timeZone} emptyText={emptyText} headroomOverlay={headroomOverlay} />;
 }
 
 function ActivityPlot({
-  data, quotaHistory, timeZone, emptyText, headroomOverlay, hourlyDate,
+  data, quotaHistory, scope, timeZone, emptyText, headroomOverlay, hourlyDate,
 }: {
   data: Array<TimelineTooltipRow & GraphPoint>;
+  scope: ReturnType<typeof quotaScope>;
   quotaHistory: DashboardData["quotas"]["history"];
   timeZone: string;
   emptyText: string;
@@ -1497,7 +1499,7 @@ function ActivityPlot({
   const setHover = (index: number) => setHoveredPoint(rows[index]?.period ?? rows[index]?.hour);
   const preview = !pinned && rows[hover];
   return (
-    <ActivityGraph rows={rows} providers={providers} markers={markers} timeZone={timeZone} hourlyDate={hourlyDate}
+    <ActivityGraph scope={scope} rows={rows} providers={providers} markers={markers} timeZone={timeZone} hourlyDate={hourlyDate}
       focus={pinned} setFocus={setFocus} hover={hover} setHover={setHover}>
       <ActivityDetail rows={rows} providers={providers} setFocus={setFocus} pinned={!!pinned}
         focus={preview ? { point: preview.period ?? preview.hour! } : pinned} />
@@ -1641,8 +1643,9 @@ export function HourlyProviderTimeline({
         .sort((a, b) => b.tokens - a.tokens);
     }),
   );
-  const history = activityQuotaHistory(quotaHistory, agent, activeProvider);
-  return <ActivityPlot data={data} quotaHistory={history}
+  const scope = quotaScope(agent, activeProvider);
+  const history = activityQuotaHistory(quotaHistory, scope);
+  return <ActivityPlot data={data} quotaHistory={history} scope={scope}
     timeZone={timeZone} emptyText={emptyText} headroomOverlay hourlyDate={date} />;
 }
 
