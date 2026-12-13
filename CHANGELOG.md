@@ -5,18 +5,19 @@ All notable changes to AI Usage Observatory are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.44.0] - 2026-12-13
 
 ### Added
 
-- Keep **Quick Quota Overview** above your work with **Pin on top** in browsers that support Document Picture-in-Picture. Other browsers offer **Pop out** in a regular window. Keep the dashboard tab open for live updates and use **Dock** to bring the panel back. Close any open dashboard dialog before docking. Closing the popout or pressing Escape dismisses the overview.
-- Turn on **Dense** in Gauges or Grid to see smaller dials or single-line balances and reset countdowns. The dashboard remembers the setting. Use the layers button for model limits and **Fit** if the browser opens an oversized window.
-
-[![Dense Quick Quota Overview pinned above a darkened desktop, showing four providers and their reset countdowns](docs/screenshots/16.quick-quota-pinned.png)](docs/screenshots/16.quick-quota-pinned.png)
+- Keep Quick Quota Overview visible while you work with Pin on top in browsers that support Document Picture-in-Picture, or open it in a separate window. Keep the dashboard tab open for live updates. Use Dock to return the panel, after closing any other dashboard dialog. Closing the popout or pressing Escape dismisses the overview.
+- Use Dense in Gauges or Grid to fit provider gauges, balances, reset countdowns, and model-limit details into less space. The dashboard remembers this choice. Fit resizes an oversized detached window when the browser allows it.
 
 ### Changed
 
-- Quick Quota Overview takes up less space by default. Dropdowns such as **Path** and **All days** have more even spacing around the text and arrow.
+- Make Quick Quota Overview more compact by default, with layouts that adapt when docked or detached. Balance dropdown labels and arrows more evenly.
+- Refresh the setup and data-flow diagrams with the provider-orbit hypercube. Clarify how local data is stored and how optional private Tailscale access works.
+
+[![Dense Quick Quota Overview pinned above a moderately darkened desktop, with other apps and browser video visible](docs/screenshots/16.quick-quota-pinned.png)](docs/screenshots/16.quick-quota-pinned.png)
 
 ## [1.43.0] - 2026-12-13
 
@@ -1370,7 +1371,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - Correct path- and date-filtered totals, session extraction, navigation and
   modal behavior, project controls, and accessibility focus states.
 
-[Unreleased]: https://github.com/anobjectn/ai-usage-observatory/compare/v1.43.0...HEAD
+[1.44.0]: https://github.com/anobjectn/ai-usage-observatory/compare/v1.43.0...v1.44.0
 [1.43.0]: https://github.com/anobjectn/ai-usage-observatory/compare/v1.42.0...v1.43.0
 [1.42.0]: https://github.com/anobjectn/ai-usage-observatory/compare/v1.41.0...v1.42.0
 [1.17.0]: https://github.com/anobjectn/ai-usage-observatory/compare/v1.16.2...v1.17.0

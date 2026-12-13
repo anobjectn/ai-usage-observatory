@@ -1,6 +1,6 @@
 # AI Usage Observatory
 
-![Version](https://img.shields.io/badge/version-1.43.0-0f766e)
+![Version](https://img.shields.io/badge/version-1.44.0-0f766e)
 ![Runtime](https://img.shields.io/badge/runtime-Bun%201.3%2B-fbf0df?logo=bun&logoColor=black)
 ![Language](https://img.shields.io/badge/language-TypeScript-3178C6?logo=typescript&logoColor=white)
 ![Privacy](https://img.shields.io/badge/privacy-local--first%20%26%20no%20telemetry-0f766e)
@@ -11,7 +11,7 @@ Provider dashboards show how much capacity remains. The Observatory ties that us
 
 The optional [`quota-service`](https://github.com/anobjectn/quota-service) is a separate local service that asks each provider how much of your allowance is left. With it, the Observatory adds live headroom, reset times, credits, and quota history for Claude, Codex, Antigravity, and Warp. Without it, every usage, cost, and session view still works.
 
-**New in 1.43.0** · The [UI overhaul](#inside-the-observatory) adds split gauges and three activity layouts with pinned details. [Antigravity](#google-antigravity-and-quick-quota-overview) shows plan and model limits together. [Efficiency Signal](#from-a-recommendation-to-the-evidence) links a suggestion on Overview to the sessions behind it in Data.
+**New in 1.44.0** · Keep Quick Quota Overview above your work in Picture-in-Picture or a separate window. Dense gauges and grid layouts make quota checks fit smaller displays. See the [updated UI and setup guide](#inside-the-observatory).
 
 | Question | Where the answer comes from |
 | --- | --- |
