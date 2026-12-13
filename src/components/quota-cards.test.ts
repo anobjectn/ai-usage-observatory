@@ -263,3 +263,21 @@ test("a depleted short window is visible beside a healthy week, and a suspended 
   expect(render(null)).not.toContain('data-window="fiveHour"');
   expect(render(null)).toContain('data-window="weekly"');
 });
+
+test("expired quota details distinguish fractional last readings from empty and full", () => {
+  const collectedAt = "2026-07-10T12:00:00Z";
+  for (const [usedPercent, label] of [[99.9, "&lt;1%"], [0.1, "&gt;99%"], [100, "0%"], [0, "100%"]] as const) {
+    const quotas: DashboardData["quotas"] = {
+      available: true, collectedAt,
+      usage: { generatedAt: Date.parse(collectedAt), providers: [{
+        provider: "codex", source: "test", status: "stale",
+        snapshot: {
+          kind: "window", weekly: null,
+          fiveHour: { usedPercent, resetsAt: Date.parse("2026-07-10T13:00:00Z") },
+        },
+      }] },
+    };
+    const html = renderToStaticMarkup(createElement(QuotaDials, { quotas, timeZone: "UTC" }));
+    expect(html).toContain("Last reading · " + label + " left");
+  }
+});

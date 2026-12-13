@@ -23,7 +23,7 @@ import type {
 } from "../types";
 import { aggregateModels } from "../model-aggregation";
 import { type Metric, type ProjectSummary } from "./preferences";
-import { providerKey, compactDateParts, formatCompact, formatCompactDate, providerSeries, formatDuration, formatWarpCredits } from "./format";
+import { providerKey, compactDateParts, formatCompact, formatCompactDate, providerSeries, formatDuration, formatWarpCredits, remainingLabel } from "./format";
 
 const fiveHoursMs = 5 * 60 * 60 * 1_000;
 
@@ -801,7 +801,7 @@ function quotaBucket(
     detail:
       detail ??
       (hasValue
-        ? `${Math.max(0, Math.min(100, 100 - usedPercent)).toFixed(0)}% left`
+        ? `${remainingLabel(Math.max(0, Math.min(100, 100 - usedPercent)))} left`
         : suspended
           ? "temporarily suspended"
           : "not currently reported"),

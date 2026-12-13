@@ -530,7 +530,7 @@ function QuotaWindowDetail({ provider, bucket, timeZone, trackingSince }: {
   const since = count !== undefined && trackingSince ? ` since ${trackingSince}` : "";
   // Most providers repeat the dial's percentage. Keep additional detail such as Warp request totals.
   const detail = bucket.state === "expired" ? `Last reading · ${bucket.detail}` : left === null ? bucket.state :
-    bucket.detail === `${left.toFixed(0)}% left` ? `${remainingLabel(100 - left)} used` : bucket.detail;
+    bucket.detail === `${remainingLabel(left)} left` ? `${remainingLabel(100 - left)} used` : bucket.detail;
   return (
     <div className={`quota-bucket ${bucket.state}`}
       aria-label={`${provider} ${bucket.windowLabel}: ${left === null ? bucket.state : remaining + " left"}`}>
@@ -652,7 +652,7 @@ function GlanceBucket({
               left === null
                 ? ["Status", bucket.detail]
                 : ["Left", `${remainingLabel(left)} · ${remainingLabel(100 - left)} used`],
-              left !== null && bucket.detail !== `${left.toFixed(0)}% left` && ["Used", bucket.detail],
+              left !== null && bucket.detail !== `${remainingLabel(left)} left` && ["Used", bucket.detail],
               Boolean(bucket.scope) && ["Limits", bucket.scope!.replace(/^Limits: /, "")],
               bucket.state === "suspended"
                 ? ["Status", "Rate limit temporarily suspended"]
