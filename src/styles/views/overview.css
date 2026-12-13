@@ -1606,6 +1606,11 @@
   margin: var(--space-3) 0 0;
 }
 .quota-glance__provider {
+  /* Keep gauges aligned when a plan name or a status wraps onto a second line. */
+  display: grid;
+  grid-row: span 2;
+  grid-template-rows: subgrid;
+  row-gap: 0;
   min-width: 0;
   padding: var(--space-3) var(--space-4);
   border: 1px solid var(--color-border);
@@ -1615,6 +1620,7 @@
 }
 .quota-glance dt {
   display: flex;
+  align-self: start;
   align-items: center;
   flex-wrap: wrap;
   gap: var(--space-2);
@@ -1703,6 +1709,12 @@
 .quota-glance b {
   color: var(--color-text);
   font: var(--weight-semibold) var(--text-sm) var(--font-label);
+}
+.quota-glance .quota-card__plan {
+  --quota-color: var(--provider-color);
+  font: var(--weight-medium) var(--text-xs) var(--font-body);
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .quota-glance :is(.unavailable,.suspended,.stale,.expired) b {
   color: var(--color-text-subtle);

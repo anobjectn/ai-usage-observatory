@@ -195,6 +195,27 @@ test("action-required notices open above the quota buckets while wait notices st
   expect(waitCardHtml.indexOf('class="quota-buckets"')).toBeLessThan(waitCardHtml.indexOf('class="quota-notice wait"'));
 });
 
+test("the glance strip shows the current subscription tier only when reported", () => {
+  const quotas = antigravityQuotas({});
+  quotas.usage!.providers.push(
+    { provider: "anthropic", status: "ok", source: "fixture",
+      snapshot: { kind: "window", fiveHour: null, weekly: null, extra: { planType: "max_5x" } } },
+    { provider: "codex", status: "ok", source: "fixture",
+      snapshot: { kind: "window", fiveHour: null, weekly: null, extra: { planType: "prolite" } } },
+  );
+  const html = renderToStaticMarkup(createElement(QuotaDials, { quotas, timeZone: "UTC" }));
+  const glance = html.slice(html.indexOf('<dl class="quota-glance">'), html.indexOf("</dl>"));
+  const tiers = [...glance.matchAll(/class="quota-glance__provider (\w+)"><dt>(.*?)<\/dt>/g)]
+    .map(([, provider, header]) => [provider, header.match(/<b class="quota-card__plan"[^>]*>(.*?)<\/b>/)?.[1] ?? null]);
+  expect(tiers).toEqual([
+    ["anthropic", "Max 5x"],
+    ["codex", "Pro Lite"],
+    ["antigravity", "Google AI Pro"],
+    ["warp", null],
+  ]);
+  expect(renderGlance("ok", Date.now() + 3_600_000)).not.toContain("quota-card__plan");
+});
+
 test("the glance strip shows Antigravity's windows with readable short names", () => {
   const html = renderToStaticMarkup(createElement(QuotaDials, { quotas: antigravityQuotas({}), timeZone: "UTC" }));
   const glance = html.slice(html.indexOf('<dl class="quota-glance">'), html.indexOf("</dl>"));

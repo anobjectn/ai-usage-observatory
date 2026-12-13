@@ -667,6 +667,15 @@ function GlanceResets({ card }: { card: QuotaCard }) {
   );
 }
 
+function SubscriptionTier({ label }: { label: QuotaCard["planLabel"] }) {
+  if (!label) return null;
+  return (
+    <b className="quota-card__plan" title="Subscription tier reported by the provider">
+      {label}
+    </b>
+  );
+}
+
 export function QuotaDials({
   quotas,
   timeZone,
@@ -725,6 +734,7 @@ export function QuotaDials({
           <div className={`quota-glance__provider ${card.provider}`} key={card.provider}>
             <dt>
               {card.providerLabel}
+              <SubscriptionTier label={card.planLabel} />
               {primaryWindows(card).some((bucket) => bucket.state === "ok" && glanceLeft(bucket) === 0) && (
                 <small className="quota-glance__reached">Limit reached</small>
               )}
@@ -756,11 +766,7 @@ export function QuotaDials({
               <div className="quota-card__head">
                 <span>
                   {card.providerLabel}
-                  {card.planLabel && (
-                    <b className="quota-card__plan" title="Subscription tier reported by the provider">
-                      {card.planLabel}
-                    </b>
-                  )}
+                  <SubscriptionTier label={card.planLabel} />
                 </span>
                 <i>{stateLabel}</i>
               </div>

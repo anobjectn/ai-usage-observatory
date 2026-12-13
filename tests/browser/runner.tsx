@@ -1073,6 +1073,11 @@ await test("the Antigravity quota card reads at desktop and narrow widths, and i
       fixtureRoot.render(<QuotaDials quotas={antigravityQuotaFixture()} timeZone="UTC" />);
       const glance = () => doc.querySelector(".quota-glance__provider.antigravity");
       await waitFor(() => Boolean(glance()), `The Antigravity glance did not render at ${width}px`);
+      const tier = glance()!.querySelector<HTMLElement>("dt .quota-card__plan");
+      assert(tier?.textContent === "Google AI Pro" && tier.offsetWidth > 0,
+        `The subscription tier was missing before opening details at ${width}px`);
+      assert(tier.getBoundingClientRect().right <= glance()!.getBoundingClientRect().right + 1,
+        `The subscription tier overflowed the card at ${width}px`);
       const names = [...glance()!.querySelectorAll(".quota-glance__bucket > b")].map((node) => node.textContent);
       assert(names.join(",") === "5h,Weekly,Partner w,Partner 5h,Argon w", `Unexpected glance windows at ${width}px: ${names.join(",")}`);
       // The Gemini subscription is a peer of Anthropic's and OpenAI's: third, before Warp.
