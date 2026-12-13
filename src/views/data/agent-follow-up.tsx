@@ -38,7 +38,7 @@ export function AgentFollowUp({ topic, provider }: { topic: string; provider: Pr
       <details onToggle={event => { if (!event.currentTarget.open) setStatus(""); }}>
         <summary>Agent prompt</summary>
         <p>{prompt}</p>
-        <button type="button" className="text-link" onClick={copy}><Copy aria-hidden="true" />Copy prompt</button>
+        <button type="button" className="secondary-button" onClick={copy}><Copy aria-hidden="true" />Copy prompt</button>
         <span role="status">{status}</span>
         <small>Only the prompt is copied. Choose what to share with your agent.</small>
       </details>

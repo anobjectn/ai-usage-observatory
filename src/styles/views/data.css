@@ -1743,6 +1743,13 @@
 .agent-follow-up a:hover, .agent-follow-up summary:hover {
   text-decoration: underline;
 }
+.agent-follow-up button {
+  display: inline-flex;
+  height: auto;
+  padding: var(--space-1) var(--space-2);
+  color: var(--color-text);
+  font-size: inherit;
+}
 .agent-follow-up svg {
   width: 1em;
   height: 1em;
