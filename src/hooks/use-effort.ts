@@ -75,7 +75,15 @@ function useConditional<T>(url: string | null) {
   // A disabled or unmounted hook must not commit a response that is still in flight.
   useEffect(() => () => { inFlight.current?.abort(); inFlight.current = null; }, [url]);
 
-  return { data, error, load };
+  // A successful settings mutation supersedes a poll, even if the next GET fails.
+  const accept = useCallback((body: T) => {
+    inFlight.current?.abort();
+    inFlight.current = null;
+    etag.current = null;
+    setData(body);
+    setError(null);
+  }, []);
+  return { data, error, load, accept };
 }
 
 const STATUS_POLL_MS = 5_000;

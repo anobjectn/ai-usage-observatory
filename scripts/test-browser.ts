@@ -69,7 +69,11 @@ function quotaFixture(sessionId: string) {
   const startAt = endAt - 600_000;
   return calculateSessionQuotaContext({
     sessionId, provider: "anthropic", basis: "bracketed_account_delta",
-    episodes: [{ startAt, endAt }], otherSessions: [], earliestObservationAt: startAt, sourceState: "connected",
+    episodes: [{ startAt, endAt }], earliestObservationAt: startAt, sourceState: "connected",
+    otherSessions: [
+      { sessionId: "overlap-a", provider: "anthropic", episodes: [{ startAt, endAt: startAt + 60_000 }] },
+      { sessionId: "overlap-b", provider: "anthropic", episodes: [{ startAt: endAt - 60_000, endAt }] },
+    ],
     points: [startAt, endAt].map((observedAt, i) => ({
       id: "fiveHour", kind: "window", cycleId: "reset:fixture", unit: "percentage_points",
       observedAt, usedPercent: 10 + 2 * i, usedUnits: null, limitUnits: null,

@@ -119,7 +119,7 @@ export function useReasoningEffort({
     setBusy("toggle");
     setActionError(null);
     try {
-      await setEffortIndexing(!status.enabled);
+      statusRequest.accept(await setEffortIndexing(!status.enabled));
       await reload();
     } catch (error) {
       setActionError(error instanceof Error ? error.message : String(error));
@@ -132,7 +132,7 @@ export function useReasoningEffort({
     setBusy("delete");
     setActionError(null);
     try {
-      await deleteEffortDerivedObservations();
+      statusRequest.accept(await deleteEffortDerivedObservations());
       await reload();
     } catch (error) {
       setActionError(error instanceof Error ? error.message : String(error));

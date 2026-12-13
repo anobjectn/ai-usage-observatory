@@ -846,7 +846,7 @@ export function buildEffortEvidence(snapshot: DashboardData, scope: EffortScope)
       mask.toString(16),
     ];
   });
-  return { digest: { version: 2 as const, families, efforts, combos, rows }, events, effortAvailable: analysisAvailable(status) };
+  return { digest: { version: 2 as const, families, efforts, combos, rows }, events, effortAvailable: analysisAvailable(status), indexKey: `${status.indexVersion}-${status.phase}` };
 }
 
 export function buildSessionEffortSummary(snapshot: DashboardData, sessionId: string): EffortSummary | null {

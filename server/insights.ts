@@ -482,7 +482,7 @@ export function buildInsights(data: DashboardData, scope: AnalysisScope) {
   const findings = buildFindings(sessions);
   const shown = scope.finding === "all" ? findings : findings.filter((finding) => finding.ruleId === scope.finding);
   const flaggedSessions = new Set(findings.map((finding) => finding.sessionId));
-  const { digest, events, effortAvailable } = buildEffortEvidence(data, {
+  const { digest, events, effortAvailable, indexKey } = buildEffortEvidence(data, {
     basis: "sessions",
     rangeDays: scope.rangeDays,
     fromDate: scope.fromDate,
@@ -561,6 +561,7 @@ export function buildInsights(data: DashboardData, scope: AnalysisScope) {
       sessionsShown: sessions.length,
       outlierCount: outliers.length,
       effortAvailable,
+      indexKey,
       effortLevels,
       effortCombos,
     },

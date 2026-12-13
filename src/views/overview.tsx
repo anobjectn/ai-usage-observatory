@@ -132,6 +132,7 @@ export function Overview({
       pathTag,
       showCache,
       collectedAt: data.collectedAt,
+      rateCard: data.rateCard, unpricedModels: data.unpricedModels,
       quotasCollectedAt: data.quotas.collectedAt,
       quotaRevision: data.quotaRevision,
     },

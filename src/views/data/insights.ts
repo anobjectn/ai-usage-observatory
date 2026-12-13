@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useReducer, useState } from "react";
-import { useEffortRefreshOnIndexChange } from "../../hooks/use-effort";
-import type { PatternReport } from "../../types";
+import type { DashboardData, PatternReport } from "../../types";
 import type { DateRange } from "../../time-range";
 
 export type Provider = "anthropic" | "codex" | "antigravity";
@@ -55,6 +54,7 @@ export type Insights = {
   facets: {
     modelFamilies: string[]; sessionsInScope: number; sessionsShown: number; outlierCount: number;
     effortAvailable: boolean;
+    indexKey: string;
     effortLevels: string[];
     /** Observed family × effort pairs only; never a synthetic cross-product. */
     effortCombos: Array<{ family: string; effort: string; kind: "interactive" | "automated" | "synthetic" | "unknown" }>;
@@ -88,13 +88,18 @@ export const shortDate = (value: string | null) =>
 export { sessionHref } from "../../app/preferences";
 
 export function useInsights(
-  scope: { days: string; dateRange: DateRange | null; providers: string[]; modelFamilies: string[]; pathTag: string; showCache: boolean; collectedAt: string; quotasCollectedAt?: string; quotaRevision?: number; indexKey?: string },
+  scope: Pick<DashboardData, "rateCard" | "unpricedModels"> & { days: string; dateRange: DateRange | null; providers: string[]; modelFamilies: string[]; pathTag: string; showCache: boolean; collectedAt: string; quotasCollectedAt?: string; quotaRevision?: number; indexKey?: string },
   facets: DataFacets,
 ) {
-  const [result, setResult] = useState<{ key: string; facets: DataFacets; insights: Insights | null; error: string | null }>();
-  // The first status establishes a baseline. Only subsequent changes require another request.
+  const [result, setResult] = useState<{ key: string; requestedIndex?: string; facets: DataFacets; insights: Insights | null; error: string | null }>();
+  // Either request can finish first. Compare the status with the actual index used by
+  // insights. A newer response can also outrun a poll, so revalidate at most once per mismatch.
   const [revision, refresh] = useReducer((n: number) => n + 1, 0);
-  useEffortRefreshOnIndexChange(scope.indexKey, [refresh]);
+  const staleIndex = Boolean(scope.indexKey && result?.insights &&
+    scope.indexKey !== result.insights.facets.indexKey && scope.indexKey !== result.requestedIndex);
+  useEffect(() => {
+    if (staleIndex) refresh();
+  }, [staleIndex, scope.indexKey]);
   const providerKey = scope.providers.join(",");
   const familyKey = scope.modelFamilies.join(",");
   const { query, key } = useMemo(() => {
@@ -111,14 +116,13 @@ export function useInsights(
       params.set("from", scope.dateRange.from);
       params.set("to", scope.dateRange.to);
     }
-    // Changing the session list page, rule, allowance policy or index version does
-    // not select different sessions. Keep the current comparison mounted during refresh.
-    const key = params.toString();
+    // Paging, rule and allowance changes leave the comparison mounted.
+    const key = JSON.stringify([params.toString(), scope.collectedAt, scope.rateCard, scope.unpricedModels]);
     params.set("finding", facets.finding);
     params.set("findingPage", String(facets.findingPage));
     params.set("policy", facets.policy);
     return { query: params.toString(), key };
-  }, [scope.days, scope.dateRange, providerKey, familyKey, scope.pathTag, scope.showCache, facets.outliers, facets.finding, facets.effort, facets.findingPage, facets.policy]);
+  }, [scope.collectedAt, scope.rateCard, scope.unpricedModels, scope.days, scope.dateRange, providerKey, familyKey, scope.pathTag, scope.showCache, facets.outliers, facets.finding, facets.effort, facets.findingPage, facets.policy]);
 
   useEffect(() => {
     let active = true;
@@ -127,14 +131,14 @@ export function useInsights(
         if (!response.ok) throw new Error("Insights are unavailable");
         return (await response.json()) as Insights;
       })
-      .then(insights => { if (active) setResult({ key, facets, insights, error: null }); })
+      .then(insights => { if (active) setResult({ key, requestedIndex: scope.indexKey, facets, insights, error: null }); })
       .catch(reason => {
         if (active) setResult({ key, facets, insights: null, error: reason instanceof Error ? reason.message : "Insights are unavailable" });
       });
     return () => { active = false; };
   }, [key, query, revision, scope.collectedAt, scope.quotasCollectedAt, scope.quotaRevision]);
 
-  const changingScope = result?.key !== key;
+  const changingScope = staleIndex || result?.key !== key;
   // One request serves both panels. Only mark the controls whose selection changed.
   const previous = result?.facets;
   return {

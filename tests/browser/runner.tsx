@@ -2222,7 +2222,10 @@ await test("efficiency signal opens a focused comparison and preserves filters",
     const panel = document.querySelector(".top-finding-panel")!;
     assert(panel.textContent?.includes("4 of 10 sessions used at least 50,000 input tokens"), "Wrong checkpoint count");
     assert(panel.textContent?.includes("assistant usage events each,"), "Missing space after the event unit on Overview");
-    const target = panel.querySelector("a")!.hash;
+    const compare = panel.querySelector("a")!;
+    compare.focus();
+    assert(document.activeElement === compare && compare.tabIndex === 0, "Compare sessions is not keyboard reachable");
+    const target = compare.hash;
     assert(/^#pattern-[a-f0-9]{16}$/.test(target), "Invalid comparison id");
     assert(overviewRequests === 1, "Initial status caused a duplicate insights request");
     failStatus = true;
@@ -2242,6 +2245,8 @@ await test("efficiency signal opens a focused comparison and preserves filters",
     assert(link.search.includes("range=7") && link.search.includes("cache=0"), "Session link dropped global filters");
     assert(document.querySelectorAll(".pattern-examples .session-verdict").length === 2, "Missing verdict controls");
     const comparison = document.querySelector<HTMLElement>(target)!;
+    assert(comparison.querySelector(".overline")?.textContent === panel.querySelector(".panel-heading p")?.textContent, "Date or group changed on navigation");
+    assert(document.querySelector(".measure-grid")?.textContent?.includes("includes cache reads even when hidden"), "Missing cache composition scope");
     assert(comparison.textContent?.includes("assistant usage events each,"), "Missing space after the event unit in Data");
     comparison.style.width = "310px";
     assert(comparison.scrollWidth <= comparison.clientWidth + 1, "Comparison overflowed at narrow width");
@@ -2263,6 +2268,7 @@ await test("efficiency signal opens a focused comparison and preserves filters",
     click(".pattern-examples summary");
     await waitFor(() => quotaRequests > before, "Quota panel did not request account context");
     await waitFor(() => document.querySelector(".pattern-examples")?.textContent?.includes("observed account change") === true, "Missing measured quota");
+    assert(document.querySelector(".pattern-examples")?.textContent?.includes("2 other local Claude sessions overlapped (up to 1 at once)"), "Distinct overlap was confused with concurrency");
     click(".pattern-examples > div:nth-child(2) summary");
     await waitFor(() => document.querySelector(".pattern-examples")?.textContent?.includes("No reliable movement") === true, "Missing quota fallback");
     const open = document.querySelector(".pattern-examples details[open]");
@@ -2311,6 +2317,20 @@ await test("efficiency signal opens a focused comparison and preserves filters",
     assert(document.activeElement === selector(), "Comparison took focus away from the effort control");
     await openExampleAndReturn();
     assert(selector().value === "value:high", "Back reset the effort filter");
+    const policy = document.querySelector(".allowance-policy .active")?.textContent;
+    click('aside nav button[aria-label="Overview"]');
+    await waitFor(() => Boolean(document.querySelector(".top-finding-panel a")), "Overview inherited the effort filter");
+    click('aside nav button[aria-label="Data"]');
+    await waitFor(() => selector()?.value === "value:high", "Normal Data navigation reset the effort filter");
+    click('aside nav button[aria-label="Overview"]');
+    await waitFor(() => Boolean(document.querySelector(".top-finding-panel a")), "Missing comparison on return");
+    click(".top-finding-panel a");
+    await waitFor(() => document.activeElement?.matches(target) === true, "Reopening did not focus the comparison");
+    assert(selector().value === "all" && document.querySelector(".finding-pagination small")?.textContent?.includes("page 1"), "Compare did not reset review filters");
+    assert(document.querySelector(".allowance-policy .active")?.textContent === policy, "Compare reset the allowance policy");
+    selector().value = "value:high";
+    selector().dispatchEvent(new Event("change", { bubbles: true }));
+    await waitFor(() => Boolean(document.querySelector(".patterns")?.textContent?.includes("current session type")), "Effort selection lost");
     failStatus = false;
     const indexToggle = ".effort-index-actions button:first-child";
     click(indexToggle);
@@ -2325,6 +2345,25 @@ await test("efficiency signal opens a focused comparison and preserves filters",
     await waitFor(() => Boolean(document.querySelector("#patterns button")) && selector().disabled, "Could not disable indexing again");
     click("#patterns button");
     await waitFor(() => selector().value === "all" && Boolean(document.querySelector(".pattern")), "Clearing effort did not restore comparisons");
+    click(indexToggle);
+    await waitFor(() => Boolean(document.querySelector(".pattern")?.textContent?.includes("Try a checkpoint")), "Activity did not return");
+    // Even with a stale status poll and delayed insights, delete must remove activity immediately.
+    failStatus = true;
+    holdFilter = new Promise(resolve => { releaseFilter = resolve; });
+    const confirm = window.confirm;
+    try {
+      window.confirm = () => true;
+      click(".effort-index-actions .danger");
+      await waitFor(() => Boolean(document.querySelector('.data-facets[aria-busy="true"]')), "Delete did not invalidate insights");
+      assert(!document.querySelector(".pattern"), "Stale checkpoint remained after deletion");
+    } finally {
+      window.confirm = confirm;
+      releaseFilter();
+      holdFilter = undefined;
+    }
+    await waitFor(() => selector().disabled && Boolean(document.querySelector(".pattern")), "Delete lost neutral comparison");
+    assert(!document.querySelector(".pattern")?.textContent?.includes("Try a checkpoint"), "Deleted events survived");
+    failStatus = false;
     history.replaceState({}, "", "?view=sources&range=3" + target);
     window.dispatchEvent(new PopStateEvent("popstate"));
     await waitFor(() => Boolean(document.querySelector(".patterns [role=status]")), "Stale pattern did not fall back");

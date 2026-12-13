@@ -150,6 +150,30 @@ test("a malformed percent-encoded session id is a 400", async () => {
   expect((await request("/api/sessions/%/detail")).status).toBe(400);
 });
 
+test("rate changes, withheld prices and index deletion invalidate conditional reads", async () => {
+  db.run("SAVEPOINT pricing_revision");
+  try {
+    const tags = async () => Promise.all(["/api/dashboard", "/api/insights"].map(async path =>
+      (await request(path)).headers.get("etag")!));
+    const original = await tags();
+    snapshot.rateCard.models.fixture = { input: 1, cacheRead: 1, output: 1, cacheWrite5m: 1, cacheWrite1h: null };
+    const priced = await tags();
+    snapshot.unpricedModels.push("fixture");
+    const withheld = await tags();
+    for (const i of [0, 1]) {
+      expect(priced[i]).not.toBe(original[i]);
+      expect(withheld[i]).not.toBe(priced[i]);
+    }
+    const check = (tag: string) => request("/api/insights", "GET", undefined, { "if-none-match": tag });
+    expect((await check(withheld[1])).status).toBe(304);
+    await request("/api/effort/derived", "DELETE");
+    expect((await check(withheld[1])).status).toBe(200);
+  } finally {
+    db.run("ROLLBACK TO pricing_revision");
+    db.run("RELEASE pricing_revision");
+  }
+});
+
 test("the insights ETag changes when pending activity changes the phase at the same index version", async () => {
   const catalog = getEffortCatalog();
   db.run("SAVEPOINT insights_phase");

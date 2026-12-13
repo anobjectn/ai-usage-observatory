@@ -57,6 +57,7 @@ export function UsageIntelligence({
   });
   const { insights, error, changingScope, updatingPolicy, updatingFindings } = useInsights(
     { days, dateRange, providers, modelFamilies, pathTag, showCache, collectedAt: data.collectedAt,
+      rateCard: data.rateCard, unpricedModels: data.unpricedModels,
       quotasCollectedAt: data.quotas.collectedAt, quotaRevision: data.quotaRevision,
       indexKey: effort.status ? `${effort.status.indexVersion}-${effort.status.phase}` : undefined },
     facets,
