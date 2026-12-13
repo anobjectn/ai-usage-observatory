@@ -135,7 +135,7 @@ export const headroomLineKeys: HeadroomLineKey[] = [
   "fiveHourHeadroomAntigravity",
 ];
 
-/** The separate headroom panel starts with both windows for the leading agent. */
+/** Both headroom windows start enabled for all agents. */
 export const defaultHeadroomLines: HeadroomLineKey[] = [...headroomLineKeys];
 
 /** The lines a saved choice from before Antigravity's lines existed could have named. A key

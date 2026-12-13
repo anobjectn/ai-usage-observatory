@@ -762,10 +762,9 @@ export function TooltipModelTail({
 }
 
 
-/** One project row inside the activity tooltip: its totals, then a provider and
- * model breakdown under it. Provider pies measure against the whole point's total, the same
- * denominator as the provider pies above them, so slices compare across the tooltip. */
-function TooltipProjectEntry({ project, pointTotal }: { project: TooltipProject; pointTotal: number }) {
+/** Project rows measure provider shares against all tokens attributed to projects.
+ * The separate provider table uses the total across providers. */
+function TooltipProjectEntry({ project, projectTotal }: { project: TooltipProject; projectTotal: number }) {
   return (
     <li>
       <div className="tooltip-project-row">
@@ -783,7 +782,7 @@ function TooltipProjectEntry({ project, pointTotal }: { project: TooltipProject;
             <section key={providerActivity.provider}>
               <div className="tooltip-project-provider">
                 <PieGlyph
-                  share={pointTotal > 0 ? providerActivity.tokens / pointTotal : 0}
+                  share={projectTotal > 0 ? providerActivity.tokens / projectTotal : 0}
                   color={provider.color}
                 />
                 <span>{provider.label}</span>
@@ -919,7 +918,7 @@ function ActivityDayCard({ row, seriesKeys }: {
           </div>
           <ol className="tooltip-project-list">
             {visibleProjects.map((project) => (
-              <TooltipProjectEntry key={project.projectId} project={project} pointTotal={projectTotal} />
+              <TooltipProjectEntry key={project.projectId} project={project} projectTotal={projectTotal} />
             ))}
           </ol>
           {projects.length > visibleProjects.length && (
@@ -942,7 +941,7 @@ function ActivityDayCard({ row, seriesKeys }: {
                   <TooltipProjectEntry
                     key={project.projectId}
                     project={project}
-                    pointTotal={projectTotal}
+                    projectTotal={projectTotal}
                   />
                 ))}
               </ol>
