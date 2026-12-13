@@ -331,7 +331,8 @@ sessions before existing metrics are computed.
 `efficiency.recurring` contains coverage, a candidate count and up to six comparisons.
 Group whole sessions by normalized working directory, provider and one interactive model
 family after the global, session type and effort filters. Normalize drive and UNC paths using
-Windows separators and preserve literal backslashes in POSIX names. Keep same-name
+Windows separators and preserve literal backslashes in POSIX names. A leading `//` or `\\`
+followed by a name denotes UNC. A mixed prefix such as `/\` stays a POSIX name. Keep same-name
 directories separate. Exclude every directory
 with the same Projects key from cost peers. Links use an opaque group hash. Where two cards
 would have the same heading, a short prefix of that hash distinguishes their folders.

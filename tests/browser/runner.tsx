@@ -2240,6 +2240,16 @@ await test("disabled insights clear open quota details before the status poll", 
     await waitFor(measured, "No quota evidence before disabling");
     await waitFor(() => Boolean(document.querySelector(".provider-effort-pie") && document.querySelector(".effort-board tbody tr")),
       "Missing effort evidence before disabling");
+    click(".pattern .agent-follow-up summary");
+    const clipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    try {
+      Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async () => {} } });
+      click(".pattern .agent-follow-up button");
+      await waitFor(() => document.querySelector(".pattern")?.textContent?.includes("Prompt copied.") === true, "Missing copy confirmation");
+    } finally {
+      if (clipboard) Object.defineProperty(navigator, "clipboard", clipboard);
+      else Reflect.deleteProperty(navigator, "clipboard");
+    }
     holdStatus = true;
     // Simulate another tab disabling indexing while this tab still has the old status.
     const response = await originalFetch("/api/effort/settings", {
@@ -2252,6 +2262,10 @@ await test("disabled insights clear open quota details before the status poll", 
       document.querySelector(".profile-grid")?.getAttribute("aria-busy") === "false", "No neutral comparison after disabling");
     assert(!measured() && !document.querySelector(".pattern-examples details[open]"), "Old quota evidence survived");
     assert(!document.querySelector(".provider-effort-pie, .effort-board tbody tr"), "Old effort evidence survived");
+    assert(document.querySelector(".provider-effort")?.textContent?.includes("Enable transcript-derived effort indexing"), "Wrong disabled state");
+    assert(!document.querySelector(".pattern")?.textContent?.includes("Prompt copied."), "Copy feedback survived a topic change");
+    assert(document.querySelector(".pattern .agent-follow-up a")?.getAttribute("href")?.endsWith("#write-a-specific-prompt"), "Old checkpoint guide survived");
+    assert(document.querySelector("#effort-analysis")?.getAttribute("tabindex") === "-1", "Disabled effort target cannot take focus");
   } finally {
     appRoot.unmount();
     history.replaceState({}, "", previousUrl);
@@ -2331,7 +2345,7 @@ await test("efficiency signal opens a focused comparison and preserves filters",
     assert(document.querySelector(".measure-grid")?.textContent?.includes("includes cache reads even when hidden"), "Missing cache composition scope");
     assert(comparison.textContent?.includes("assistant usage events each,"), "Missing space after the event unit in Data");
     const guide = comparison.querySelector<HTMLAnchorElement>(".agent-follow-up a")!;
-    assert(guide.href === "https://code.claude.com/docs/en/best-practices" && guide.referrerPolicy === "no-referrer", "Missing private practice link");
+    assert(guide.href === "https://code.claude.com/docs/en/best-practices#review-against-your-spec" && guide.referrerPolicy === "no-referrer", "Missing private practice link");
     click(".pattern .agent-follow-up summary");
     const clipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
     let copied = "";
@@ -2480,6 +2494,7 @@ await test("efficiency signal opens a focused comparison and preserves filters",
       click(".effort-index-actions .danger");
       await waitFor(() => Boolean(document.querySelector('.data-facets[aria-busy="true"]')), "Delete did not invalidate insights");
       assert(!document.querySelector(".pattern"), "Stale checkpoint remained after deletion");
+      assert(selector().disabled && selector().options.length === 1, "Stale effort options remained after deletion");
     } finally {
       window.confirm = confirm;
       releaseFilter();

@@ -139,11 +139,12 @@ export function UsageIntelligence({
         updating={updatingPolicy}
         profiles={insights.profiles}
         modelEffort={disabled ? null : modelEffort.data}
-        effortStatus={effort.status}
+        effortStatus={disabled && effort.status ? { ...effort.status, enabled: false } : effort.status}
         policy={facets.policy}
         onPolicyChange={(policy) => onFacets({ policy })}
       />
       <FacetBar
+        effortDisabled={disabled}
         changingScope={changingScope}
         facets={facets}
         onChange={onFacets}
@@ -174,7 +175,7 @@ export function UsageIntelligence({
             onChange={onFacets}
             onOpenSession={onOpenSession}
             effortBySession={disabled ? new Map() : effort.decoded}
-            aside={disabled ? <p className="effort-empty" id="effort-analysis">Effort indexing is off.</p> :
+            aside={disabled ? <p className="effort-empty" id="effort-analysis" tabIndex={-1}>Effort indexing is off.</p> :
               <ReasoningEffortAnalysis effort={effort} projects={projectOptions} />}
           />
           <section className="measure-grid">

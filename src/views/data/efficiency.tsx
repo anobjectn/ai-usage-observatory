@@ -129,7 +129,7 @@ export function EfficiencyFindings({
                         </div>
                       ))}
                     </dl>
-                    <AgentFollowUp topic={finding.ruleId} provider={group.provider} />
+                    <AgentFollowUp topic={finding.ruleId} provider={group.provider} model={group.model} />
                   </li>
                 ))}
               </ol>

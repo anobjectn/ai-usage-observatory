@@ -6,7 +6,7 @@ import { compactTokens, percent, providerLabel } from "./insights";
 export function patternTitle({ input, sessions, cost }: EfficiencyPattern) {
   return input
     ? `${input.matches} of ${sessions} sessions used at least ${input.cutoff.toLocaleString("en-US")} input tokens`
-    : cost ? `Input share of estimated cost was ${((cost.median - cost.baseline) * 100).toFixed(1)} percentage points higher`
+    : cost ? `Input share of estimated cost was ${((cost.median - cost.baseline) * 100).toFixed(1)} percentage points higher than in other projects`
     : "Input share of estimated cost";
 }
 

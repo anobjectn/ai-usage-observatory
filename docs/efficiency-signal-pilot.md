@@ -36,7 +36,7 @@ A future “Trying this” action could store an opaque group key, experiment ve
 
 Open **Data → Recurring patterns**. Compare the goals and the results of the two sessions. **Open session** shows the selected record. If the transcript is unavailable, the session summary still shows recorded token counts. **Retry** reads the local record again.
 
-**Agent prompt** shows a suggested question or instruction. **Copy prompt** copies only that text. The user decides which details to provide to an agent. The app sends no session data to an agent. Practice links open provider documentation without a referrer. A cost share describes the mix of tokens at pay-as-you-go rates. It cannot establish savings.
+**Agent prompt** shows a suggested question or instruction. **Copy prompt** copies only that text. The user decides which details to provide to an agent. The app sends no session data to an agent. Each link opens the provider’s guide for that observation without a referrer. A card with both input and cost evidence includes both guides. Antigravity uses Gemini API pricing and caching guides only for a known Gemini model. Other Antigravity models link to the agent’s token accounting reference. A cost share describes the mix of tokens at pay-as-you-go rates. It cannot establish savings.
 
 ## Reproduction
 
@@ -46,7 +46,7 @@ These checks use Bun 1.4.3 on macOS and a standalone Chromium headless shell. Th
 bun install --frozen-lockfile
 export HOME="$(mktemp -d "$PWD/node_modules/test-home.XXXXXX")"
 bun run typecheck
-bun test server/insights.test.ts server/efficiency-patterns.test.ts server/efficiency-replay.test.ts server/effort-api.test.ts server/app.test.ts server/session-quota-context.test.ts server/quota-comparisons.test.ts src/token-types.test.ts src/effort-ui.test.ts src/App.test.ts
+bun test server/insights.test.ts server/efficiency-patterns.test.ts server/efficiency-replay.test.ts server/effort-api.test.ts server/app.test.ts server/session-quota-context.test.ts server/quota-comparisons.test.ts src/token-types.test.ts src/effort-ui.test.ts src/App.test.ts src/agent-follow-up.test.ts
 bun test server/efficiency-replay.test.ts
 bun test
 USAGE_OBSERVATORY_E2E=1 bun test server/update/launcher.e2e.test.ts

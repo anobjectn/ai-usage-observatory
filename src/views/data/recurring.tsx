@@ -104,8 +104,9 @@ function Coverage({ report }: { report: PatternReport }) {
         Its median input per event must be the same or lower.</p>
       <p>Claude events are assistant responses with usage data. Antigravity counts model calls, including background work.
         We exclude Codex turn contexts. Counts cannot identify messages, retries or elapsed time.</p>
-      <p><strong>Cost.</strong> We need at least nine sessions. Input must account for at most 25% of tokens
-        and at least half of estimated cost. This must hold overall and in at least half the sessions across two dates.
+      <p><strong>Cost.</strong> We need at least nine sessions. Across the group, input must account for at most 25% of tokens
+        and at least half of estimated cost. Input must also account for half the cost or more in at least half the sessions.
+        These sessions must span at least two dates.
         The median input share of cost must exceed the peer median by at least ten percentage points.
         We check again without the session with the highest input cost. Cost examples are nearest each median share.</p>
     </details>
@@ -147,7 +148,8 @@ export function RecurringPatterns({ report, data, onOpenSession, onRated, onWide
             <h3>{patternTitle(pattern)}</h3>
             <PatternExplanation pattern={pattern} />
             <CostExplanation pattern={pattern} />
-            <AgentFollowUp provider={pattern.provider} topic={pattern.input?.checkpoint ? "checkpoint" : pattern.input ? "input" : "cost"} />
+            <AgentFollowUp provider={pattern.provider} model={pattern.family} includeCost={Boolean(pattern.cost)}
+              topic={pattern.input?.checkpoint ? "checkpoint" : pattern.input ? "input" : "cost"} />
             {/* Drop settled and pending quota readings even when insights outruns the index poll. */}
             {examples && <Examples key={indexKey} kind={pattern.input ? "input" : "cost"} examples={examples} provider={pattern.provider} sessions={sessions} collectedAt={data.collectedAt}
               onOpenSession={onOpenSession} onRated={onRated} />}
