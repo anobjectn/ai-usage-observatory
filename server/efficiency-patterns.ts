@@ -1,0 +1,207 @@
+import { createHash } from "node:crypto";
+import { comboKind } from "../src/combo";
+import { familyOf } from "../src/model-family";
+import { projectGroup } from "../src/project-grouping";
+import { summarizeTokenTypes } from "../src/token-types";
+import type { DashboardData, Session } from "../src/types";
+
+type Source = Session & {
+  provider: "anthropic" | "codex" | "antigravity";
+  family: string;
+  raw: number;
+  day: string | null;
+};
+
+type Row = {
+  session: Source;
+  day: string;
+  input: number;
+  events: number | null;
+  projectKey: string;
+  price: ReturnType<typeof priceOf>;
+};
+
+const sum = (rows: Row[], value: (row: Row) => number) => rows.reduce((total, row) => total + value(row), 0);
+const days = (rows: Row[]) => new Set(rows.map(row => row.day)).size;
+const enough = (rows: Row[]) => rows.length >= 8 && days(rows) >= 2;
+
+function median(rows: Row[], value: (row: Row) => number) {
+  const sorted = rows.map(value).sort((a, b) => a - b);
+  const middle = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
+}
+
+function recent(a: Row, b: Row) {
+  return b.day.localeCompare(a.day) ||
+    (Date.parse(b.session.metadata?.lastActivity ?? "") || 0) - (Date.parse(a.session.metadata?.lastActivity ?? "") || 0) ||
+    a.session.sessionId.localeCompare(b.session.sessionId);
+}
+
+function example(rows: Row[]) {
+  const center = median(rows, row => row.input);
+  const [row] = rows.toSorted((a, b) => Math.abs(a.input - center) - Math.abs(b.input - center) || recent(a, b));
+  return { id: row.session.sessionId, day: row.day, input: row.input, output: row.session.outputTokens, events: row.events };
+}
+
+function highInput(rows: Row[]) {
+  if (!enough(rows)) return null;
+  const baseline = median(rows, row => row.input);
+  if (baseline <= 0) return null;
+  const cutoff = Math.max(50_000, 2 * baseline);
+  const high = rows.filter(row => row.input >= cutoff);
+  if (high.length < 3 || days(high) < 2) return null;
+  return { baseline, cutoff, high };
+}
+
+function activity(rows: Row[]) {
+  return {
+    events: median(rows, row => row.events!),
+    perEvent: median(rows, row => row.input / row.events!),
+  };
+}
+
+function inputEvidence(rows: Row[]) {
+  const signal = highInput(rows);
+  if (!signal) return null;
+  const { baseline, cutoff, high } = signal;
+  const rest = rows.filter(row => row.input < cutoff);
+  const workflow = rest.length >= 3 && rows.every(row => row.events !== null)
+    ? { high: activity(high), rest: activity(rest) } : null;
+  const stable = highInput(rows.toSorted((a, b) => b.input - a.input || recent(a, b)).slice(1)) !== null;
+  const checkpoint = stable && workflow !== null && workflow.high.events >= 2 * workflow.rest.events
+    && workflow.high.perEvent <= workflow.rest.perEvent;
+  return {
+    baseline, cutoff, matches: high.length, dates: days(high), latest: high.toSorted(recent)[0].day,
+    median: median(high, row => row.input), examples: [example(high), example(rest)], workflow, checkpoint,
+  };
+}
+
+type Prices = Pick<DashboardData, "rateCard" | "unpricedModels">;
+
+function priceOf(session: Source, prices: Prices) {
+  const summary = summarizeTokenTypes(
+    session.modelBreakdowns.map(breakdown => ({ agent: session.agent, breakdown })),
+    prices.rateCard, prices.unpricedModels,
+  );
+  const total = summary.totalCost;
+  if (!total || !Number.isFinite(total) || total <= 0 || !Number.isFinite(session.totalCost) || session.totalCost <= 0 ||
+      Math.abs(total - session.totalCost) > Math.max(0.0005, session.totalCost * 0.005)) return null;
+  const parts = Object.fromEntries(summary.rows.map(row => [row.type, row]));
+  if (parts.input.tokens !== session.inputTokens || parts.cacheWrite.tokens !== session.cacheCreationTokens ||
+      parts.cacheRead.tokens !== session.cacheReadTokens || parts.output.tokens !== session.outputTokens) return null;
+  const direct = parts.input.cost!;
+  const writes = parts.cacheWrite.cost!;
+  return { direct, writes, total, share: (direct + writes) / total };
+}
+
+function costMix(rows: Row[]) {
+  if (!enough(rows) || rows.some(row => !row.price)) return null;
+  const matches = rows.filter(row => row.price!.share >= 0.5);
+  if (matches.length * 2 < rows.length || days(matches) < 2) return null;
+  const direct = sum(rows, row => row.price!.direct);
+  const writes = sum(rows, row => row.price!.writes);
+  const total = sum(rows, row => row.price!.total);
+  if ((direct + writes) / total < 0.5 || sum(rows, row => row.input) > sum(rows, row => row.session.raw) / 4) return null;
+  return { direct, writes, median: median(rows, row => row.price!.share) };
+}
+
+function costEvidence(rows: Row[], family: Row[]) {
+  const mix = costMix(rows);
+  if (!mix) return null;
+  // Exclude every checkout with this Projects label from the baseline, including dated runs.
+  const peers = family.filter(row => row.projectKey !== rows[0].projectKey);
+  if (!enough(peers) || peers.some(row => !row.price)) return null;
+  const baseline = median(peers, row => row.price!.share);
+  if (mix.median < baseline + 0.1) return null;
+  const amount = (row: Row) => row.price!.direct + row.price!.writes;
+  const trimmed = costMix(rows.toSorted((a, b) => amount(b) - amount(a) || recent(a, b)).slice(1));
+  if (!trimmed || trimmed.median < baseline + 0.1) return null;
+  return { ...mix, baseline, peers: peers.length };
+}
+
+const tally = () => ({ sessions: 0, tokens: 0, recordedCost: 0 });
+function count(target: ReturnType<typeof tally>, session: Source) {
+  target.sessions++;
+  target.tokens += session.raw;
+  target.recordedCost += session.totalCost;
+}
+
+/** Independent of the paginated session rules. Keep directories and per-session prices local. */
+export function efficiencyPatterns(sessions: Source[], prices: Prices, events: ReadonlyMap<string, number>) {
+  const coverage = {
+    missing: tally(), mixed: tally(), nonInteractive: tally(), small: tally(),
+    eligible: tally(), reconciled: tally(), groups: 0, pricedGroups: 0,
+  };
+  const groups = new Map<string, Row[]>();
+  const families = new Map<string, Row[]>();
+  const seen = new Set<string>();
+  for (const session of sessions) {
+    if (seen.has(session.sessionId)) continue;
+    seen.add(session.sessionId);
+    const directory = session.cwd?.replace(/\/+$/, "");
+    const models = session.modelBreakdowns.filter(m => m.inputTokens + m.outputTokens + m.cacheReadTokens + m.cacheCreationTokens > 0);
+    if (!directory || !session.day || !models.length || session.raw <= 0) {
+      count(coverage.missing, session);
+      continue;
+    }
+    if (models.some(model => comboKind(model.modelName) !== "interactive")) {
+      count(coverage.nonInteractive, session);
+      continue;
+    }
+    if (models.some(model => familyOf(model.modelName) !== session.family)) {
+      count(coverage.mixed, session);
+      continue;
+    }
+    const family = JSON.stringify([session.provider, session.family]);
+    const key = JSON.stringify([directory, family]);
+    const observations = events.get(session.sessionId);
+    const row: Row = {
+      session, day: session.day, input: session.inputTokens + session.cacheCreationTokens,
+      events: session.provider !== "codex" && observations && observations > 0 ? observations : null,
+      projectKey: projectGroup(directory).key, price: priceOf(session, prices),
+    };
+    if (!groups.has(key)) groups.set(key, []);
+    if (!families.has(family)) families.set(family, []);
+    groups.get(key)!.push(row);
+    families.get(family)!.push(row);
+  }
+
+  const candidates = [...groups].flatMap(([key, rows]) => {
+    if (!enough(rows)) {
+      for (const row of rows) count(coverage.small, row.session);
+      return [];
+    }
+    coverage.groups++;
+    for (const row of rows) count(coverage.eligible, row.session);
+    if (rows.every(row => row.price)) {
+      coverage.pricedGroups++;
+      for (const row of rows) count(coverage.reconciled, row.session);
+    }
+    const { provider, family, cwd } = rows[0].session;
+    const input = inputEvidence(rows);
+    const cost = costEvidence(rows, families.get(JSON.stringify([provider, family]))!);
+    if (!input && !cost) return [];
+    const project = projectGroup(cwd!);
+    return [{
+      id: createHash("sha256").update(key).digest("hex").slice(0, 16),
+      project: project.label, automation: project.automation, provider, family,
+      sessions: rows.length, input, cost,
+    }];
+  });
+  candidates.sort((a, b) =>
+    Number(!!b.input?.checkpoint) - Number(!!a.input?.checkpoint) ||
+    (b.input?.dates ?? 0) - (a.input?.dates ?? 0) ||
+    (b.input?.matches ?? 0) - (a.input?.matches ?? 0) ||
+    (b.input?.latest ?? "").localeCompare(a.input?.latest ?? "") || a.id.localeCompare(b.id));
+  const patterns = candidates.slice(0, 6);
+  // A cost-only comparison needs peers outside its project. Narrowing to that project to
+  // find it would erase the baseline, so leave room for one in the bounded list.
+  if (!patterns.some(pattern => pattern.cost)) {
+    const cost = candidates.find(pattern => pattern.cost);
+    if (cost) patterns[patterns.length - 1] = cost;
+  }
+  return { coverage, count: candidates.length, patterns };
+}
+
+export type PatternReport = ReturnType<typeof efficiencyPatterns>;
+export type EfficiencyPattern = PatternReport["patterns"][number];

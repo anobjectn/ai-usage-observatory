@@ -41,13 +41,8 @@ import {
   type DateRange,
   type MetricRange,
 } from "../time-range";
-import {
-  compactTokens as insightTokens,
-  percent as insightPercent,
-  providerLabel as insightProviderLabel,
-  shortDate as insightShortDate,
-  useInsights,
-} from "./data/insights";
+import { useInsights } from "./data/insights";
+import { PatternExplanation, patternScope, patternTitle } from "./data/pattern-copy";
 import { viewHref, sessionHref } from "../app/preferences";
 import { formatMoney, formatCompact, SessionDateStamp, formatSessionDate } from "../app/format";
 import {
@@ -112,7 +107,7 @@ export function Overview({
   onMetricRangeChange: (range: MetricRange, customRange?: DateRange) => void;
   onOpenSession: (sessionId: string) => void;
   onOpenSessions: () => void;
-  onOpenData: () => void;
+  onOpenData: (id: string) => void;
   onTagSession: (session: Session) => void;
   onUpdateWebCredits: () => void;
   onOpenBenchmark: (siteId: BenchmarkSiteId) => void;
@@ -123,11 +118,13 @@ export function Overview({
   // The top-finding card follows the same range, agent, and path filters as the
   // summary above it; cache stays included because the finding rules reason
   // over cache traffic. Facets beyond that are the Data view's defaults.
+  const statusRequest = useEffortStatus();
   const overviewAgentParams = useMemo(() => agentSelectionParams(agent), [agent]);
   const { insights: overviewInsights } = useInsights(
     {
       days: metricRange === "custom" ? "30" : metricRange,
-      dateRange: metricRange === "custom" ? customRange : null,
+      dateRange,
+      indexKey: `${statusRequest.data?.indexVersion}-${statusRequest.data?.phase}`,
       providers: overviewAgentParams.providers,
       modelFamilies: overviewAgentParams.modelFamilies,
       pathTag,
@@ -138,7 +135,7 @@ export function Overview({
     },
     { outliers: "all", finding: "all", effort: "all", findingPage: 1, policy: "capture" },
   );
-  const topFindingGroup = overviewInsights?.efficiency.groups[0] ?? null;
+  const pattern = overviewInsights?.efficiency.recurring.patterns.find(item => item.input?.checkpoint);
   // Effort follows the same global range, provider, and path-tag controls as everything else on
   // this page; the headline token and cost cards are untouched.
   const effortRequest = useEffortAggregate(
@@ -151,7 +148,6 @@ export function Overview({
   const comboDaysRequest = useEffortComboDays(
     globalEffortScope(agent, dateRange, pathTag),
   );
-  const statusRequest = useEffortStatus();
   const effort = effortRequest.data;
   const effortDigest = digestRequest.data;
   useEffortRefreshOnIndexChange(statusRequest.data?.indexVersion, [
@@ -673,53 +669,30 @@ export function Overview({
           </EffortState>
           <p className="effort-help">{EFFORT_HELP}</p>
         </article>
-        {topFindingGroup && overviewInsights && (
+        {pattern && (
           <article className="panel panel-wide top-finding-panel">
             <div className="panel-heading">
               <div>
                 <span className="overline">EFFICIENCY SIGNAL</span>
-                <h2>Top finding</h2>
-                <p>The session with the most plausibly avoidable spend in view.</p>
+                <h2>{patternTitle(pattern)}</h2>
+                <p>{patternScope(pattern)} · {rangeLabel}</p>
               </div>
-              <a
-                className="text-link"
-                href={viewHref("sources")}
-                onClick={(event) => {
+              <a className="text-link" href={`${viewHref("sources")}#pattern-${pattern.id}`}
+                onClick={event => {
+                  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
                   event.preventDefault();
-                  onOpenData();
-                }}
-              >
-                All findings <ChevronRight aria-hidden="true" />
+                  onOpenData(pattern.id);
+                }}>
+                Compare sessions <ChevronRight aria-hidden="true" />
               </a>
             </div>
-            <p className="top-finding__headline">
-              {topFindingGroup.findings[0]?.headline}
-            </p>
-            <p className="top-finding__meta">
-              {insightProviderLabel(topFindingGroup.provider)} · {topFindingGroup.project} ·{" "}
-              {insightShortDate(topFindingGroup.date)} ·{" "}
-              {insightTokens.format(topFindingGroup.processed)} tokens · {formatMoney(topFindingGroup.cost)}
-              {topFindingGroup.recoverable > 0 && (
-                <b> · {insightTokens.format(topFindingGroup.recoverable)} avoidable</b>
-              )}
-              {" · "}
-              <a
-                className="text-link"
-                href={sessionHref(topFindingGroup.sessionId)}
-                onClick={(event) => {
-                  if (event.metaKey || event.ctrlKey || event.shiftKey) return;
-                  event.preventDefault();
-                  onOpenSession(topFindingGroup.sessionId);
-                }}
-              >
-                Open session
-              </a>
-            </p>
-            <p className="top-finding__totals">
-              {overviewInsights.efficiency.totals.flaggedSessions} sessions flagged in view ·{" "}
-              {insightTokens.format(overviewInsights.efficiency.totals.recoverable)} tokens plausibly
-              avoidable ({insightPercent(overviewInsights.efficiency.totals.recoverableShare, 1)} of processed)
-            </p>
+            <PatternExplanation pattern={pattern} />
+            <details>
+              <summary>How we calculated this</summary>
+              Input counts uncached input and recorded cache writes. We compare sessions in the same
+              directory with the same provider and model family. The high-input group reached at least
+              50K tokens and twice the overall median. Usage events include agent activity between messages.
+            </details>
           </article>
         )}
         <article className="panel panel-wide recent-panel">

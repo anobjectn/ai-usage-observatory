@@ -497,6 +497,7 @@ describe("the combo scoreboard", () => {
     const row = rowFor(result, "claude-opus-5", "high")!;
     expect(row.sessionsLed).toBe(6);
     expect(row.flagRate).toBeCloseTo(5 / 6, 10);
+    expect(result.contrasts.map(item => item.metric)).toEqual(["cost"]);
     expect(row.medianCostPerLedSession).toBe(3.5);
     expect(row.medianTokensPerLedSession).toBe(200_000);
   });
@@ -765,6 +766,20 @@ describe("the Data effort facet", () => {
 });
 
 describe("index state and isolation", () => {
+  test("workflow evidence needs exact session buckets and a healthy enabled index", () => {
+    const snapshot = snapshotOf([session({ sessionId: "activity", inputTokens: 900, cacheReadTokens: 100 })]);
+    const events = () => api.buildEffortEvidence(snapshot, api.resolveEffortScope(params("basis=sessions"))).events;
+    seed("activity", "claude", "/fixture/alpha", [
+      { day: today, model: "claude-opus-5", effort: "high", observations: 4, tokens: 1000 },
+    ]);
+    db.query("UPDATE session_effort_usage SET input_tokens=1000").run();
+    expect(events().size).toBe(0);
+    db.query("UPDATE session_effort_usage SET input_tokens=900, cache_read_tokens=100").run();
+    expect(events().get("activity")).toBe(4);
+    setEffortEnabled(false);
+    expect(events().size).toBe(0);
+  });
+
   test("disabled indexing reports the eligible denominator and no derived analysis", () => {
     const snapshot = snapshotOf([session({ sessionId: "s1" })]);
     seed("s1", "claude", "/fixture/alpha", [{ day: today, model: "m", effort: "high", observations: 1, tokens: 400 }]);

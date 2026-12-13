@@ -1280,6 +1280,66 @@ await test("update: recovery is visible when the dashboard request fails", async
   }
 });
 
+await test("efficiency signal opens a focused comparison and preserves filters", async () => {
+  const originalFetch = window.fetch;
+  const previousUrl = location.href;
+  const appRoot = createRoot(rootElement);
+  const id = "abc123def4567890";
+  const target = "#pattern-" + id;
+  let quotaRequests = 0;
+  let includePattern = true;
+  history.replaceState({}, "", "?range=7&cache=0");
+  window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url === "/api/session-quota-contexts") quotaRequests++;
+    const response = await originalFetch(input, init);
+    if (!url.startsWith("/api/insights?") || !includePattern) return response;
+    const body = await response.json();
+    body.efficiency.recurring.patterns = [{
+      id, project: "Fixture", family: "claude-example", provider: "anthropic", sessions: 10,
+      input: {
+        matches: 4, dates: 2, median: 75000, baseline: 25000, checkpoint: true,
+        workflow: { high: { events: 12, perEvent: 6250 }, rest: { events: 2, perEvent: 12500 } },
+        examples: ["fixture-session", "antigravity-fixture-conversation"].map((id, index) =>
+          ({ id, day: "2026-07-02", input: index ? 25000 : 75000, output: 1000, events: index ? 2 : 12 })),
+      },
+    }];
+    return Response.json(body);
+  }) as typeof window.fetch;
+  try {
+    appRoot.render(<App />);
+    await waitFor(() => Boolean(document.querySelector(".top-finding-panel a")), "No experiment");
+    click(".top-finding-panel a");
+    await waitFor(() => document.activeElement?.matches(target) === true, "Comparison did not receive focus");
+    assert(location.hash === target, "Missing pattern anchor");
+    assert(document.querySelectorAll(".pattern-examples > div").length === 2, "Missing example");
+    const link = document.querySelector<HTMLAnchorElement>(".pattern-actions a")!;
+    assert(link.search.includes("range=7") && link.search.includes("cache=0"), "Session link dropped global filters");
+    assert(document.querySelectorAll(".pattern-examples .session-verdict").length === 2, "Missing verdict controls");
+    const comparison = document.querySelector<HTMLElement>(target)!;
+    comparison.style.width = "310px";
+    assert(comparison.scrollWidth <= comparison.clientWidth + 1, "Comparison overflowed at narrow width");
+    assert(getComputedStyle(comparison.querySelector(".pattern-examples")!).gridTemplateColumns.split(" ").length === 1, "Examples did not stack");
+    comparison.style.removeProperty("width");
+    const before = quotaRequests;
+    click(".pattern-examples summary");
+    await waitFor(() => quotaRequests > before, "Quota panel did not request account context");
+    click(".pattern-actions a");
+    await waitFor(() => location.search.includes("view=sessions") && Boolean(document.querySelector(".session-table")), "Session did not open");
+    history.back();
+    await waitFor(() => document.activeElement?.matches(target) === true, "Back lost the comparison");
+    includePattern = false;
+    history.replaceState({}, "", "?view=sources&range=3" + target);
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    await waitFor(() => Boolean(document.querySelector(".patterns [role=status]")), "Stale pattern did not fall back");
+    assert(!document.querySelector(".pattern"), "Old evidence survived a range change");
+  } finally {
+    appRoot.unmount();
+    history.replaceState({}, "", previousUrl);
+    window.fetch = originalFetch;
+  }
+});
+
 status.textContent = `${result.passed.length} passed; ${result.failed.length} failed. ${result.failed.join("; ")}`;
 document.title = result.failed.length ? "Browser regressions failed" : "Browser regressions passed";
 await fetch("/__browser-test/result", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(result) });

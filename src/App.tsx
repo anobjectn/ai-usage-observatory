@@ -114,12 +114,21 @@ const AppearanceModal = lazy(() => import("./components/app-modals").then((modul
 const BenchmarkModal = lazy(() => import("./components/app-modals").then((module) => ({ default: module.BenchmarkModal })));
 const QuickOverviewModal = lazy(() => import("./components/app-modals").then((module) => ({ default: module.QuickOverviewModal })));
 
+function comparisonTarget() {
+  return initialView() === "sources" ? window.location.hash.match(/^#pattern-([a-f0-9]{16})$/)?.[1] ?? null : null;
+}
+
+function resetReviewFilters(current: DataFacets): DataFacets {
+  return { ...current, outliers: "all", effort: "all", finding: "all", findingPage: 1 };
+}
+
 export function App() {
   const { data: collectedData, error, loading, refreshPhase, load, lastSuccessAt } = useDashboard();
   // Before the loading and error returns below: update recovery must work without a dashboard.
   const update = useUpdate();
   const [initialFilters] = useState(() => parseUrlFilters(window.location.search));
   const [showCache, setShowCache] = useState(initialFilters.showCache);
+  const [patternTarget, setPatternTarget] = useState(comparisonTarget);
   const [dataFacets, setDataFacets] = useState<DataFacets>(() => ({
     outliers: "all",
     finding: "all",
@@ -322,6 +331,9 @@ export function App() {
     const navigate = () => {
       convertLegacyViewUrl();
       setView(initialView());
+      const target = comparisonTarget();
+      setPatternTarget(target);
+      if (target) setDataFacets(resetReviewFilters);
       setFocusSessionId(initialSessionId());
       const filters = parseUrlFilters(window.location.search);
       setAgent(filters.agent);
@@ -507,10 +519,12 @@ export function App() {
       ? [focused, ...datedSessions]
       : datedSessions;
   }, [data, datedSessions, focusSessionId]);
-  const navigateToView = (nextView: View) => {
+  const navigateToView = (nextView: View, pattern: string | null = null) => {
     setSidebar(false);
     if (nextView === view && !focusSessionId) return;
-    window.history.pushState({ view: nextView }, "", viewHref(nextView));
+    setPatternTarget(pattern);
+    if (pattern) setDataFacets(resetReviewFilters);
+    window.history.pushState({ view: nextView }, "", viewHref(nextView) + (pattern ? `#pattern-${pattern}` : ""));
     setFocusSessionId(null);
     setView(nextView);
   };
@@ -866,7 +880,7 @@ export function App() {
               onMetricRangeChange={changeTimeRange}
               onOpenSession={openSession}
               onOpenSessions={() => navigateToView("sessions")}
-              onOpenData={() => navigateToView("sources")}
+              onOpenData={id => navigateToView("sources", id)}
               onTagSession={setSession}
               onUpdateWebCredits={() => setWebImport(true)}
               onOpenBenchmark={openBenchmark}
@@ -936,6 +950,9 @@ export function App() {
               agent={agent}
               pathTag={pathTag}
               showCache={showCache}
+              patternTarget={patternTarget}
+              onWiden={() => changeTimeRange("30")}
+              onRated={() => void load(false, true, { allowCached: true })}
               facets={dataFacets}
               onFacets={(next) =>
                 setDataFacets((current) => {

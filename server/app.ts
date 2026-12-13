@@ -89,7 +89,8 @@ async function api(request: Request, url: URL, services: Services) {
   if (request.method === "GET" && path === "/api/insights") {
     const snapshot = await services.getSnapshot({ allowCachedDuringRefresh: true });
     const scope = resolveScope(url.searchParams);
-    const key = effortEtag(["/api/insights", snapshot.collectedAt, snapshot.quotas?.collectedAt ?? "", snapshotQuotaRevision(snapshot), buildEffortStatus().indexVersion, JSON.stringify(scope)]);
+    const status = buildEffortStatus();
+    const key = effortEtag(["/api/insights", snapshot.collectedAt, snapshot.quotas?.collectedAt ?? "", snapshotQuotaRevision(snapshot), status.indexVersion, status.phase, status.quality, JSON.stringify(scope)]);
     if (request.headers.get("if-none-match") === key) return new Response(null, { status: 304, headers: { "Cache-Control": "private, no-cache", ETag: key } });
     return Response.json(buildInsights(snapshot as unknown as import("../src/types").DashboardData, scope), { headers: { "Cache-Control": "private, no-cache", ETag: key } });
   }

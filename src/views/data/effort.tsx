@@ -160,7 +160,7 @@ const columns: Array<{ key: SortKey; label: string; help?: string; outcome?: boo
   { key: "sessionsLed", label: "Led", help: "Sessions where this combo recorded strictly more tokens than every other. Ties lead nothing." },
   { key: "medianTokensPerLedSession", label: "Median tokens", outcome: true },
   { key: "medianCostPerLedSession", label: "Median cost", outcome: true },
-  { key: "flagRate", label: "Flag rate", outcome: true },
+  { key: "flagRate", label: "Sessions matching a review rule", help: "Share of sessions this combination led that matched an individual review rule. This does not measure quality." },
   { key: "reasoningShare", label: "Reasoning", help: "Reasoning output over total output, where the provider reported it. Blank means the provider reports no reasoning at all — not that there was none." },
   { key: "verdict", label: "Verdict", outcome: true },
 ];
@@ -216,14 +216,8 @@ function VerdictCell({ row }: { row: EffortComboBoardRow }) {
 function contrastSentence(contrast: EffortComboContrast) {
   const combo = `${familyLabel(contrast.family)} · ${effortLabel(contrast.effort)}`;
   const where = `In ${projectName(contrast.projectId)}, ${combo} led ${contrast.cohortSessions} of ${contrast.baselineSessions} attributed sessions`;
-  if (contrast.metric === "cost") {
-    // A cohort well below the baseline is as informative as one above it, so small ratios keep
-    // their precision instead of rounding to a flat "0.0×".
-    const ratio = contrast.value >= 10 ? contrast.value.toFixed(0) : contrast.value >= 1 ? contrast.value.toFixed(1) : contrast.value.toFixed(2);
-    return `${where}; its median session cost was ${ratio}× the project median (${money(contrast.cohortValue)} against ${money(contrast.baselineValue)}).`;
-  }
-  const points = Math.abs(contrast.value * 100);
-  return `${where}; its efficiency-rule flag rate was ${percentOf(contrast.cohortValue)} against the project's ${percentOf(contrast.baselineValue)}, a ${points.toFixed(0)}-point gap.`;
+  const ratio = contrast.value >= 10 ? contrast.value.toFixed(0) : contrast.value >= 1 ? contrast.value.toFixed(1) : contrast.value.toFixed(2);
+  return `${where}. Median session cost was ${ratio}× the project median (${money(contrast.cohortValue)} against ${money(contrast.baselineValue)}).`;
 }
 
 export function ReasoningEffortAnalysis({

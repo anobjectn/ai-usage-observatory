@@ -128,7 +128,7 @@ describe("advice lifecycle", () => {
     expect(listAdvice("active").map((advice) => advice.id)).toContain(stored.id);
 
     // The fixture rule is not one findAdvice() produces, so a clean evaluation resolves it.
-    reconcileAdvice({ profiles: [], outliers: { count: 0, tokenShare: 0 }, volume: { cacheCreation: 0, cacheRead: 0 } });
+    reconcileAdvice({ profiles: [], outliers: { count: 0, tokenShare: 0 } });
     expect(listAdvice().find((advice) => advice.id === stored.id)?.state).toBe("resolved");
     // It becomes active again when it fires again.
     expect(upsertAdvice(finding).state).toBe("active");

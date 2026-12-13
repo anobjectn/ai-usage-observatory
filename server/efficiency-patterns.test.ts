@@ -1,0 +1,121 @@
+import { describe, expect, test } from "bun:test";
+import { dashboardFixture } from "../tests/fixtures/dashboard";
+import { efficiencyPatterns } from "./efficiency-patterns";
+import { buildInsights, resolveScope } from "./insights";
+
+const data = dashboardFixture();
+const family = "claude-example";
+const rate = { input: 0.00001, output: 0.00002, cacheRead: 0.000001, cacheWrite5m: 0.00001, cacheWrite1h: null };
+const prices = { rateCard: { ...data.rateCard, models: { [family]: rate } }, unpricedModels: [] };
+
+function group(name = "demo", high = 4, count = 10, lowInput = 25_000, highInput = 75_000) {
+  return Array.from({ length: count }, (_, i) => {
+    const day = `2026-07-0${1 + i % 3}`;
+    const inputTokens = i < high ? highInput : lowInput;
+    const raw = inputTokens + 201_000;
+    const totalCost = inputTokens * rate.input + 200_000 * rate.cacheRead + 1_000 * rate.output;
+    const buckets = { inputTokens, outputTokens: 1_000, cacheReadTokens: 200_000, cacheCreationTokens: 0 };
+    return {
+      ...data.sessions[0], ...buckets, sessionId: name + i, agent: "claude", provider: "anthropic" as const,
+      period: day, day, family, raw, totalTokens: raw, totalCost, modelsUsed: [family],
+      metadata: { lastActivity: `${day}T12:00:00Z` }, cwd: `/private/${name}`, pathTags: [name],
+      modelBreakdowns: [{ ...buckets, modelName: family, cost: totalCost }],
+    };
+  });
+}
+
+const events = new Map(group().map((row, i) => [row.sessionId, i < 4 ? 12 : 2]));
+
+describe("recurring input", () => {
+  test("full-session medians, disjoint examples, stability and opaque IDs", () => {
+    const rows = group();
+    const report = efficiencyPatterns([...rows, rows[0]], prices, events);
+    expect(report).toEqual(efficiencyPatterns(rows.toReversed(), prices, events));
+    expect(JSON.stringify(report)).not.toContain("/private/");
+    expect(report.patterns[0]).toMatchObject({ sessions: 10, project: "demo", input: {
+      matches: 4, dates: 3, baseline: 25_000, cutoff: 50_000, median: 75_000, checkpoint: true,
+      workflow: { high: { events: 12, perEvent: 6250 }, rest: { events: 2, perEvent: 12500 } },
+      examples: [{ id: "demo2" }, { id: "demo5" }],
+    } });
+  });
+
+  test("minimums, a same-day burst, and a single extreme cannot create a checkpoint", () => {
+    const check = (rows: ReturnType<typeof group>) => efficiencyPatterns(rows, prices, events).patterns[0]?.input;
+    expect(check(group("demo", 3, 7))).toBeUndefined();
+    expect(check(group("demo", 3, 8))?.checkpoint).toBe(false);
+    expect(check(group("demo", 1, 10, 25_000, 99_000_000))).toBeUndefined();
+    expect(check(group("demo", 4, 10, 10_000, 49_999))).toBeUndefined();
+    expect(check(group("demo", 4, 10, 25_000, 50_000))?.checkpoint).toBe(true);
+    expect(check(group("demo", 4, 10, 0))).toBeUndefined();
+    expect(check(group().map((r, i) => i < 4 ? { ...r, day: "2026-07-01" } : r))).toBeUndefined();
+    expect(check(group("demo", 3))?.checkpoint).toBe(false);
+  });
+
+  test("missing observations, larger input per event and Codex never imply a longer workflow", () => {
+    const partial = new Map(events);
+    partial.delete("demo9");
+    for (const map of [new Map(), partial, new Map(group().map((s, i) => [s.sessionId, i < 4 ? 4 : 2]))]) {
+      expect(efficiencyPatterns(group(), prices, map).patterns[0].input?.checkpoint).toBe(false);
+    }
+    expect(efficiencyPatterns(group().map(s => ({ ...s, provider: "codex" })), prices, events).patterns[0].input?.workflow).toBeNull();
+  });
+
+  test("a repeated pattern can use cache writes without pricing and cannot merge same-named directories", () => {
+    const rows = group().map(row => ({
+      ...row, inputTokens: 0, cacheCreationTokens: row.inputTokens,
+      modelBreakdowns: row.modelBreakdowns.map(m => ({ ...m, inputTokens: 0, cacheCreationTokens: m.inputTokens })),
+    }));
+    const result = efficiencyPatterns(rows, { ...prices, unpricedModels: [family] }, events);
+    expect(result.coverage.pricedGroups).toBe(0);
+    expect(result.patterns[0].input?.matches).toBe(4);
+    expect(efficiencyPatterns(rows.map((r, i) => i < 5 ? r : { ...r, cwd: "/other/demo" }), prices, events).count).toBe(0);
+  });
+
+  test("exclude mixed, unknown, synthetic and missing data, keep deterministic bounded results", () => {
+    const extra = group("extra");
+    extra[0].modelBreakdowns.push({ ...extra[0].modelBreakdowns[0], modelName: "second" });
+    extra[1].modelBreakdowns[0].modelName = "unknown";
+    extra[2].modelBreakdowns[0].modelName = "<synthetic>";
+    extra[3].cwd = "";
+    const rows = [...extra, ...Array.from({ length: 8 }, (_, i) => group("group" + i)).flat(), ...group()];
+    const result = efficiencyPatterns(rows, prices, events);
+    expect(result.coverage).toMatchObject({ mixed: { sessions: 1 }, nonInteractive: { sessions: 2 }, missing: { sessions: 1 }, small: { sessions: 6 } });
+    expect(result.count).toBe(9);
+    expect(result.patterns).toHaveLength(6);
+    expect(result.patterns[0].project).toBe("demo");
+  });
+
+  test("the API honors path, date and agent filters, independent of paging, rule and cache visibility", () => {
+    const snapshot = { ...data, ...prices, sessions: [...group(), ...group("unrelated")] };
+    const report = (query: string) => buildInsights(snapshot, resolveScope(new URLSearchParams("range=all&pathTag=demo&" + query))).efficiency.recurring;
+    expect(report("").count).toBe(1);
+    expect(report("finding=cold-cache&findingPage=90&cache=exclude")).toEqual(report(""));
+    expect(report("providers=codex").count).toBe(0);
+    expect(report("from=2026-07-03&to=2026-07-03").count).toBe(0);
+  });
+});
+
+describe("input cost share", () => {
+  const target = group("target", 0, 10, 50_000);
+  const peers = group("peer", 0, 8, 10_000);
+  const report = (rows: ReturnType<typeof group>) => efficiencyPatterns(rows, prices, new Map());
+  test("requires its own priced, disjoint peer baseline and survives removing the largest cost", () => {
+    const cost = report([...target, ...peers]).patterns[0].cost!;
+    expect(cost.peers).toBe(8);
+    expect(cost.median).toBeCloseTo(0.5 / 0.72);
+    expect(cost.baseline).toBeCloseTo(0.1 / 0.32);
+    expect(cost.direct).toBeCloseTo(5);
+    expect(report([...target, ...peers.slice(1)]).count).toBe(0);
+    expect(report([...target.slice(2), ...peers]).count).toBe(0);
+    expect(report([...target, ...group("other", 0, 10, 50_000)]).count).toBe(0);
+    expect(report([...target, ...peers.map(s => ({ ...s, cwd: "/other/target" }))]).count).toBe(0);
+  });
+  test("one missing price or inconsistent contributor suppresses the comparison on either side", () => {
+    const rows = [...target, ...peers];
+    for (const index of [0, target.length]) {
+      expect(report(rows.map((s, i) => i === index ? { ...s, totalCost: 10 } : s)).count).toBe(0);
+      expect(report(rows.map((s, i) => i === index ? { ...s, cacheReadTokens: 1 } : s)).count).toBe(0);
+    }
+    expect(efficiencyPatterns(rows, { ...prices, unpricedModels: [family] }, new Map()).count).toBe(0);
+  });
+});

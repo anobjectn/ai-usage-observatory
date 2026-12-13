@@ -269,9 +269,8 @@ export type EffortComboContrast = {
   projectId: string;
   family: string;
   effort: string;
-  metric: "cost" | "flagRate";
-  /** Cost: the cohort median as a multiple of the project median. Flag rate: a signed
-   * percentage-point delta — never a ratio, since a zero baseline flag rate is legitimate. */
+  metric: "cost";
+  /** Cohort median as a multiple of the project median. */
   value: number;
   cohortValue: number;
   baselineValue: number;

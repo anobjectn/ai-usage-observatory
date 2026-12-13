@@ -317,7 +317,8 @@ For Projects captures, open `ai-usage-observatory` and scroll it into view so
 - Google Antigravity (Gemini) conversations from T3 Code's Antigravity driver and the Antigravity IDE and CLI. `ccusage` reports their tokens and API-equivalent cost, as for Claude and Codex; the Observatory adds the project folder, effort, reasoning split, and activity times from the same databases, and session detail reads a conversation's prompts, final replies, tools, and edited files on demand, as it does for Claude and Codex. Gemini run by another agent (Warp, for one) stays with that agent and is labelled Google.
 - Cost, model mix, and effort as model family x effort, the unit an effort label is comparable in. Missing effort labels are never shown as known data.
 - Path rules (glob or regular expression) applied retroactively to indexed history, plus durable session tags, notes, and verdicts.
-- Experimental Data analysis of allowance capture, efficiency signals, and outlier sessions.
+- **Efficiency Signal** offers a checkpoint experiment on Overview when repeated high-input sessions have more recorded model activity and no higher median input per event. It needs a healthy, enabled effort index and matching session totals. Data also shows recurring input patterns without indexing, side-by-side examples, cost comparisons when prices reconcile, and individual sessions to review. A longer session may be worthwhile. The app cannot estimate savings or infer success from these counts.
+- Experimental Data analysis of allowance capture and outlier sessions.
 - Refresh on startup, every 60 seconds, or on demand. If collection fails, the last good result stays visible and is marked stale.
 - Will not rm -rf your data.
 - Not your momma's or daddy's AI meter.

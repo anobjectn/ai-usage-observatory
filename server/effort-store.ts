@@ -411,6 +411,7 @@ function foldToSessions<T extends { key: string; observations: number; tokens: n
   rows: T[],
   families: Map<string, string>,
   identity: (row: T) => string,
+  mergeExtra?: (existing: T, row: T) => void,
 ): T[] {
   const merged = new Map<string, T>();
   for (const row of rows) {
@@ -419,6 +420,7 @@ function foldToSessions<T extends { key: string; observations: number; tokens: n
     const existing = merged.get(id);
     if (!existing) merged.set(id, { ...row, key });
     else {
+      mergeExtra?.(existing, row);
       existing.observations += row.observations;
       existing.tokens += row.tokens;
       existing.outputTokens += row.outputTokens;
@@ -465,6 +467,9 @@ export function queryEffortBySession(query: Omit<EffortQuery, "group">): EffortG
 /** A flat raw-model × effort bucket. Raw models are collapsed to families in TypeScript through
  * `comboOf()`, so this SQL never has to know what a family is. */
 export type EffortComboRow = {
+  inputTokens: number;
+  cacheCreationTokens: number;
+  cacheReadTokens: number;
   key: string;
   model: string;
   effort: string | null;
@@ -476,6 +481,9 @@ export type EffortComboRow = {
 };
 
 const comboColumns = `u.model AS model, u.effort AS effort,
+    SUM(u.input_tokens) AS input_tokens,
+    SUM(u.cache_creation_tokens) AS cache_creation_tokens,
+    SUM(u.cache_read_tokens) AS cache_read_tokens,
     SUM(u.observations) AS observations,
     SUM(u.total_tokens) AS tokens,
     SUM(u.output_tokens) AS output_tokens,
@@ -498,6 +506,9 @@ function comboRow(row: Record<string, unknown>): EffortComboRow {
   return {
     key: String(row.key),
     model: String(row.model),
+    inputTokens: Number(row.input_tokens),
+    cacheCreationTokens: Number(row.cache_creation_tokens),
+    cacheReadTokens: Number(row.cache_read_tokens),
     effort: row.effort === "" ? null : String(row.effort),
     observations: Number(row.observations),
     tokens: Number(row.tokens),
@@ -514,7 +525,11 @@ export function queryEffortCombosByDay(query: Omit<EffortQuery, "group">): Effor
 export function queryEffortCombosBySession(query: Omit<EffortQuery, "group">): EffortComboRow[] {
   const families = getSessionFamilies();
   const rows = (comboSessionQuery.all(bindings({ ...query, group: "total" }, families)) as Array<Record<string, unknown>>).map(comboRow);
-  return foldToSessions(rows, families, (row) => `${row.model}\0${row.effort ?? ""}`);
+  return foldToSessions(rows, families, (row) => `${row.model}\0${row.effort ?? ""}`, (existing, row) => {
+    existing.inputTokens += row.inputTokens;
+    existing.cacheReadTokens += row.cacheReadTokens;
+    existing.cacheCreationTokens += row.cacheCreationTokens;
+  });
 }
 
 const sessionUnknownObservationsQuery = db.query(`SELECT u.session_id AS key, SUM(u.observations) AS observations

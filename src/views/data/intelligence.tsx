@@ -1,8 +1,9 @@
 import { Activity, AlertTriangle } from "lucide-react";
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import type { DashboardData } from "../../types";
 import { agentSelectionParams, familyTokenLabel, type AgentSelection } from "../../agent-filter";
 import { useEffortAggregate, useEffortRefreshOnIndexChange } from "../../hooks/use-effort";
+import { RecurringPatterns } from "./recurring";
 import { EfficiencyFindings } from "./efficiency";
 import { FacetBar } from "./facets";
 import { type DataFacets, useInsights } from "./insights";
@@ -26,6 +27,9 @@ export function UsageIntelligence({
   showCache,
   facets,
   onFacets,
+  patternTarget,
+  onWiden,
+  onRated,
   onOpenSession,
 }: {
   data: DashboardData;
@@ -36,13 +40,12 @@ export function UsageIntelligence({
   showCache: boolean;
   facets: DataFacets;
   onFacets: (next: Partial<DataFacets>) => void;
+  patternTarget: string | null;
+  onWiden: () => void;
+  onRated: () => void;
   onOpenSession: (sessionId: string) => void;
 }) {
   const { providers, modelFamilies } = useMemo(() => agentSelectionParams(agent), [agent]);
-  const { insights, error } = useInsights(
-    { days, dateRange, providers, modelFamilies, pathTag, showCache, collectedAt: data.collectedAt, quotasCollectedAt: data.quotas.collectedAt, quotaRevision: data.quotaRevision },
-    facets,
-  );
   const effort = useReasoningEffort({
     days,
     dateRange,
@@ -52,6 +55,20 @@ export function UsageIntelligence({
     pathTag,
     facets,
   });
+  const { insights, error } = useInsights(
+    { days, dateRange, providers, modelFamilies, pathTag, showCache, collectedAt: data.collectedAt,
+      quotasCollectedAt: data.quotas.collectedAt, quotaRevision: data.quotaRevision,
+      indexKey: `${effort.status?.indexVersion}-${effort.status?.phase}` },
+    facets,
+  );
+  const focused = useRef<string | null>(null);
+  useEffect(() => {
+    if (!insights || !effort.status || !patternTarget || focused.current === patternTarget) return;
+    const target = document.getElementById(`pattern-${patternTarget}`) ?? document.getElementById("patterns");
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView({ block: "center" });
+    focused.current = patternTarget;
+  }, [insights, patternTarget, effort.status]);
   // Only projects with effort evidence in the current scope, ordered by in-scope volume so the
   // projects worth comparing are first. The dashboard's project list is all-time and ignores the
   // range, agent, and path-tag filters, so most of its entries would open an empty board.
@@ -103,12 +120,10 @@ export function UsageIntelligence({
     <>
       <section className="intelligence-heading">
         <span className="overline">USAGE INTELLIGENCE · LOCAL-FIRST · EXPERIMENTAL</span>
-        <h2>Where your allowance goes, and where it leaks.</h2>
+        <h2>How you used your models</h2>
         <p>
-          Everything below is derived from token counts already on this machine — no prompt, file, or
-          command text is read or stored. The scores and findings are optimization lenses, not
-          judgments of your work, and the heuristics are new enough to deserve scepticism. Each panel
-          states the evidence it used and what it could not see.
+          Explore local usage counts, account readings and any ratings you recorded. The comparisons
+          use these measurements without inspecting prompts, files or command text.
         </p>
       </section>
       <AllowanceProfiles
@@ -127,6 +142,9 @@ export function UsageIntelligence({
         pathTag={pathTag}
         showCache={showCache}
       />
+      <RecurringPatterns report={insights.efficiency.recurring} data={data} target={patternTarget}
+        onWiden={["1", "3", "7", "14"].includes(days) ? onWiden : undefined}
+        onRated={() => { onRated(); void effort.board.load(); }} onOpenSession={onOpenSession} />
       <EfficiencyFindings
         insights={insights}
         facets={facets}
