@@ -120,11 +120,11 @@ export function Overview({
   // over cache traffic. Facets beyond that are the Data view's defaults.
   const statusRequest = useEffortStatus();
   const overviewAgentParams = useMemo(() => agentSelectionParams(agent), [agent]);
-  const { insights: overviewInsights } = useInsights(
+  const { insights: overviewInsights, changingScope } = useInsights(
     {
       days: metricRange === "custom" ? "30" : metricRange,
       dateRange,
-      indexKey: `${statusRequest.data?.indexVersion}-${statusRequest.data?.phase}`,
+      indexKey: statusRequest.data ? `${statusRequest.data.indexVersion}-${statusRequest.data.phase}` : undefined,
       providers: overviewAgentParams.providers,
       modelFamilies: overviewAgentParams.modelFamilies,
       pathTag,
@@ -135,7 +135,7 @@ export function Overview({
     },
     { outliers: "all", finding: "all", effort: "all", findingPage: 1, policy: "capture" },
   );
-  const pattern = overviewInsights?.efficiency.recurring.patterns.find(item => item.input?.checkpoint);
+  const pattern = !changingScope && overviewInsights?.efficiency.recurring.patterns.find(item => item.input?.checkpoint);
   // Effort follows the same global range, provider, and path-tag controls as everything else on
   // this page; the headline token and cost cards are untouched.
   const effortRequest = useEffortAggregate(

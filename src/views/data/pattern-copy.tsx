@@ -1,10 +1,10 @@
-import type { EfficiencyPattern } from "../../../server/efficiency-patterns";
+import type { EfficiencyPattern } from "../../types";
 import { familyLabel } from "../../combo";
 import { compactTokens, providerLabel } from "./insights";
 
 export function patternTitle({ input, sessions }: EfficiencyPattern) {
   return input
-    ? `${input.matches} of ${sessions} sessions used at least twice the usual input`
+    ? `${input.matches} of ${sessions} sessions used at least ${input.cutoff.toLocaleString("en-US")} input tokens`
     : "Input accounted for a larger share of estimated cost here";
 }
 

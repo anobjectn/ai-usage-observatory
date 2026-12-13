@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
-import type { PatternReport } from "../../../server/efficiency-patterns";
+import { useEffect, useMemo, useReducer, useState } from "react";
+import { useEffortRefreshOnIndexChange } from "../../hooks/use-effort";
+import type { PatternReport } from "../../types";
 import type { DateRange } from "../../time-range";
 
 export type Provider = "anthropic" | "codex" | "antigravity";
@@ -90,9 +91,12 @@ export function useInsights(
   facets: DataFacets,
 ) {
   const [result, setResult] = useState<{ key: string; insights: Insights | null; error: string | null }>();
+  // The first status establishes a baseline. Only subsequent changes require another request.
+  const [revision, refresh] = useReducer((n: number) => n + 1, 0);
+  useEffortRefreshOnIndexChange(scope.indexKey, [refresh]);
   const providerKey = scope.providers.join(",");
   const familyKey = scope.modelFamilies.join(",");
-  const query = useMemo(() => {
+  const { query, key } = useMemo(() => {
     const params = new URLSearchParams({
       range: scope.days,
       providers: providerKey,
@@ -100,19 +104,21 @@ export function useInsights(
       pathTag: scope.pathTag,
       cache: scope.showCache ? "include" : "exclude",
       outliers: facets.outliers,
-      finding: facets.finding,
       effort: facets.effort,
-      findingPage: String(facets.findingPage),
-      policy: facets.policy,
     });
     if (scope.dateRange) {
       params.set("from", scope.dateRange.from);
       params.set("to", scope.dateRange.to);
     }
-    return params.toString();
+    // Changing the session list page, rule, allowance policy or index version does
+    // not select different sessions. Keep the current comparison mounted during refresh.
+    const key = params.toString();
+    params.set("finding", facets.finding);
+    params.set("findingPage", String(facets.findingPage));
+    params.set("policy", facets.policy);
+    return { query: params.toString(), key };
   }, [scope.days, scope.dateRange, providerKey, familyKey, scope.pathTag, scope.showCache, facets.outliers, facets.finding, facets.effort, facets.findingPage, facets.policy]);
 
-  const key = JSON.stringify([query, scope.indexKey]);
   useEffect(() => {
     let active = true;
     fetch(`/api/insights?${query}`)
@@ -125,7 +131,8 @@ export function useInsights(
         if (active) setResult({ key, insights: null, error: reason instanceof Error ? reason.message : "Insights are unavailable" });
       });
     return () => { active = false; };
-  }, [key, query, scope.collectedAt, scope.quotasCollectedAt, scope.quotaRevision]);
+  }, [key, query, revision, scope.collectedAt, scope.quotasCollectedAt, scope.quotaRevision]);
 
-  return result?.key === key ? result : { insights: null, error: null };
+  const changingScope = result?.key !== key;
+  return { insights: result?.insights, error: changingScope ? null : result?.error, changingScope };
 }

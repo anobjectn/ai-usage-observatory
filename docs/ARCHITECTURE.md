@@ -293,7 +293,7 @@ sessions before existing metrics are computed.
 `/api/insights` reports recurring patterns separately from paginated session rules.
 `efficiency.recurring` contains coverage, a candidate count and up to six comparisons.
 Group whole sessions by normalized working directory, provider and one interactive model
-family after the analysis filters. Keep same-name directories separate. Exclude every directory
+family after the global, session type and effort filters. Keep same-name directories separate. Exclude every directory
 with the same Projects key from cost peers. Links use an opaque group hash. Session dates follow
 the reporting time zone and last activity, falling back to the recorded period. Composition uses
 all four token buckets regardless of the cache display toggle.
@@ -301,11 +301,13 @@ all four token buckets regardless of the cache display toggle.
 - At least eight sessions on two dates establish a median. High input means uncached input plus
   cache writes reaches both 50K and twice that median in three sessions on two dates.
   Select an actual session nearest the median on each side. Only suggest a checkpoint if the
-  input test survives dropping the largest session, each side has at least three members,
+  input test survives dropping the largest session (at least nine sessions to start),
+  each side has at least three members,
   median events at least double and median input per event does not increase. Reuse the digest
   query and require all four token buckets to match for every session with the index ready.
   Codex turn contexts cannot support this interpretation.
-- For a cost comparison, require reconciled prices throughout both groups. Total input must
+- For a cost comparison, require at least nine sessions in the target group and reconciled
+  prices throughout both groups. Total input must
   account for at most 25% of tokens and at least half the API-equivalent cost. At least half of
   sessions must reach that cost share across two dates. Compare median session shares against
   at least eight peers over two dates. Require a ten percentage point gap and repeat the test

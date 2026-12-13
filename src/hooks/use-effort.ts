@@ -219,8 +219,8 @@ export function sessionEffortSortValue(decoded: DecodedSessionEffort | undefined
 
 /** Re-fetches the visible group and digest when the private index version advances, so a
  * completed backfill appears without touching `/api/dashboard`. */
-export function useEffortRefreshOnIndexChange(indexVersion: number | null | undefined, reloaders: Array<() => void | Promise<void>>) {
-  const previous = useRef<number | null>(null);
+export function useEffortRefreshOnIndexChange(indexVersion: number | string | null | undefined, reloaders: Array<() => void | Promise<void>>) {
+  const previous = useRef<number | string | null>(null);
   const stable = useMemo(() => reloaders, reloaders);
   useEffect(() => {
     if (indexVersion === null || indexVersion === undefined) return;

@@ -9,7 +9,7 @@ import { QuotaDials } from "../../src/components/quota-cards";
 import { antigravityDailyRows, antigravityQuotaFixture, antigravityQuotaHistory, antigravitySessionFixture, dashboardFixture } from "../fixtures/dashboard";
 import { ProviderTimeline } from "../../src/components/activity-charts";
 import { ChartPinProvider } from "../../src/components/chart-pins";
-import type { DashboardData, UpdateCheck, UpdateJob, UpdateStatus } from "../../src/types";
+import type { DashboardData, Session, UpdateCheck, UpdateJob, UpdateStatus } from "../../src/types";
 import "../../src/styles/index.css";
 
 // Never run mutation scenarios against the user's normal app server.
@@ -1284,34 +1284,47 @@ await test("efficiency signal opens a focused comparison and preserves filters",
   const originalFetch = window.fetch;
   const previousUrl = location.href;
   const appRoot = createRoot(rootElement);
-  const id = "abc123def4567890";
-  const target = "#pattern-" + id;
+  await state("efficiency");
+  let overviewRequests = 0;
+  let failStatus = false;
   let quotaRequests = 0;
-  let includePattern = true;
+  let failQuota = false;
+  let inspectionOnly = false;
   history.replaceState({}, "", "?range=7&cache=0");
   window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = String(input);
-    if (url === "/api/session-quota-contexts") quotaRequests++;
+    if (failStatus && input === "/api/effort/status") return new Response(null, { status: 503 });
+    if (input === "/api/session-quota-contexts") {
+      quotaRequests++;
+      if (failQuota) return new Response(null, { status: 503 });
+    }
     const response = await originalFetch(input, init);
-    if (!url.startsWith("/api/insights?") || !includePattern) return response;
-    const body = await response.json();
-    body.efficiency.recurring.patterns = [{
-      id, project: "Fixture", family: "claude-example", provider: "anthropic", sessions: 10,
-      input: {
-        matches: 4, dates: 2, median: 75000, baseline: 25000, checkpoint: true,
-        workflow: { high: { events: 12, perEvent: 6250 }, rest: { events: 2, perEvent: 12500 } },
-        examples: ["fixture-session", "antigravity-fixture-conversation"].map((id, index) =>
-          ({ id, day: "2026-07-02", input: index ? 25000 : 75000, output: 1000, events: index ? 2 : 12 })),
-      },
-    }];
-    return Response.json(body);
+    if (String(input).startsWith("/api/insights?") && !location.search.includes("view=")) {
+      overviewRequests++;
+      const body = await response.clone().json();
+      inspectionOnly = body.efficiency.recurring.patterns[0]?.input?.checkpoint === false;
+    }
+    return response;
   }) as typeof window.fetch;
   try {
     appRoot.render(<App />);
     await waitFor(() => Boolean(document.querySelector(".top-finding-panel a")), "No experiment");
+    const panel = document.querySelector(".top-finding-panel")!;
+    assert(panel.textContent?.includes("4 of 10 sessions used at least 50,000 input tokens"), "Wrong checkpoint count");
+    const target = panel.querySelector("a")!.hash;
+    assert(/^#pattern-[a-f0-9]{16}$/.test(target), "Invalid comparison id");
+    assert(overviewRequests === 1, "Initial status caused a duplicate insights request");
+    failStatus = true;
     click(".top-finding-panel a");
     await waitFor(() => document.activeElement?.matches(target) === true, "Comparison did not receive focus");
     assert(location.hash === target, "Missing pattern anchor");
+    const url = location.href;
+    history.replaceState({}, "", url.split("#")[0]);
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    document.querySelector<HTMLAnchorElement>(".pattern-actions a")!.focus();
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    history.replaceState({}, "", url);
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    await waitFor(() => document.activeElement?.matches(target) === true, "Hash round trip did not restore focus");
     assert(document.querySelectorAll(".pattern-examples > div").length === 2, "Missing example");
     const link = document.querySelector<HTMLAnchorElement>(".pattern-actions a")!;
     assert(link.search.includes("range=7") && link.search.includes("cache=0"), "Session link dropped global filters");
@@ -1321,18 +1334,46 @@ await test("efficiency signal opens a focused comparison and preserves filters",
     assert(comparison.scrollWidth <= comparison.clientWidth + 1, "Comparison overflowed at narrow width");
     assert(getComputedStyle(comparison.querySelector(".pattern-examples")!).gridTemplateColumns.split(" ").length === 1, "Examples did not stack");
     comparison.style.removeProperty("width");
+    const rating = ".pattern-examples .session-verdict button:first-child";
+    const pressed = () => document.querySelector(rating)?.getAttribute("aria-pressed");
+    click(rating);
+    await waitFor(() => pressed() === "true", "Saved rating did not refresh");
+    const saved = async () => {
+      const data = await (await fetch("/api/dashboard")).json();
+      return data.sessions.filter((row: Session) => row.annotation.verdict && row.sessionId.startsWith("comparison-"));
+    };
+    assert((await saved()).length === 1, "Rating was not persisted");
+    click(rating);
+    await waitFor(() => pressed() === "false", "Rating did not clear");
+    assert((await saved()).length === 0, "Cleared rating persisted");
     const before = quotaRequests;
     click(".pattern-examples summary");
     await waitFor(() => quotaRequests > before, "Quota panel did not request account context");
+    await waitFor(() => document.querySelector(".pattern-examples")?.textContent?.includes("observed account change") === true, "Missing measured quota");
+    click(".pattern-examples > div:nth-child(2) summary");
+    await waitFor(() => document.querySelector(".pattern-examples")?.textContent?.includes("No reliable movement") === true, "Missing quota fallback");
+    const open = document.querySelector(".pattern-examples details[open]");
+    click(".finding-pagination button:last-child");
+    await waitFor(() => document.querySelector(".finding-pagination small")?.textContent?.includes("page 2") === true, "Paging did not finish");
+    assert(comparison.isConnected && open?.isConnected, "Paging remounted the comparison and lost open quota details");
     click(".pattern-actions a");
     await waitFor(() => location.search.includes("view=sessions") && Boolean(document.querySelector(".session-table")), "Session did not open");
     history.back();
     await waitFor(() => document.activeElement?.matches(target) === true, "Back lost the comparison");
-    includePattern = false;
+    failQuota = true;
+    click(".pattern-examples summary");
+    await waitFor(() => document.querySelector(".pattern-examples")?.textContent?.includes("No reliable movement") === true, "Failed quota request kept loading");
     history.replaceState({}, "", "?view=sources&range=3" + target);
     window.dispatchEvent(new PopStateEvent("popstate"));
     await waitFor(() => Boolean(document.querySelector(".patterns [role=status]")), "Stale pattern did not fall back");
     assert(!document.querySelector(".pattern"), "Old evidence survived a range change");
+    failStatus = false;
+    await state("disable-effort");
+    history.replaceState({}, "", "?range=7");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    await waitFor(() => inspectionOnly && Boolean(document.querySelector(".recent-panel")), "No inspection-only response on Overview");
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    assert(!document.querySelector(".top-finding-panel"), "Overview offered an experiment without a checkpoint");
   } finally {
     appRoot.unmount();
     history.replaceState({}, "", previousUrl);

@@ -1,9 +1,8 @@
 import { useCallback, useMemo } from "react";
-import type { EfficiencyPattern, PatternReport } from "../../../server/efficiency-patterns";
 import { quotaResourceApplies } from "../../app/analytics";
 import { SessionQuotaContextPanel, SessionVerdictControl } from "../../components/session-detail";
 import { quotaContextVersion, useSessionQuotaContexts } from "../../hooks/use-session-quota-contexts";
-import type { DashboardData, Session } from "../../types";
+import type { DashboardData, EfficiencyPattern, PatternReport, Session } from "../../types";
 import { compactTokens, percent, sessionHref } from "./insights";
 import { PatternExplanation, patternScope, patternTitle } from "./pattern-copy";
 
@@ -78,21 +77,22 @@ function Coverage({ report }: { report: PatternReport }) {
       <p>High input means at least 50K tokens and twice the group median in three sessions across two dates.
         Examples are nearest the median in each set. Input counts uncached input and any recorded cache
         writes, including rewrites. Tools and system context can contribute.</p>
-      <p>A checkpoint suggestion requires at least twice as many events at the median with no increase
+      <p>A checkpoint suggestion requires at least nine sessions and at least twice as many events at the median with no increase
         in median input per event. The pattern must persist without the largest input session.
         Claude events are assistant responses with usage data. Antigravity counts model calls including
         background work. Neither counts user messages. Event comparisons require a complete, enabled index.</p>
-      <p>Cost comparisons require input to account for at most 25% of tokens but at least half of
+      <p>Cost comparisons need at least nine sessions. Input must account for at most 25% of tokens and at least half of
         estimated cost overall and in at least half of sessions across two dates. The median cost share
         must exceed peers by ten percentage points, including after removing the largest input cost.</p>
     </details>
   );
 }
 
-export function RecurringPatterns({ report, data, onOpenSession, onRated, onWiden, target }: Actions & {
+export function RecurringPatterns({ report, data, onOpenSession, onRated, onWiden, target, filtered }: Actions & {
   report: PatternReport;
   data: DashboardData;
   onWiden?: () => void;
+  filtered?: boolean;
   target: string | null;
 }) {
   const sessions = useMemo(() => new Map(data.sessions.map(s => [s.sessionId, s])), [data.sessions]);
@@ -104,10 +104,11 @@ export function RecurringPatterns({ report, data, onOpenSession, onRated, onWide
         <p>Compare similar tasks before changing your workflow. Check the result and any follow-up
           work as well as token counts. Input includes recorded cache writes and excludes cache reads.</p>
       </header>
+      {filtered && <p>These comparisons use your current session type and model × effort filters.</p>}
       {target && !patterns.some(p => p.id === target) && <p role="status">This comparison is no longer in the current results.</p>}
       {!patterns.length && <p className="data-empty">
         {coverage.groups ? "No recurring pattern in this range." : "Too few comparable sessions. Each group needs eight sessions across two dates."}
-        {onWiden && <> <button className="text-link" onClick={onWiden}>View 30 days</button></>}
+        {onWiden && <> <button type="button" className="text-link" onClick={onWiden}>View 30 days</button></>}
       </p>}
       {coverage.pricedGroups < coverage.groups && <p>Cost breakdown unavailable for some groups. Input comparisons still work.</p>}
       {patterns.map(pattern => (
@@ -116,10 +117,10 @@ export function RecurringPatterns({ report, data, onOpenSession, onRated, onWide
           <h3>{patternTitle(pattern)}</h3>
           <PatternExplanation pattern={pattern} />
           {pattern.cost && <p>
-            {pattern.provider === "anthropic" ? "Uncached input and cache writes" : "Uncached input"} accounted for a median {percent(pattern.cost.median, 1)} of estimated
+            {pattern.cost.hasWrites ? "Uncached input and recorded cache writes" : "Uncached input"} accounted for a median {percent(pattern.cost.median, 1)} of estimated
             cost across {pattern.sessions} sessions, versus {percent(pattern.cost.baseline, 1)} across {pattern.cost.peers} sessions
             in other projects. Uncached input totaled ${pattern.cost.direct.toFixed(2)}
-            {pattern.provider === "anthropic" ? <> and cache writes ${pattern.cost.writes.toFixed(2)}</> : " (cache writes unavailable)"}.
+            {pattern.cost.hasWrites ? <> and recorded cache writes ${pattern.cost.writes.toFixed(2)}</> : " (no cache writes recorded)"}.
             {" "}These are estimated pay-as-you-go amounts. Your bill and quota may differ.
             Less output or fewer cached reads can increase this share.
           </p>}

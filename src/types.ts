@@ -96,6 +96,34 @@ export type Session = MetricRow & {
   antigravity?: AntigravitySessionStats;
   activityIntervals?: Array<{ startAt: number; endAt: number }>;
 };
+type PatternActivity = { events: number; perEvent: number };
+type PatternCoverage = { sessions: number; tokens: number; recordedCost: number };
+
+export type EfficiencyPattern = {
+  id: string; project: string; automation: boolean;
+  provider: "anthropic" | "codex" | "antigravity"; family: string; sessions: number;
+  input: {
+    baseline: number; cutoff: number; matches: number; dates: number; latest: string; median: number;
+    examples: Array<{ id: string; day: string; input: number; output: number; events: number | null }>;
+    workflow: { high: PatternActivity; rest: PatternActivity } | null;
+    checkpoint: boolean;
+  } | null;
+  cost: {
+    direct: number; writes: number; hasWrites: boolean;
+    median: number; baseline: number; peers: number;
+  } | null;
+};
+
+export type PatternReport = {
+  coverage: {
+    missing: PatternCoverage; mixed: PatternCoverage; nonInteractive: PatternCoverage;
+    small: PatternCoverage; eligible: PatternCoverage; reconciled: PatternCoverage;
+    groups: number; pricedGroups: number;
+  };
+  count: number;
+  patterns: EfficiencyPattern[];
+};
+
 export type SessionDetail = {
   available: boolean;
   prompts: Array<{ text: string; timestamp: string | null }>;

@@ -1,4 +1,8 @@
 import { describe, expect, test } from "bun:test";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { patternTitle } from "../src/views/data/pattern-copy";
+import { RecurringPatterns } from "../src/views/data/recurring";
 import { dashboardFixture } from "../tests/fixtures/dashboard";
 import { efficiencyPatterns } from "./efficiency-patterns";
 import { buildInsights, resolveScope } from "./insights";
@@ -37,6 +41,14 @@ describe("recurring input", () => {
       workflow: { high: { events: 12, perEvent: 6250 }, rest: { events: 2, perEvent: 12500 } },
       examples: [{ id: "demo2" }, { id: "demo5" }],
     } });
+  });
+
+  test("the shared headline states the exact cutoff even when twice the median is lower", () => {
+    const rows = group("demo", 4, 11, 10_000);
+    rows[4].inputTokens = 30_000;
+    const [pattern] = efficiencyPatterns(rows, prices, events).patterns;
+    expect(pattern.input?.baseline).toBe(10_000);
+    expect(patternTitle(pattern)).toBe("4 of 11 sessions used at least 50,000 input tokens");
   });
 
   test("minimums, a same-day burst, and a single extreme cannot create a checkpoint", () => {
@@ -110,6 +122,67 @@ describe("input cost share", () => {
     expect(report([...target, ...group("other", 0, 10, 50_000)]).count).toBe(0);
     expect(report([...target, ...peers.map(s => ({ ...s, cwd: "/other/target" }))]).count).toBe(0);
   });
+  test("accepts a quarter of tokens, and reserves a slot for the largest eligible cost gap", () => {
+    const edge = group("edge", 0, 10, 67_000);
+    expect(report([...edge, ...peers]).count).toBe(1);
+    expect(report([...group("over", 0, 10, 67_001), ...peers]).count).toBe(0);
+    const other = Array.from({ length: 7 }, (_, i) => group("input" + i, 4, 10, 10_000)).flat();
+    const result = report([...other, ...target, ...edge, ...peers]);
+    expect(result.count).toBe(9);
+    expect(result.patterns).toHaveLength(6);
+    expect(result.patterns.at(-1)).toMatchObject({ project: "edge", input: null, cost: { median: expect.any(Number) } });
+  });
+
+  test("includes exact 50% shares and ten-point gaps but rejects real shortfalls", () => {
+    const rates = { ...rate, input: 3e-6, cacheRead: 3e-7, output: 15e-6 };
+    const boundary = (input: number) => {
+      const rows = [...group("target", 0, 10, input), ...group("peer", 0, 8, 5000)].map(row => {
+        const cacheReadTokens = row.cwd.endsWith("target") ? 440_000 : 200_000;
+        const totalCost = row.inputTokens * rates.input + cacheReadTokens * rates.cacheRead + row.outputTokens * rates.output;
+        const raw = row.inputTokens + cacheReadTokens + row.outputTokens;
+        return { ...row, cacheReadTokens, raw, totalTokens: raw, totalCost,
+          modelBreakdowns: [{ ...row.modelBreakdowns[0], cacheReadTokens, cost: totalCost }] };
+      });
+      return efficiencyPatterns(rows, { ...prices, rateCard: { ...prices.rateCard, models: { [family]: rates } } }, events);
+    };
+    expect(boundary(49_000).patterns[0].cost?.median).toBeCloseTo(0.5);
+    expect(boundary(48_999).count).toBe(0);
+    const half = group("half", 0, 8, 22_000);
+    expect(report([...group("target", 0, 10, 33_000), ...half]).count).toBe(1);
+    expect(report([...group("target", 0, 10, 32_999), ...half]).count).toBe(0);
+    expect(report([...group("target", 6, 10, 21_999, 22_000), ...peers]).count).toBe(0);
+    expect(report([...group("target", 4, 10, 21_999, 30_000), ...peers]).count).toBe(0);
+  });
+
+  test("the peer median skips every matching checkout and counts only remaining dates", () => {
+    const same = group("alternate", 0, 4, 18_000).map(row => ({ ...row, cwd: "/other/TARGET" }));
+    const middle = group("middle", 0, 4, 14_000);
+    const low = group("low", 0, 4, 9000);
+    const rows = [...target, ...same, ...low, ...middle];
+    expect(report(rows).patterns[0].cost?.baseline).toBeCloseTo((9 / 31 + 14 / 36) / 2);
+    expect(report([...rows, ...group("extra", 0, 1, 12_000)]).patterns[0].cost?.baseline).toBeCloseTo(12 / 34);
+    expect(report([...target, ...same, ...peers.map(row => ({ ...row, day: "2026-07-01" }))]).count).toBe(0);
+  });
+
+  test("cost copy includes Antigravity writes recorded on either side of the comparison", () => {
+    const model = "gemini-4-neon";
+    for (const targetWrites of [true, false]) {
+      const rows = [...target, ...peers].map(row => {
+        const buckets = targetWrites || row.cwd.endsWith("peer")
+          ? { inputTokens: 0, cacheCreationTokens: row.inputTokens } : {};
+        return { ...row, ...buckets, agent: "antigravity", provider: "antigravity" as const,
+          family: model, modelsUsed: [model],
+          modelBreakdowns: [{ ...row.modelBreakdowns[0], ...buckets, modelName: model }] };
+      });
+      const report = efficiencyPatterns(rows, { ...prices, rateCard: { ...prices.rateCard, models: { [model]: rate } } }, events);
+      const html = renderToStaticMarkup(createElement(RecurringPatterns, {
+        report, data, target: null, onOpenSession: () => {}, onRated: () => {},
+      }));
+      expect(html).toContain("Uncached input and recorded cache writes accounted");
+      expect(html).toContain(targetWrites ? "cache writes $5.00" : "cache writes $0.00");
+    }
+  });
+
   test("one missing price or inconsistent contributor suppresses the comparison on either side", () => {
     const rows = [...target, ...peers];
     for (const index of [0, target.length]) {

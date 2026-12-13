@@ -42,6 +42,14 @@ function session(id: string, agent: string, model: string, buckets: Partial<Sess
 }
 const dashboard = (sessions: Session[]): DashboardData => ({ ...({} as DashboardData), sessions, models: [], unpricedModels: [], quotas: { available: false, collectedAt: "" } });
 
+test("cache hits include writes in incoming traffic at every level", () => {
+  const row = session("cache", "claude", "claude-opus-5", { inputTokens: 100, cacheCreationTokens: 300, cacheReadTokens: 600 });
+  const { volume, cacheComposition } = buildInsights(dashboard([row]), resolveScope(new URLSearchParams("range=all")));
+  for (const item of [volume, volume.providers[0], volume.models[0], cacheComposition, cacheComposition.providers[0]]) {
+    expect(item.cacheHitRate).toBeCloseTo(0.6);
+  }
+});
+
 describe("allowance profiles", () => {
   test("keeps allowance profiles on the whole corpus when the time range narrows", () => {
     const recentClaude = session("recent-claude", "claude", "claude-opus-5", {});

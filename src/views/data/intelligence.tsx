@@ -55,20 +55,24 @@ export function UsageIntelligence({
     pathTag,
     facets,
   });
-  const { insights, error } = useInsights(
+  const { insights, error, changingScope } = useInsights(
     { days, dateRange, providers, modelFamilies, pathTag, showCache, collectedAt: data.collectedAt,
       quotasCollectedAt: data.quotas.collectedAt, quotaRevision: data.quotaRevision,
-      indexKey: `${effort.status?.indexVersion}-${effort.status?.phase}` },
+      indexKey: effort.status ? `${effort.status.indexVersion}-${effort.status.phase}` : undefined },
     facets,
   );
   const focused = useRef<string | null>(null);
   useEffect(() => {
-    if (!insights || !effort.status || !patternTarget || focused.current === patternTarget) return;
+    if (!patternTarget || changingScope) {
+      focused.current = null;
+      return;
+    }
+    if (!insights || focused.current === patternTarget) return;
     const target = document.getElementById(`pattern-${patternTarget}`) ?? document.getElementById("patterns");
     target?.focus({ preventScroll: true });
     target?.scrollIntoView({ block: "center" });
     focused.current = patternTarget;
-  }, [insights, patternTarget, effort.status]);
+  }, [changingScope, insights, patternTarget]);
   // Only projects with effort evidence in the current scope, ordered by in-scope volume so the
   // projects worth comparing are first. The dashboard's project list is all-time and ignores the
   // range, agent, and path-tag filters, so most of its entries would open an empty board.
@@ -142,9 +146,11 @@ export function UsageIntelligence({
         pathTag={pathTag}
         showCache={showCache}
       />
-      <RecurringPatterns report={insights.efficiency.recurring} data={data} target={patternTarget}
-        onWiden={["1", "3", "7", "14"].includes(days) ? onWiden : undefined}
-        onRated={() => { onRated(); void effort.board.load(); }} onOpenSession={onOpenSession} />
+      {changingScope ? <p role="status">Updating results for these filters…</p> :
+        <RecurringPatterns filtered={facets.effort !== "all" || facets.outliers !== "all"}
+          report={insights.efficiency.recurring} data={data} target={patternTarget}
+          onWiden={["1", "3", "7", "14"].includes(days) ? onWiden : undefined}
+          onRated={() => { onRated(); void effort.board.load(); }} onOpenSession={onOpenSession} />}
       <EfficiencyFindings
         insights={insights}
         facets={facets}
