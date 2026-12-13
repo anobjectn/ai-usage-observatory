@@ -602,9 +602,10 @@ await test("date changes keep global agents and the chosen headroom through miss
     await waitFor(() => !!document.querySelector(".activity-pin"), "Quota number did not pin its day");
     const day = document.querySelector<HTMLSelectElement>('select[aria-label="Activity day"]')!;
     assert(day.value === data.daily[2].period && active("Codex"), "Quota number changed the day or headroom filter");
-    assert(document.querySelector(".activity-events button")?.getAttribute("aria-pressed") === "false", "Quota number activated the event filter");
+    assert(document.querySelector(".activity-events button")?.getAttribute("aria-pressed") === "true", "Quota number did not highlight its event card");
     clickMarker("path");
     await waitFor(() => !document.querySelector(".activity-pin"), "Quota guide did not toggle the same day off");
+    assert(!document.querySelector('.activity-events [aria-pressed="true"]'), "Unpinning left a card highlighted");
     assert(active("Codex"), "Unpinning a quota day changed the headroom filter");
     click(".activity-events button");
     await waitFor(() => active("Antigravity"), "The event did not highlight its provider");
@@ -1232,6 +1233,57 @@ await test("provider and project rankings follow the same selection and stack on
       expand().click();
       await waitFor(() => projectSplit() === "10,5,10,5", "Project split did not follow the pinned date");
       assert(doc.documentElement.scrollWidth <= width + 1, "Rankings overflowed the viewport");
+    } finally {
+      fixtureRoot.unmount();
+      remove();
+    }
+  }
+});
+
+await test("numbered quota markers reveal the exact event card without scrolling the page", async () => {
+  const now = Date.parse("2026-12-12T14:00:00Z");
+  const rows = antigravityDailyRows(now);
+  const reachedAt = rows.map((row) => Date.parse(`${row.period}T12:00:00Z`));
+  const history = antigravityQuotaHistory(now);
+  history.windows = (["antigravity", "codex"] as const).map((provider) => ({
+    provider, window: "fiveHour", reachedAt, reachedCount: reachedAt.length, lastReachedAt: reachedAt.at(-1)!,
+  }));
+  for (const width of [800, 390]) {
+    const { doc, root: fixtureRoot, remove } = frameRoot(width);
+    try {
+      fixtureRoot.render(
+        <div className="panel" style={{ marginTop: 350 }}>
+          <ProviderTimeline rows={rows} projectActivity={[]} activeProvider={null}
+            quotaHistory={history} timeZone="UTC" emptyText="No activity" headroomOverlay />
+        </div>,
+      );
+      await waitFor(() => doc.querySelectorAll(".activity-events button").length === 8, "Missing event cards");
+      const list = doc.querySelector<HTMLElement>(".activity-events")!;
+      const cards = [...list.querySelectorAll("button")];
+      const markers = [...doc.querySelectorAll(".activity-plot [data-event] circle")];
+      const inView = (button: HTMLButtonElement) => {
+        const card = button.getBoundingClientRect();
+        const strip = list.getBoundingClientRect();
+        return card.left >= strip.left - 1 && card.right <= strip.left + list.clientWidth + 1 &&
+          card.top >= strip.top - 1 && card.bottom <= strip.top + list.clientHeight + 1;
+      };
+      assert(!inView(cards[7]), "Fixture did not place the last card outside the visible list");
+      const pageTop = doc.defaultView!.scrollY;
+      // Two markers share each date. Move between providers on the last day, then back to the start.
+      for (const index of [7, 6, 0]) {
+        markers[index].dispatchEvent(new MouseEvent("click", { bubbles: true }));
+        const card = cards[index];
+        await waitFor(() => card.getAttribute("aria-pressed") === "true" && inView(card),
+          `Quota marker ${index + 1} did not reveal its card at ${width}px`);
+        assert(list.querySelectorAll('[aria-pressed="true"]').length === 1, "Multiple cards stayed highlighted");
+        const active = doc.defaultView!.getComputedStyle(card);
+        const idle = doc.defaultView!.getComputedStyle(cards[1]);
+        assert(active.borderColor !== idle.borderColor && active.backgroundColor !== idle.backgroundColor,
+          "Selected card did not receive its active border and background");
+        assert(doc.defaultView!.scrollY === pageTop, "Selecting a quota marker scrolled the page");
+        assert(doc.querySelector('.activity-tools [aria-pressed="true"]')?.textContent === "All agents",
+          "Selecting a quota marker changed the headroom filter");
+      }
     } finally {
       fixtureRoot.unmount();
       remove();

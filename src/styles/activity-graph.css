@@ -200,6 +200,7 @@
   display: flex;
   gap: var(--space-3);
   overflow-x: auto;
+  scroll-behavior: smooth;
   padding-block: var(--space-1);
   margin-top: var(--space-2);
 }

@@ -33,7 +33,7 @@ type TimelineProps = {
   active: number;
   pinned: boolean;
   onInspect: (index: number) => void;
-  onSelect: (index: number) => void;
+  onSelect: (index: number, marker?: QuotaMarker) => void;
   children: (geometry: PlotGeometry) => ReactNode;
 };
 
@@ -109,11 +109,11 @@ export function TimelinePlot({
         {!pinned && active >= 0 && !badges.some((b) => b.index === active) && (
           <path d={`M${x(active)} 28V${floor}`} stroke="var(--color-text-muted)" strokeDasharray="3 4" />
         )}
-        {/* Use the badge's column even when the circle extends into a neighboring
-            day. Only the event buttons below the plot focus a provider. */}
+        {/* Several providers can have badges on the same day. Preserve the exact
+            event as well as its column, even on a very narrow time scale. */}
         {badges.map(({ marker, cx, cy, index, radius }, i) => (
           <g key={marker.key} data-event={marker.key} aria-label={marker.label} className="activity-plot__event"
-            onClick={(event) => { event.stopPropagation(); onSelect(index); }}>
+            onClick={(event) => { event.stopPropagation(); onSelect(index, marker); }}>
             <path d={`M${cx} ${cy + radius}V${pinned && active === index ? top : floor}`} stroke={color(marker.provider)}
               strokeWidth={active === index ? 1.8 : 1.1} strokeDasharray="4 4" opacity={0.85} />
             <circle cx={cx} cy={cy} r={radius} fill={color(marker.provider)} />
@@ -152,10 +152,30 @@ export function QuotaEvents({ markers, timeZone, activeMarker, onSelect }: {
   activeMarker?: string;
   onSelect: (marker: QuotaMarker) => void;
 }) {
+  const selected = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    const button = selected.current;
+    const list = button?.parentElement;
+    if (!button || !list) return;
+    // Scroll only this list, never the page or the plot. The list stacks on phones.
+    const card = button.getBoundingClientRect();
+    const bounds = list.getBoundingClientRect();
+    const left = card.left - bounds.left;
+    const top = card.top - bounds.top;
+    const clippedX = left < 0 || left + card.width > list.clientWidth;
+    const clippedY = top < 0 || top + card.height > list.clientHeight;
+    if (clippedX || clippedY) {
+      list.scrollBy({
+        left: clippedX ? left + (card.width - list.clientWidth) / 2 : 0,
+        top: clippedY ? top + (card.height - list.clientHeight) / 2 : 0,
+      });
+    }
+  }, [activeMarker]);
   return (
     <div className="activity-events" role="group" aria-label="Focus on a quota event">
       {markers.map((marker, i) => (
         <button type="button" key={marker.key} style={tint(marker.provider)} aria-pressed={activeMarker === marker.key}
+          ref={activeMarker === marker.key ? selected : null}
           onClick={() => onSelect(marker)}>
           <b>{i + 1}</b>
           <span>{marker.label}<small>{markerTime(marker, timeZone)}</small></span>

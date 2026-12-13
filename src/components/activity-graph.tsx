@@ -10,7 +10,7 @@ import { dateRangeLabel } from "../time-range";
 import { useActivitySettings, type Layout } from "./activity-settings";
 import { Segmented } from "../views/chrome";
 
-export type ActivityFocus = { point: string; marker?: string } | null;
+export type ActivityFocus = { point: string; marker?: string; fromCard?: boolean } | null;
 export type GraphPoint = Record<ActivityProvider, number> & {
   period?: string;
   hour?: string;
@@ -49,7 +49,7 @@ type PlotProps = {
   active: number;
   pinned: boolean;
   onInspect: (index: number) => void;
-  onSelect: (index: number) => void;
+  onSelect: (index: number, marker?: QuotaMarker) => void;
 };
 
 /** One x coordinate per period across all panels. Every usage bar starts at the same
@@ -196,7 +196,7 @@ export function ActivityGraph({
     ? activeMarker : markers.find((marker) => marker.x === pointKey(rows[active])));
   // Event buttons temporarily focus a provider without changing the saved choice.
   // Keep that choice available even when the period has no readings for it.
-  const who = activeMarker?.provider ?? choice;
+  const who = focus?.fromCard && activeMarker ? activeMarker.provider : choice;
   const candidates = providerSeries.filter((p): p is Exclude<Provider, { key: "warp" }> =>
     p.key !== "warp" && (p.key === choice || p.key === who || providers.some(({ key }) => key === p.key)));
   const lines = candidates.flatMap(({ key }) =>
@@ -210,11 +210,11 @@ export function ActivityGraph({
     setShown(next);
     saveHeadroomLines(next);
   };
-  const select = (i: number, marker?: QuotaMarker) => {
+  const select = (i: number, marker?: QuotaMarker, source: "plot" | "card" = "plot") => {
     setHover(-1);
     const point = rows[i] && pointKey(rows[i]);
     const clear = marker ? marker.key === focus?.marker : point === focus?.point;
-    setFocus(!point || clear ? null : { point, marker: marker?.key });
+    setFocus(!point || clear ? null : { point, marker: marker?.key, fromCard: source === "card" });
   };
   const range = dateRangeLabel({ from: hourlyDate ?? rows[0].period!, to: hourlyDate ?? rows.at(-1)!.period! });
   return (
@@ -248,7 +248,7 @@ export function ActivityGraph({
             );
           })}
           {markers.length > 0 && <button type="button" aria-pressed={events} onClick={() => {
-            if (activeMarker) setFocus(null);
+            if (focus?.marker) setFocus(focus.fromCard ? null : { point: focus.point });
             setEvents(!events);
           }}><i />Quota events</button>}
         </div>
@@ -261,7 +261,7 @@ export function ActivityGraph({
               <button type="button" key={key} style={key === "all" ? undefined : tint(key)} aria-pressed={who === key}
                 onClick={() => {
                   setHeadroom(key);
-                  if (focus?.marker) setFocus({ point: focus.point });
+                  if (focus?.fromCard) setFocus({ point: focus.point });
                 }}>{label}</button>
             ))}
             {!scoped.length && <small role="status">No readings for this period</small>}
@@ -274,7 +274,7 @@ export function ActivityGraph({
         <Reading rows={rows} index={active} providers={providers} cost={cost} />
         {events && markers.length > 0 && (
           <QuotaEvents markers={markers} timeZone={timeZone} activeMarker={activeMarker?.key}
-            onSelect={(marker) => select(rows.findIndex((row) => pointKey(row) === marker.x), marker)} />
+            onSelect={(marker) => select(rows.findIndex((row) => pointKey(row) === marker.x), marker, "card")} />
         )}
         {selectedEvent && (
           <div className="activity-event-note">
