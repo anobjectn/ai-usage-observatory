@@ -337,9 +337,9 @@ export function App() {
     const navigate = () => {
       convertLegacyViewUrl();
       setView(initialView());
-      const target = comparisonTarget();
-      setPatternTarget(target);
-      if (target) setDataFacets(resetReviewFilters);
+      // Back from a session resumes the existing review. Only opening a new
+      // comparison from Overview resets the review controls in navigateToView.
+      setPatternTarget(comparisonTarget());
       setFocusSessionId(initialSessionId());
       const filters = parseUrlFilters(window.location.search);
       setAgent(filters.agent);

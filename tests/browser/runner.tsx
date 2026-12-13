@@ -1910,10 +1910,14 @@ await test("efficiency signal opens a focused comparison and preserves filters",
     await checkRefresh(".finding-pagination button:last-child", ".findings-split__list");
     await waitFor(() => document.querySelector(".finding-pagination small")?.textContent?.includes("page 2") === true, "Paging did not finish");
     assert(comparison.isConnected && open?.isConnected, "Paging remounted the comparison and lost open quota details");
-    click(".pattern-actions a");
-    await waitFor(() => location.search.includes("view=sessions") && Boolean(document.querySelector(".session-table")), "Session did not open");
-    history.back();
-    await waitFor(() => document.activeElement?.matches(target) === true, "Back lost the comparison");
+    const openExampleAndReturn = async () => {
+      click(".pattern-actions a");
+      await waitFor(() => location.search.includes("view=sessions") && Boolean(document.querySelector(".session-table")), "Session did not open");
+      history.back();
+      await waitFor(() => document.activeElement?.matches(target) === true, "Back lost the comparison");
+    };
+    await openExampleAndReturn();
+    assert(document.querySelector(".finding-pagination small")?.textContent?.includes("page 2"), "Back reset the review page");
     failQuota = true;
     click(".pattern-examples summary");
     await waitFor(() => document.querySelector(".pattern-examples")?.textContent?.includes("No reliable movement") === true, "Failed quota request kept loading");
@@ -1930,6 +1934,8 @@ await test("efficiency signal opens a focused comparison and preserves filters",
     assert(Boolean(document.querySelector(".pattern")), "The high-effort comparison was lost");
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     assert(document.activeElement === selector(), "Comparison took focus away from the effort control");
+    await openExampleAndReturn();
+    assert(selector().value === "value:high", "Back reset the effort filter");
     failStatus = false;
     const indexToggle = ".effort-index-actions button:first-child";
     click(indexToggle);
