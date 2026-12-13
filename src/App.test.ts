@@ -598,7 +598,18 @@ test("a failed detail request is not reported as a missing indexed record", () =
   expect(html).toContain('role="alert"');
   expect(html).toContain("The local API may be unavailable.");
   expect(html).toContain(">Retry</button>");
-  expect(html).not.toContain("The indexed record is no longer available locally.");
+  expect(html).not.toContain("The local transcript is unavailable.");
+});
+
+test("a missing transcript keeps session counts and a retry action", () => {
+  const html = renderToStaticMarkup(createElement(SessionDetailPanel, {
+    session: session({}), loading: false, effortStatus: null, onRetry: () => {},
+    detail: { available: false, prompts: [], outputs: [], tools: [], files: [], additions: 0, deletions: 0, eventsRead: 0 },
+  }));
+  expect(html).toContain("The local transcript is unavailable.");
+  expect(html).toContain("Input 10 tokens · Output 5 tokens · Cache reads 20 tokens");
+  expect(html).not.toContain("Cache writes 0");
+  expect(html).toContain(">Retry</button>");
 });
 
 test("provider totals carry model \u00d7 effort subtotals and keep the remainder visible", () => {

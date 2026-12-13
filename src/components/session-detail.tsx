@@ -864,7 +864,11 @@ export function SessionDetailPanel({
   if (!warp && !antigravity && !detail?.available)
     return (
       <div className="session-detail session-detail--empty">
-        The indexed record is no longer available locally.
+        <p>The local transcript is unavailable. These counts come from the session summary.</p>
+        <p>Input {session.inputTokens.toLocaleString()} tokens · Output {session.outputTokens.toLocaleString()} tokens
+          {showCache && <> · Cache reads {session.cacheReadTokens.toLocaleString()} tokens</>}
+          {session.cacheCreationTokens > 0 && <> · Cache writes {session.cacheCreationTokens.toLocaleString()} tokens</>}</p>
+        {onRetry && <button type="button" className="secondary-button" onClick={onRetry}>Retry</button>}
       </div>
     );
   const models = session.modelBreakdowns.length
