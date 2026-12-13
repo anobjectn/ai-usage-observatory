@@ -21,6 +21,26 @@ clients can write only through a loopback host. Endpoints with JSON bodies requi
 `application/json` and validate their payloads before writing. Invalid input returns 400;
 an unsupported content type returns 415.
 
+## Activity charts and date selection
+
+Overview and Explorer share the rolling and calendar date controls. A day, Monday–Sunday
+week, month or custom interval uses inclusive dates in the reporting time zone. A single day
+shows sessions by their last activity hour. Longer periods use daily totals and include quiet
+days through today so that quota observations and reaches stay on the time axis. To bound
+rendering for intervals over 3,660 days, the timeline trims empty edges and uses only
+observed dates if the remaining span still exceeds that limit.
+
+Select a day or hour to pin its token breakdown below the plot. The two tables show project
+totals split by provider and provider totals across all projects. Hiding cache changes visible
+token counts while preserving estimated API costs. A numbered marker selects the corresponding
+quota event card without changing the headroom filter. Selecting a card directly temporarily
+focuses its provider. Select it again to clear the selection.
+
+Chart layout, measure and the chosen headroom provider persist locally. The default shows
+all agents. The chart includes in-scope providers with quota readings even when they have
+no local token activity. A weekly point uses the last observation in the bucket, and a
+five-hour point uses the lowest remaining balance.
+
 ## In-app update
 
 `bun run start` runs `scripts/launcher.ts`. The launcher spawns `server/index.ts` in its own
