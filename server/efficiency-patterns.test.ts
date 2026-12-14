@@ -3,6 +3,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { PatternExplanation, patternScope, patternTitle } from "../src/views/data/pattern-copy";
 import { RecurringPatterns } from "../src/views/data/recurring";
+import { practiceGuides } from "../tests/fixtures/practice-guides";
 import { dashboardFixture } from "../tests/fixtures/dashboard";
 import { efficiencyPatterns } from "./efficiency-patterns";
 import { buildInsights, resolveScope } from "./insights";
@@ -156,7 +157,7 @@ describe("recurring input", () => {
     }));
     expect(claudeHtml).toContain("Claude recorded no cache writes");
     expect(claudeHtml).toContain("pause after the first working result");
-    expect(claudeHtml).toContain("https://code.claude.com/docs/en/best-practices");
+    expect(claudeHtml).toContain(`href="${practiceGuides.anthropic.checkpoint}"`);
     expect(claudeHtml).toContain('referrerPolicy="no-referrer"');
     expect(claudeHtml).toContain("12 events");
     expect(claudeHtml).toContain("1 event<");

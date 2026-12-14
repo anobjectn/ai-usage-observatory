@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { geminiGuides, practiceGuides } from "../tests/fixtures/practice-guides";
 import { AgentFollowUp } from "../src/views/data/agent-follow-up";
 import { EfficiencyFindings } from "../src/views/data/efficiency";
 import { investigationPrompt } from "../src/views/data/investigation";
@@ -147,16 +148,17 @@ describe("efficiency findings", () => {
       expect(groups).toHaveLength(1);
       const group = groups[0];
       const finding = group.findings[0];
-      return renderToStaticMarkup(createElement(AgentFollowUp, {
+      const html = renderToStaticMarkup(createElement(AgentFollowUp, {
         topic: finding.ruleId, provider: group.provider, model: group.model, evidence: { group, finding },
       }));
+      return html.match(/href="([^"]+)"/)?.[1];
     };
     for (const cache of ["exclude", "include"]) {
-      expect(guide(cache, [main])).toContain("aistudio.google.com/docs/caching");
-      expect(guide(cache, [{ ...main, cacheCreationTokens: 0 }, { ...other, cacheReadTokens: 0 }])).toContain("#usagemetadata-fields");
-      expect(guide(cache, [{ ...main, cacheReadTokens: 1 }])).toContain("#usagemetadata-fields");
+      expect(guide(cache, [main])).toBe(geminiGuides["cold-cache"]);
+      expect(guide(cache, [{ ...main, cacheCreationTokens: 0 }, { ...other, cacheReadTokens: 0 }])).toBe(practiceGuides.antigravity["cold-cache"]);
+      expect(guide(cache, [{ ...main, cacheReadTokens: 1 }])).toBe(practiceGuides.antigravity["cold-cache"]);
       expect(guide(cache, [{ ...main, modelName: "other", cacheReadTokens: 0, cacheCreationTokens: 0 },
-        { ...other, modelName: model }])).toContain("aistudio.google.com/docs/caching");
+        { ...other, modelName: model }])).toBe(geminiGuides["cold-cache"]);
     }
   });
 

@@ -10,6 +10,7 @@ import { Sessions } from "../../src/views/sessions";
 import { TimeRangeControl } from "../../src/views/chrome";
 import { QuickOverviewModal } from "../../src/components/app-modals";
 import { QuotaDials } from "../../src/components/quota-cards";
+import { geminiGuides, practiceGuides } from "../fixtures/practice-guides";
 import { antigravityDailyRows, antigravityQuotaFixture, antigravityQuotaHistory, antigravitySessionFixture, dashboardFixture, quickQuotaFixture } from "../fixtures/dashboard";
 import { EffortByDay, ProviderTimeline } from "../../src/components/activity-charts";
 import { ChartPinProvider } from "../../src/components/chart-pins";
@@ -2226,14 +2227,19 @@ await test("Antigravity cache guides stay tied to contributors when Show cache c
   history.replaceState({}, "", "?view=sources&range=all&cache=0");
   try {
     appRoot.render(<App />);
-    const guide = (id: string) => document.querySelector(`.finding__open[href*="session=${id}"]`)
-      ?.closest(".finding-group")?.querySelector('[data-rule="cold-cache"] .agent-follow-up a')?.getAttribute("href");
+    const guide = (id: string, rule: string) => document.querySelector(`.finding__open[href*="session=${id}"]`)
+      ?.closest(".finding-group")?.querySelector(`[data-rule="${rule}"] .agent-follow-up a`)?.getAttribute("href");
+    const expected = [
+      ["cache-guide-0", "cold-cache", geminiGuides["cold-cache"]],
+      ["cache-guide-1", "cold-cache", practiceGuides.antigravity["cold-cache"]],
+      ["cache-guide-1", "model-switch", practiceGuides.antigravity["model-switch"]],
+    ] as const;
     for (const scope of ["cache excluded", "cache included"]) {
       await waitFor(() => Boolean(document.querySelector('.data-facets[aria-busy="false"]')?.textContent?.includes(scope)
-        && guide("cache-guide-0") && guide("cache-guide-1")), "Missing cache findings with " + scope);
-      assert(guide("cache-guide-0") === "https://aistudio.google.com/docs/caching", "Wrong Gemini guide with " + scope);
-      assert(guide("cache-guide-1") === "https://antigravity.google/docs/sdk/observability/#usagemetadata-fields",
-        "Wrong mixed-model guide with " + scope);
+        && expected.every(([id, rule]) => guide(id, rule))), "Missing Antigravity findings with " + scope);
+      for (const [id, rule, url] of expected) {
+        assert(guide(id, rule) === url, `Wrong ${rule} guide for ${id} with ${scope}`);
+      }
       if (scope === "cache excluded") click(".cache-control input");
     }
   } finally {
@@ -2290,7 +2296,7 @@ await test("disabled insights clear open quota details before the status poll", 
     assert(!document.querySelector(".effort-index-actions") && document.body.textContent?.includes("Waiting for the latest privacy settings."),
       "Old indexing controls survived a cross-tab change");
     assert(!document.querySelector(".pattern")?.textContent?.includes("Prompt copied."), "Copy feedback survived a topic change");
-    assert(document.querySelector(".pattern .agent-follow-up a")?.getAttribute("href")?.endsWith("#write-a-specific-prompt"), "Old checkpoint guide survived");
+    assert(document.querySelector(".pattern .agent-follow-up a")?.getAttribute("href") === practiceGuides.anthropic.input, "Old checkpoint guide survived");
     assert(document.querySelector("#effort-analysis")?.getAttribute("tabindex") === "-1", "Disabled effort target cannot take focus");
   } finally {
     appRoot.unmount();
@@ -2379,7 +2385,7 @@ await test("efficiency signal opens a focused comparison and preserves filters",
     assert(document.querySelector(".measure-grid")?.textContent?.includes("includes cache reads even when hidden"), "Missing cache composition scope");
     assert(comparison.textContent?.includes("assistant usage events each,"), "Missing space after the event unit in Data");
     const guide = comparison.querySelector<HTMLAnchorElement>(".agent-follow-up a")!;
-    assert(guide.href === "https://code.claude.com/docs/en/best-practices#review-against-your-spec" && guide.referrerPolicy === "no-referrer", "Missing private practice link");
+    assert(guide.href === practiceGuides.anthropic.checkpoint && guide.referrerPolicy === "no-referrer", "Missing private practice link");
     click(".pattern .agent-follow-up summary");
     const clipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
     let copied = "";

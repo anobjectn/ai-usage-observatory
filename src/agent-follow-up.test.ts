@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { geminiGuides, practiceGuides } from "../tests/fixtures/practice-guides";
 import { investigationPrompt } from "./views/data/investigation";
 import type { FindingGroup } from "./views/data/insights";
 import { AgentFollowUp } from "./views/data/agent-follow-up";
@@ -9,41 +10,37 @@ describe("practice references", () => {
   const render = (provider: "anthropic" | "codex" | "antigravity", topic: string, model: string, includeCost = false) =>
     renderToStaticMarkup(createElement(AgentFollowUp, { provider, topic, model, includeCost }));
 
-  test("each supported observation gets the correct provider guide", () => {
-    const topics = ["checkpoint", "input", "cost", "split-session", "model-switch", "cold-cache"];
-    const cases = [
-      ["anthropic", "claude-example", ["#review-against-your-spec", "#write-a-specific-prompt", "#model-pricing",
-        "#keep-cost-and-context-down", "#setting-your-model", "#caching-strategies-and-considerations"]],
-      ["codex", "gpt-example", ["#prompting-codex", "#prompting-codex",
-        "pricing#text-tokens", "#start-a-new-chat-with-new", "#choosing-a-model", "#how-prefix-matching-works"]],
-      ["antigravity", "gemini-example", ["#build-a-layered-verification-loop", "#active-working-set-vs-on-demand-search",
-        "aistudio.google.com/docs/pricing", "#keep-long-sessions-sharp-in-antigravity", "#select-a-model", "#usagemetadata-fields"]],
-    ] as const;
-    for (const [provider, model, destinations] of cases) {
-      topics.forEach((topic, index) => {
-        const html = render(provider, topic, model);
-        const url = html.match(/href="([^"]+)"/)?.[1] ?? "";
-        expect(url.endsWith(destinations[index])).toBe(true);
-        expect(html).toContain('rel="noopener noreferrer"');
-        expect(html).toContain('referrerPolicy="no-referrer"');
-        expect(url).not.toContain(model);
-        if (provider !== "anthropic") expect(url).not.toContain("claude.com");
-      });
-    }
-  });
+  function destinations(html: string) {
+    return Array.from(html.matchAll(/<a [^>]*>/g), ([link]) => {
+      expect(link).toContain('rel="noopener noreferrer"');
+      expect(link).toContain('referrerPolicy="no-referrer"');
+      return link.match(/href="([^"]+)"/)?.[1];
+    });
+  }
 
-  test("combined cards keep both guides and alternate Antigravity models avoid Gemini-specific pricing", () => {
-    const combined = render("antigravity", "input", "gemini-example", true);
-    expect(combined.match(/<a /g)).toHaveLength(2);
-    expect(combined).toContain("active-working-set-vs-on-demand-search");
-    expect(combined).toContain("aistudio.google.com/docs/pricing");
-    expect(render("antigravity", "cost", "other", true).match(/<a /g)).toHaveLength(1);
-    expect(render("antigravity", "cost", "other")).toContain("observability/#token-usage-tracking");
-    expect(render("antigravity", "cold-cache", "other")).toContain("#usagemetadata-fields");
+  test("each supported observation gets the correct provider guide", () => {
+    const cases = [
+      ["anthropic", "claude-example", practiceGuides.anthropic],
+      ["codex", "gpt-example", practiceGuides.codex],
+      ["antigravity", "other", practiceGuides.antigravity],
+      // A Gemini model name alone does not establish who contributed cache traffic.
+      ["antigravity", "gemini-example", { ...practiceGuides.antigravity, cost: geminiGuides.cost }],
+    ] as const;
+    for (const [provider, model, guides] of cases) {
+      for (const [topic, expected] of Object.entries(guides)) {
+        expect(destinations(render(provider, topic, model))).toEqual([expected]);
+      }
+    }
     expect(render("codex", "unknown", "other")).toBe("");
     expect(render("codex", "checkpoint", "gpt-example")).not.toContain("pause after");
-    expect(render("antigravity", "cost", "claude-example")).toContain("#model-pricing");
-    expect(render("antigravity", "cost", "gpt-example")).toContain("#text-tokens");
+  });
+
+  test("combined cards and Antigravity pricing use the exact guides for the model", () => {
+    expect(destinations(render("antigravity", "input", "gemini-example", true)))
+      .toEqual([practiceGuides.antigravity.input, geminiGuides.cost]);
+    expect(destinations(render("antigravity", "cost", "other", true))).toEqual([practiceGuides.antigravity.cost]);
+    expect(destinations(render("antigravity", "cost", "claude-example"))).toEqual([practiceGuides.anthropic.cost]);
+    expect(destinations(render("antigravity", "cost", "gpt-example"))).toEqual([practiceGuides.codex.cost]);
   });
 });
 
