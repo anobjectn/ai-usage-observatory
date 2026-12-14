@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { AgentFollowUp } from "../src/views/data/agent-follow-up";
+import { EfficiencyFindings } from "../src/views/data/efficiency";
 import { investigationPrompt } from "../src/views/data/investigation";
 import { OutlierSessions } from "../src/views/data/outliers";
 import type { DashboardData, Session } from "../src/types";
@@ -113,8 +114,16 @@ describe("efficiency findings", () => {
       period: index === 0 ? "2026/07/01" : "2026-07-01", metadata: { lastActivity: "" },
     }));
     const scope = resolveScope(new URLSearchParams("range=custom&from=2026-07-01&to=2026-07-01&finding=cold-cache"));
-    const { groups } = buildInsights(dashboard(rows), scope).efficiency;
+    const insights = buildInsights(dashboard(rows), scope);
+    const { groups } = insights.efficiency;
     expect(groups).toHaveLength(rows.length);
+    const html = renderToStaticMarkup(createElement(EfficiencyFindings, {
+      insights, facets: scope, updating: false, effortBySession: new Map(),
+      onChange: () => {}, onOpenSession: () => {},
+    }));
+    const day = new Date(2026, 6, 1).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+    expect(html).toContain(`<time dateTime="2026-07-01">${day}</time>`);
+    expect(html).not.toContain("no timestamp");
     for (const group of groups) {
       expect(group.date).toBeNull();
       const prompt = investigationPrompt({ group, finding: group.findings[0] }, new URL("http://localhost/"));

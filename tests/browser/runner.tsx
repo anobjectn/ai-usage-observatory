@@ -2227,12 +2227,13 @@ await test("Antigravity cache guides stay tied to contributors when Show cache c
   try {
     appRoot.render(<App />);
     const guide = (id: string) => document.querySelector(`.finding__open[href*="session=${id}"]`)
-      ?.closest(".finding-group")?.querySelector(".agent-follow-up a")?.getAttribute("href");
+      ?.closest(".finding-group")?.querySelector('[data-rule="cold-cache"] .agent-follow-up a')?.getAttribute("href");
     for (const scope of ["cache excluded", "cache included"]) {
       await waitFor(() => Boolean(document.querySelector('.data-facets[aria-busy="false"]')?.textContent?.includes(scope)
         && guide("cache-guide-0") && guide("cache-guide-1")), "Missing cache findings with " + scope);
       assert(guide("cache-guide-0") === "https://aistudio.google.com/docs/caching", "Wrong Gemini guide with " + scope);
-      assert(guide("cache-guide-1")?.endsWith("#usagemetadata-fields"), "Wrong mixed-model guide with " + scope);
+      assert(guide("cache-guide-1") === "https://antigravity.google/docs/sdk/observability/#usagemetadata-fields",
+        "Wrong mixed-model guide with " + scope);
       if (scope === "cache excluded") click(".cache-control input");
     }
   } finally {

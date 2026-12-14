@@ -3,6 +3,7 @@ import { AgentFollowUp } from "./agent-follow-up";
 import { ComboPill } from "../../components/effort";
 import { type DecodedSessionEffort } from "../../hooks/use-effort";
 import { familyOf } from "../../model-family";
+import { readableDate } from "../../time-range";
 import { compactTokens, type DataFacets, type Insights, percent, providerColor, providerLabel, sessionHref, shortDate } from "./insights";
 
 export function EfficiencyFindings({
@@ -102,7 +103,7 @@ export function EfficiencyFindings({
                   <i style={{ background: providerColor(group.provider) }} />
                   <span className="finding__where">{providerLabel(group.provider)} · {group.project} ·</span>
                   {group.date ? <time dateTime={group.date}>{shortDate(group.date)}</time>
-                    : group.reportingDay ? <time dateTime={group.reportingDay}>{group.reportingDay}</time>
+                    : group.reportingDay ? <time dateTime={group.reportingDay}>{readableDate(group.reportingDay)}</time>
                     : <span>{shortDate(null)}</span>}
                 </span>
                 <span className="finding-group__totals">
@@ -118,7 +119,7 @@ export function EfficiencyFindings({
               </div>
               <ol className="finding-group__findings">
                 {group.findings.map((finding) => (
-                  <li key={`${finding.ruleId}-${finding.headline}`} className={`finding severity-${finding.severity}`}>
+                  <li key={`${finding.ruleId}-${finding.headline}`} data-rule={finding.ruleId} className={`finding severity-${finding.severity}`}>
                     <div className="finding__top">
                       <span className="finding__rule">{rules.find((rule) => rule.id === finding.ruleId)?.label ?? finding.ruleId}</span>
                       <p className="finding__headline">{finding.headline}</p>
