@@ -3,7 +3,7 @@ import { Cell, Pie, PieChart, ResponsiveContainer } from "recharts";
 import { foldEffort } from "../../effort-model";
 import { familyOf } from "../../model-family";
 import { modelGroup } from "../../provider";
-import type { EffortAggregate, EffortGroupRow, EffortSummary } from "../../types";
+import type { EffortAggregate, EffortGroupRow, EffortIndexStatus, EffortSummary } from "../../types";
 import {
   ComboPill,
   EFFORT_COMBO_AGENT,
@@ -46,12 +46,15 @@ function providerSummary(rows: EffortGroupRow[]): EffortSummary | null {
 function ProviderEffortPie({
   provider,
   aggregate,
+  effortStatus,
 }: {
   provider: Provider;
   aggregate: EffortAggregate | null;
+  effortStatus?: EffortIndexStatus | null;
 }) {
+  const status = effortStatus ?? aggregate?.status ?? null;
   // Model rows carry no agent; only Antigravity writes Gemini effort rows, so its pie reads them.
-  const rows = (aggregate?.rows ?? []).filter((row) => modelGroup(row.key, EFFORT_COMBO_AGENT) === provider);
+  const rows = status?.enabled === false ? [] : (aggregate?.rows ?? []).filter((row) => modelGroup(row.key, EFFORT_COMBO_AGENT) === provider);
   const summary = providerSummary(rows);
   const pie = (summary?.levels ?? [])
     .filter((level) => level.tokens > 0)
@@ -82,7 +85,7 @@ function ProviderEffortPie({
     <section className="provider-effort">
       <span className="overline">EFFORTS ACROSS ALL {label.toUpperCase()}</span>
       <p>Unfiltered corpus distribution; the session filters and rule chips below do not change it.</p>
-      <EffortState status={aggregate?.status ?? null} summary={summary}>
+      <EffortState status={status} summary={summary}>
         {summary && (
           <>
             <div
@@ -149,12 +152,14 @@ export function AllowanceProfiles({
   updating,
   profiles,
   modelEffort,
+  effortStatus,
   policy,
   onPolicyChange,
 }: {
   updating: boolean;
   profiles: ProfileCard[];
   modelEffort: EffortAggregate | null;
+  effortStatus?: EffortIndexStatus | null;
   policy: AllowancePolicy;
   onPolicyChange: (policy: AllowancePolicy) => void;
 }) {
@@ -236,7 +241,7 @@ export function AllowanceProfiles({
                 </dl>
                 <footer>rubric {profile.rubricVersion}</footer>
               </div>
-              <ProviderEffortPie provider={provider} aggregate={modelEffort} />
+              <ProviderEffortPie provider={provider} aggregate={modelEffort} effortStatus={effortStatus} />
             </article>
           );
         })}

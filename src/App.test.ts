@@ -598,7 +598,18 @@ test("a failed detail request is not reported as a missing indexed record", () =
   expect(html).toContain('role="alert"');
   expect(html).toContain("The local API may be unavailable.");
   expect(html).toContain(">Retry</button>");
-  expect(html).not.toContain("The indexed record is no longer available locally.");
+  expect(html).not.toContain("The local transcript is unavailable.");
+});
+
+test("a missing transcript keeps session counts and a retry action", () => {
+  const html = renderToStaticMarkup(createElement(SessionDetailPanel, {
+    session: session({}), loading: false, effortStatus: null, onRetry: () => {},
+    detail: { available: false, prompts: [], outputs: [], tools: [], files: [], additions: 0, deletions: 0, eventsRead: 0 },
+  }));
+  expect(html).toContain("The local transcript is unavailable.");
+  expect(html).toContain("Input 10 tokens · Output 5 tokens · Cache reads 20 tokens");
+  expect(html).not.toContain("Cache writes 0");
+  expect(html).toContain(">Retry</button>");
 });
 
 test("provider totals carry model \u00d7 effort subtotals and keep the remainder visible", () => {
@@ -808,7 +819,9 @@ test("session quota context uses account-level, non-additive language", () => {
   // The header states the session's own change per cycle; the range moves to the tooltip.
   expect(text).toContain("QUOTA IMPACT −49.3% 5h");
   expect(html).toContain("Closing reading: 0.3% (5h) remaining.");
-  expect(html).toContain("Up to 2 other local Codex sessions overlapped");
+  expect(html).toContain("2 other local Codex sessions overlapped");
+  expect(html).not.toContain("up to 2 at once");
+  expect(html).not.toContain("No local session overlap was recorded");
   expect(html).toContain("account or seat-level observations");
   expect(html).toContain("never additive");
   expect(html).toContain("the window reset, then fell from 100% to 75%");
@@ -1354,4 +1367,33 @@ test("sessionQuotaEvents places limit hits and banked resets between two adjacen
     "Banked reset applied · Reset 5h",
   ]);
   expect(sessionQuotaEvents({ ...history, available: false }, 0, 5000)).toEqual([]);
+});
+
+test("insight comparisons stay mounted through refreshes and paging but not price or scope changes", async () => {
+  const { insightsRequest } = await import("./views/data/insights");
+  const rateCard: DashboardData["rateCard"] = {
+    status: "cached", fetchedAt: null,
+    models: { example: { input: 1, output: 1, cacheRead: 1, cacheWrite5m: 1, cacheWrite1h: null } },
+  };
+  const scope = { days: "7", dateRange: { from: "2026-07-01", to: "2026-07-07" }, providers: [], modelFamilies: [], pathTag: "", showCache: false, rateCard, unpricedModels: [] };
+  const facets = { outliers: "all", finding: "all", effort: "all", findingPage: 1, policy: "capture" } as const;
+  const first = { ...scope, collectedAt: "2026-07-07T12:00:00Z" };
+  const { key, query } = insightsRequest(first, facets);
+  // A routine snapshot refresh changes collectedAt and copies the same rate card into a new object.
+  const refreshed = { ...scope, collectedAt: "2026-07-07T12:01:00Z", rateCard: structuredClone(rateCard) };
+  expect(insightsRequest(refreshed, facets).key).toBe(key);
+  const models = rateCard.models;
+  const reordered = insightsRequest({ ...scope, rateCard: { ...rateCard, models: { other: null, ...models } },
+    unpricedModels: ["other", "missing"] }, facets);
+  expect(insightsRequest({ ...scope, rateCard: { status: "live", fetchedAt: refreshed.collectedAt, models: { ...models, other: null } },
+    unpricedModels: ["missing", "other"] }, facets).key).toBe(reordered.key);
+  const paged = insightsRequest(scope, { ...facets, finding: "cold-cache", findingPage: 3, policy: "headroom" });
+  expect(paged.key).toBe(key);
+  expect(paged.query).not.toBe(query);
+  for (const changed of [
+    insightsRequest({ ...scope, unpricedModels: ["example"] }, facets),
+    insightsRequest({ ...scope, rateCard: { ...rateCard, models: {} } }, facets),
+    insightsRequest({ ...scope, dateRange: { from: "2026-07-02", to: "2026-07-08" } }, facets),
+    insightsRequest(scope, { ...facets, effort: "value:high" }),
+  ]) expect(changed.key).not.toBe(key);
 });

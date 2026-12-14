@@ -114,6 +114,14 @@ test("dashboard ETags expose failure, recovery, and annotation changes", async (
 describe("advice lifecycle", () => {
   const finding = { ruleId: "fixture-rule@1", dedupeKey: "all", severity: "notice" as const, scope: { scope: "all" }, evidence: { n: 1 } };
 
+  test("retired cache advice resolves on collection and keeps its history", async () => {
+    const { upsertAdvice, listAdvice } = await import("./store");
+    const { reconcileAdvice } = await import("./advice");
+    const saved = upsertAdvice({ ...finding, ruleId: "cache-write-amortization@1" });
+    reconcileAdvice({ profiles: [], outliers: { count: 0, tokenShare: 0 } });
+    expect(listAdvice().find(entry => entry.id === saved.id)).toMatchObject({ state: "resolved", evidence: finding.evidence });
+  });
+
   test("an action on an unknown advice id is a 404 and records nothing", async () => {
     const before = (db.query("SELECT COUNT(*) AS count FROM usage_advice_events").get() as { count: number }).count;
     const response = await request("/api/advice/999999/dismiss", "POST", {});
@@ -140,6 +148,34 @@ describe("advice lifecycle", () => {
 test("a malformed percent-encoded session id is a 400", async () => {
   expect((await request("/api/sessions/%E0%A4%A/annotations", "PUT", { tags: [], note: "" })).status).toBe(400);
   expect((await request("/api/sessions/%/detail")).status).toBe(400);
+});
+
+test("rate changes, withheld prices and index deletion invalidate conditional reads", async () => {
+  db.run("SAVEPOINT pricing_revision");
+  try {
+    const tags = async () => Promise.all(["/api/dashboard", "/api/insights"].map(async path =>
+      (await request(path)).headers.get("etag")!));
+    const original = await tags();
+    snapshot.rateCard.models.fixture = { input: 1, cacheRead: 1, output: 1, cacheWrite5m: 1, cacheWrite1h: null };
+    const priced = await tags();
+    snapshot.rateCard.fetchedAt = "2026-07-07T00:00:00Z";
+    const refreshed = await tags();
+    expect(refreshed[0]).not.toBe(priced[0]);
+    expect(refreshed[1]).toBe(priced[1]);
+    snapshot.unpricedModels.push("fixture");
+    const withheld = await tags();
+    for (const i of [0, 1]) {
+      expect(priced[i]).not.toBe(original[i]);
+      expect(withheld[i]).not.toBe(priced[i]);
+    }
+    const check = (tag: string) => request("/api/insights", "GET", undefined, { "if-none-match": tag });
+    expect((await check(withheld[1])).status).toBe(304);
+    await request("/api/effort/derived", "DELETE");
+    expect((await check(withheld[1])).status).toBe(200);
+  } finally {
+    db.run("ROLLBACK TO pricing_revision");
+    db.run("RELEASE pricing_revision");
+  }
 });
 
 test("the insights ETag changes when pending activity changes the phase at the same index version", async () => {

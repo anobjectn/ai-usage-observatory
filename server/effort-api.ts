@@ -798,6 +798,8 @@ export function buildEffortEvidence(snapshot: DashboardData, scope: EffortScope)
     if (!found) return { session, buckets: null, summary: null };
     const fields = ["inputTokens", "outputTokens", "cacheReadTokens", "cacheCreationTokens"] as const;
     if (status.phase === "ready" && status.quality === "ok" &&
+        found.every(row => row.observations > 0) &&
+        found.reduce((sum, row) => sum + row.tokens, 0) === session.totalTokens &&
         fields.every(field => found.reduce((sum, row) => sum + row[field], 0) === session[field])) {
       const count = found.reduce((sum, row) => sum + row.observations, 0);
       if (count > 0) events.set(session.sessionId, count);
@@ -844,7 +846,7 @@ export function buildEffortEvidence(snapshot: DashboardData, scope: EffortScope)
       mask.toString(16),
     ];
   });
-  return { digest: { version: 2 as const, families, efforts, combos, rows }, events, effortAvailable: analysisAvailable(status) };
+  return { digest: { version: 2 as const, families, efforts, combos, rows }, events, effortAvailable: analysisAvailable(status), indexKey: `${status.indexVersion}-${status.phase}` };
 }
 
 export function buildSessionEffortSummary(snapshot: DashboardData, sessionId: string): EffortSummary | null {

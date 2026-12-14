@@ -1,5 +1,5 @@
 import type { QuotaObservation, SessionQuotaContext } from "../src/types";
-import { getEffortMeta } from "./effort-store";
+import { effortGeneration, getEffortMeta } from "./effort-store";
 import { collectQuotaLifecycleMarkers, collectRawQuotaHistory, currentModelWindowIdentity, type QuotaLifecycleMarker } from "./quota";
 import { antigravitySessionModels } from "./antigravity";
 import { windowIdentity, windowLimitsAny } from "../src/antigravity-quota";
@@ -512,8 +512,10 @@ export async function getSessionQuotaContext(sessionId: string): Promise<Session
   const windowKey = provider === "antigravity"
     ? `:${JSON.stringify([...(antigravitySessionModels(sessionId) ?? [])].sort())}:${JSON.stringify(currentModelWindowIdentity("antigravity"))}`
     : "";
+  // Backfill can add overlapping sessions without changing this session's own episodes.
+  const { enabled: indexEnabled, indexVersion } = getEffortMeta();
   const cacheKey = provider && episodes.length
-    ? `${sessionId}:${episodes.map((episode) => `${episode.startAt}-${episode.endAt}`).join(",")}${windowKey}`
+    ? `${indexEnabled}:${indexVersion}:${effortGeneration()}:${sessionId}:${episodes.map((episode) => `${episode.startAt}-${episode.endAt}`).join(",")}${windowKey}`
     : null;
   if (cacheKey) {
     const cached = readContextCache(cacheKey);
@@ -533,7 +535,7 @@ export async function getSessionQuotaContext(sessionId: string): Promise<Session
   }
   if (!provider || !episodes.length) {
     // Warp and Antigravity evidence comes from their own databases, not the opt-in index.
-    const indexingDisabled = !getEffortMeta().enabled && !sessionId.startsWith("warp-") && !sessionId.startsWith("antigravity-");
+    const indexingDisabled = !indexEnabled && (provider === "anthropic" || provider === "codex");
     if (!provider) return null;
     return calculateSessionQuotaContext({
       sessionId,

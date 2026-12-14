@@ -1,7 +1,8 @@
-import { efficiencyPatterns } from "./efficiency-patterns";
-import type { DashboardData, Session } from "../src/types";
-import { providerFromAgent } from "../src/provider";
+import { comparisonDirectory, efficiencyPatterns } from "./efficiency-patterns";
+import type { DashboardData, FindingDetail, FindingGroup, Session } from "../src/types";
+import { isGeminiModel, providerFromAgent } from "../src/provider";
 import { familyToken } from "../src/agent-filter";
+import { hasUnpricedModel } from "../src/model-aggregation";
 import { familyOf } from "../src/model-family";
 import { dateKeyInTimeZone, systemTimeZone } from "../src/reporting-time";
 import { shiftDateKey, validDateKey } from "../src/time-range";
@@ -63,31 +64,18 @@ type InsightSession = Session & {
 
 export type Profile = { id: string; rubricVersion: string; policy: "capture" | "headroom"; score: number | null; band: "on-target" | "drifting" | "off-target" | null; confidence: "high" | "medium" | "low" | "insufficient"; components: Array<{id:string;label:string;weight:number;value:number|null;normalized:number|null;evidence:Record<string,number|string>;unavailableReason?:string}>; previousPeriod:{score:number|null;delta:number|null}; withoutOutliers:{score:number|null;delta:number|null}; explanation:string; links:Array<{label:string;href:string}> };
 
-export type EfficiencyFinding = {
-  ruleId: string;
-  severity: "notice" | "opportunity" | "urgent";
-  sessionId: string;
-  provider: Provider;
-  agent: string;
-  date: string | null;
-  project: string;
-  model: string;
-  headline: string;
-  metrics: Array<{ label: string; value: string }>;
-  cost: number;
-  processed: number;
-};
+export type EfficiencyFinding = Omit<FindingGroup, "findings"> & FindingDetail;
 
 export const efficiencyRules = [
-  { id: "split-session", label: "High cached reads per output token", severity: "notice" as const,
+  { id: "split-session", label: "High cache reads", severity: "notice" as const,
     question: "Did the task still need the earlier context?",
-    basis: "Among the largest quarter of sessions for this provider and model family, cached reads per output token were at least twice the group median. Keep related work together. If the task changed, try a short handoff." },
+    basis: "The session reached the top quarter by token count. Cache reads per output token reached twice the group median or more." },
   { id: "model-switch", label: "Multiple model families", severity: "notice" as const,
-    question: "Which model families contributed to this session?",
-    basis: "In a large session, at least two families each accounted for 20% or more of tokens. The totals do not show the order of use." },
-  { id: "cold-cache", label: "Cache writes at least as high as reads", severity: "notice" as const,
-    question: "How much cache activity was recorded here?",
-    basis: "In sessions of at least 50K tokens, recorded writes equaled or exceeded reads. Reuse outside the session is unknown." },
+    question: "Which part of the task did each model handle?",
+    basis: "The session reached the top quarter by token count. At least two families each used 20% or more of the tokens." },
+  { id: "cold-cache", label: "Cache writes ≥ reads", severity: "notice" as const,
+    question: "Could a later request reuse the same input?",
+    basis: "The session had at least 50K tokens. It recorded at least one cache write. Writes equaled or exceeded reads." },
 ];
 
 // Exactly one provider mapper exists; see src/provider.ts. Warp has a separate credit ledger and
@@ -116,8 +104,8 @@ function ratio(numerator: number, denominator: number) {
   return denominator > 0 ? numerator / denominator : null;
 }
 function projectOf(row: Session) {
-  if (row.cwd) return row.cwd.split("/").filter(Boolean).at(-1) ?? "unknown";
-  return row.pathTags[0] ?? "unknown";
+  const tag = row.pathTags[0];
+  return comparisonDirectory(row.cwd).split("/").at(-1) || (tag && !/[/\\]/.test(tag) ? tag : "unknown");
 }
 function compactTokens(value: number) {
   if (value >= 1e6) return `${(value / 1e6).toFixed(1)}M`;
@@ -259,6 +247,20 @@ function summarizeGroup(rows: InsightSession[]) {
   };
 }
 
+// Use the original session, before display filters remove model-level cache counts.
+// A partial breakdown cannot establish which vendor supplied all cache traffic.
+function geminiCacheOnly(row: InsightSession) {
+  let reads = 0;
+  let writes = 0;
+  for (const model of row.modelBreakdowns) {
+    if (!model.cacheReadTokens && !model.cacheCreationTokens) continue;
+    if (!isGeminiModel(model.modelName)) return false;
+    reads += model.cacheReadTokens;
+    writes += model.cacheCreationTokens;
+  }
+  return writes > 0 && reads === row.cacheReadTokens && writes === row.cacheCreationTokens;
+}
+
 function buildFindings(rows: InsightSession[]): EfficiencyFinding[] {
   const findings: EfficiencyFinding[] = [];
   const cohorts = new Map<string, InsightSession[]>();
@@ -274,14 +276,22 @@ function buildFindings(rows: InsightSession[]): EfficiencyFinding[] {
     const typical = median(ratios);
     for (const row of cohort) {
       const shared = {
-        sessionId: row.sessionId, provider: row.provider, agent: row.agent, date: row.date, project: row.project,
+        sessionId: row.sessionId, provider: row.provider, agent: row.agent,
+        date: row.date, reportingDay: row.day, project: row.project,
         model: row.dominantModel, cost: row.totalCost, processed: row.processed, severity: "notice" as const,
+        tokens: {
+          inputTokens: row.inputTokens, outputTokens: row.outputTokens,
+          cacheReadTokens: row.cacheReadTokens, cacheCreationTokens: row.cacheCreationTokens,
+        },
       };
       const reads = row.cacheReadTokens;
       const writes = row.cacheCreationTokens;
       if (writes > 0 && writes >= reads && row.raw >= 50_000) {
         findings.push({ ...shared, ruleId: "cold-cache",
-          headline: writes === reads ? "This session recorded equal cache writes and reads." : "This session recorded more cache writes than reads.",
+          geminiCacheOnly: row.provider === "antigravity" && geminiCacheOnly(row),
+          headline: writes === reads
+            ? "Cache writes equaled reads. Check which instructions stayed the same. Reuse in other sessions is unknown."
+            : "Cache writes exceeded reads. Check which instructions stayed the same. Reuse in other sessions is unknown.",
           metrics: [{ label: "Cache writes", value: compactTokens(writes) }, { label: "Cache reads", value: compactTokens(reads) }],
         });
       }
@@ -289,7 +299,8 @@ function buildFindings(rows: InsightSession[]): EfficiencyFinding[] {
       const carry = ratio(reads, row.outputTokens);
       if (ratios.length >= 5 && typical > 0 && carry !== null && carry >= 2 * typical) {
         findings.push({ ...shared, ruleId: "split-session",
-          headline: `This session read ${carry.toLocaleString("en", { maximumSignificantDigits: 3 })} cached tokens per output token. The median for this provider and model family was ${typical.toLocaleString("en", { maximumSignificantDigits: 3 })}.`,
+          cacheReadComparison: { perOutput: carry, groupMedian: typical },
+          headline: `${carry.toLocaleString("en", { maximumSignificantDigits: 3 })} cached tokens per output token. The group median was ${typical.toLocaleString("en", { maximumSignificantDigits: 3 })}. If the task changed, consider a short handoff.`,
           metrics: [
             { label: "Cache reads", value: compactTokens(reads) },
             { label: "Output", value: compactTokens(row.outputTokens) },
@@ -305,7 +316,7 @@ function buildFindings(rows: InsightSession[]): EfficiencyFinding[] {
       const major = [...tokens].filter(([, count]) => count >= row.raw * 0.2);
       if (major.length >= 2) {
         findings.push({ ...shared, ruleId: "model-switch",
-          headline: "At least two model families each accounted for 20% or more of this session.",
+          headline: "At least two model families each used 20% or more of the tokens. Check what each contributed. The order is unknown.",
           metrics: major.map(([label, count]) => ({ label, value: `${Math.round(100 * count / row.raw)}%` })),
         });
       }
@@ -314,17 +325,7 @@ function buildFindings(rows: InsightSession[]): EfficiencyFinding[] {
   return findings;
 }
 
-export type EfficiencyFindingGroup = {
-  sessionId: string;
-  provider: Provider;
-  agent: string;
-  date: string | null;
-  project: string;
-  model: string;
-  cost: number;
-  processed: number;
-  findings: Array<Pick<EfficiencyFinding, "ruleId" | "severity" | "headline" | "metrics">>;
-};
+export type EfficiencyFindingGroup = FindingGroup;
 
 /** One entry per flagged session, its findings inside it. The list reads as
  * "sessions to learn from" rather than N near-duplicate cards for one thread. */
@@ -336,13 +337,16 @@ export function groupFindings(findings: EfficiencyFinding[]): EfficiencyFindingG
       provider: finding.provider,
       agent: finding.agent,
       date: finding.date,
+      reportingDay: finding.reportingDay,
       project: finding.project,
       model: finding.model,
       cost: finding.cost,
       processed: finding.processed,
+      tokens: finding.tokens,
       findings: [],
     };
-    group.findings.push({ ruleId: finding.ruleId, severity: finding.severity, headline: finding.headline, metrics: finding.metrics });
+    const { ruleId, severity, headline, metrics, cacheReadComparison, geminiCacheOnly } = finding;
+    group.findings.push({ ruleId, severity, headline, metrics, cacheReadComparison, geminiCacheOnly });
     groups.set(finding.sessionId, group);
   }
   return [...groups.values()].sort((a, b) => (b.date ? Date.parse(b.date) : 0) - (a.date ? Date.parse(a.date) : 0) || a.sessionId.localeCompare(b.sessionId));
@@ -406,9 +410,12 @@ function scopeInsights(data: DashboardData, scope: AnalysisScope) {
   const today = dateKeyInTimeZone(new Date(), timeZone);
   const rangeStart = scope.rangeDays === null || !today ? null : shiftDateKey(today, -(scope.rangeDays - 1));
   const effortSessions = sessionsMatchingEffortFacet(data, scope);
+  const seen = new Set<string>();
   const base: InsightSession[] = data.sessions
     .filter((row) => {
       const itemProvider = provider(row.agent);
+      if (seen.has(row.sessionId)) return false;
+      seen.add(row.sessionId);
       const date = insightDate(row, timeZone);
       return itemProvider
         // A missing index cannot establish a match for a requested effort, even "unknown".
@@ -480,7 +487,7 @@ export function buildInsights(data: DashboardData, scope: AnalysisScope) {
   const findings = buildFindings(sessions);
   const shown = scope.finding === "all" ? findings : findings.filter((finding) => finding.ruleId === scope.finding);
   const flaggedSessions = new Set(findings.map((finding) => finding.sessionId));
-  const { digest, events, effortAvailable } = buildEffortEvidence(data, {
+  const { digest, events, effortAvailable, indexKey } = buildEffortEvidence(data, {
     basis: "sessions",
     rangeDays: scope.rangeDays,
     fromDate: scope.fromDate,
@@ -531,7 +538,7 @@ export function buildInsights(data: DashboardData, scope: AnalysisScope) {
           // Compare against the same cohort the detector used, cache mode included, so the
           // displayed multiple is the basis of the flag rather than a looser lookalike.
           const cohortMedian = median(marked.filter((other) => other.provider === row.provider && other.family === row.family && other.cacheReadTokens > 0 === row.cacheReadTokens > 0).map((other) => other.processed));
-          return { sessionId: row.sessionId, provider: row.provider, agent: row.agent, date: row.date, project: row.project, model: row.dominantModel, family: row.family, reasons: row.outlierReasons, processed: row.processed, input: row.inputTokens, output: row.outputTokens, cacheRead: row.cacheReadTokens, cacheCreation: row.cacheCreationTokens, cost: row.totalCost, cohortMedian: Math.round(cohortMedian), timesCohortMedian: ratio(row.processed, cohortMedian) };
+          return { sessionId: row.sessionId, provider: row.provider, agent: row.agent, date: row.date, project: row.project, model: row.dominantModel, family: row.family, reasons: row.outlierReasons, processed: row.processed, input: row.inputTokens, output: row.outputTokens, cacheRead: row.cacheReadTokens, cacheCreation: row.cacheCreationTokens, cost: row.totalCost > 0 && !hasUnpricedModel(row, data.unpricedModels) ? row.totalCost : null, cohortMedian: Math.round(cohortMedian), timesCohortMedian: ratio(row.processed, cohortMedian) };
         })
         .sort((a, b) => b.processed - a.processed),
     },
@@ -559,6 +566,7 @@ export function buildInsights(data: DashboardData, scope: AnalysisScope) {
       sessionsShown: sessions.length,
       outlierCount: outliers.length,
       effortAvailable,
+      indexKey,
       effortLevels,
       effortCombos,
     },

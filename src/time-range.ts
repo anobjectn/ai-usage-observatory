@@ -87,7 +87,7 @@ export function metricRangeRows(
   return sorted.filter((row) => row.period >= bounds.from && row.period <= bounds.to);
 }
 
-function readableDate(value: string, includeYear = false) {
+export function readableDate(value: string, includeYear = false) {
   return new Date(`${value}T12:00:00`).toLocaleDateString(undefined, {
     month: "short",
     day: "numeric",

@@ -661,6 +661,20 @@ describe("subagent transcripts", () => {
     expect(api.buildSessionEffortCombos("parent")!.map((combo) => [combo.model, combo.tokens])).toEqual([["claude-opus-5", 600], ["claude-sonnet-5", 300]]);
   });
 
+  test("activity requires positive, reconciled evidence across parent and subagent", () => {
+    seedFamily();
+    db.run("UPDATE session_effort_usage SET input_tokens = total_tokens, model = 'claude-opus-5'");
+    const snapshot = snapshotOf([session({ sessionId: "parent", totalTokens: 900, inputTokens: 900 })]);
+    const activity = () => api.buildEffortEvidence(snapshot, api.resolveEffortScope(params("basis=sessions"))).events;
+    expect(activity().get("parent")).toBe(6);
+    db.run("UPDATE session_effort_usage SET input_tokens = 299, cache_read_tokens = 1 WHERE session_id = 'child'");
+    expect(activity().size).toBe(0);
+    db.run("UPDATE session_effort_usage SET input_tokens = 300, cache_read_tokens = 0, total_tokens = 299 WHERE session_id = 'child'");
+    expect(activity().size).toBe(0);
+    setEffortEnabled(false);
+    expect(activity().size).toBe(0);
+  });
+
   test("a project scope that excludes the parent excludes its subagents as well", () => {
     seedFamily();
     const snapshot = snapshotOf([session({ sessionId: "parent", totalTokens: 900, cwd: "/fixture/alpha" })]);

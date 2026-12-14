@@ -7,6 +7,7 @@ import { dateRangeLabel, type DateRange } from "../../time-range";
 
 export function FacetBar({
   changingScope,
+  effortDisabled,
   facets,
   onChange,
   insights,
@@ -17,6 +18,7 @@ export function FacetBar({
   showCache,
 }: {
   changingScope: boolean;
+  effortDisabled: boolean;
   facets: DataFacets;
   onChange: (next: Partial<DataFacets>) => void;
   insights: Insights;
@@ -60,7 +62,7 @@ export function FacetBar({
         </label>
         <label>
           <span>Model × effort</span>
-          {insights.facets.effortAvailable ? (
+          {!effortDisabled ? (
             <ComboFacetSelect
               value={facets.effort}
               onChange={(effort) => onChange({ effort })}

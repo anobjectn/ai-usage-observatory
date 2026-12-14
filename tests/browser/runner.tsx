@@ -1,5 +1,6 @@
 import { createRoot } from "react-dom/client";
 import { useCallback } from "react";
+import { useInsights } from "../../src/views/data/insights";
 import { App } from "../../src/App";
 import { withoutCacheMetricRow } from "../../src/app/analytics";
 import { quotaRetryDelaysMs, useSessionQuotaContexts } from "../../src/hooks/use-session-quota-contexts";
@@ -9,6 +10,7 @@ import { Sessions } from "../../src/views/sessions";
 import { TimeRangeControl } from "../../src/views/chrome";
 import { QuickOverviewModal } from "../../src/components/app-modals";
 import { QuotaDials } from "../../src/components/quota-cards";
+import { geminiGuides, practiceGuides } from "../fixtures/practice-guides";
 import { antigravityDailyRows, antigravityQuotaFixture, antigravityQuotaHistory, antigravitySessionFixture, dashboardFixture, quickQuotaFixture } from "../fixtures/dashboard";
 import { EffortByDay, ProviderTimeline } from "../../src/components/activity-charts";
 import { ChartPinProvider } from "../../src/components/chart-pins";
@@ -2187,6 +2189,123 @@ await test("update: recovery is visible when the dashboard request fails", async
   }
 });
 
+await test("insights retry a failed read when the index advances again", async () => {
+  const originalFetch = window.fetch;
+  const probe = createRoot(rootElement);
+  const { rateCard, unpricedModels, collectedAt } = dashboardFixture();
+  let requests = 0;
+  window.fetch = (async (_input: RequestInfo | URL) => {
+    requests++;
+    return requests === 2 ? new Response(null, { status: 503 })
+      : Response.json({ facets: { indexKey: requests === 1 ? "10-ready" : "12-ready" } });
+  }) as typeof window.fetch;
+  function Comparison({ version }: { version: number }) {
+    const result = useInsights({
+      days: "7", dateRange: null, providers: [], modelFamilies: [], pathTag: "", showCache: true,
+      rateCard, unpricedModels, collectedAt, indexKey: version + "-ready",
+    }, { outliers: "all", finding: "all", effort: "all", findingPage: 1, policy: "capture" });
+    return <span>{result.error ?? result.insights?.facets.indexKey}</span>;
+  }
+  try {
+    probe.render(<Comparison version={10} />);
+    await waitFor(() => rootElement.textContent === "10-ready", "Missing initial insights");
+    probe.render(<Comparison version={11} />);
+    await waitFor(() => rootElement.textContent === "Insights are unavailable", "Failed read did not settle");
+    probe.render(<Comparison version={12} />);
+    await waitFor(() => rootElement.textContent === "12-ready", "Index change did not recover insights");
+    assert(requests === 3, "Retry repeated for the same version");
+  } finally {
+    probe.unmount();
+    window.fetch = originalFetch;
+  }
+});
+
+await test("Antigravity cache guides stay tied to contributors when Show cache changes", async () => {
+  const previousUrl = location.href;
+  const appRoot = createRoot(rootElement);
+  await state("cache-guides");
+  history.replaceState({}, "", "?view=sources&range=all&cache=0");
+  try {
+    appRoot.render(<App />);
+    const guide = (id: string, rule: string) => document.querySelector(`.finding__open[href*="session=${id}"]`)
+      ?.closest(".finding-group")?.querySelector(`[data-rule="${rule}"] .agent-follow-up a`)?.getAttribute("href");
+    const expected = [
+      ["cache-guide-0", "cold-cache", geminiGuides["cold-cache"]],
+      ["cache-guide-1", "cold-cache", practiceGuides.antigravity["cold-cache"]],
+      ["cache-guide-1", "model-switch", practiceGuides.antigravity["model-switch"]],
+    ] as const;
+    for (const scope of ["cache excluded", "cache included"]) {
+      await waitFor(() => Boolean(document.querySelector('.data-facets[aria-busy="false"]')?.textContent?.includes(scope)
+        && expected.every(([id, rule]) => guide(id, rule))), "Missing Antigravity findings with " + scope);
+      for (const [id, rule, url] of expected) {
+        assert(guide(id, rule) === url, `Wrong ${rule} guide for ${id} with ${scope}`);
+      }
+      if (scope === "cache excluded") click(".cache-control input");
+    }
+  } finally {
+    appRoot.unmount();
+    history.replaceState({}, "", previousUrl);
+    await state("healthy");
+  }
+});
+
+await test("disabled insights clear open quota details before the status poll", async () => {
+  const originalFetch = window.fetch;
+  const previousUrl = location.href;
+  const appRoot = createRoot(rootElement);
+  let holdStatus = false;
+  await state("efficiency");
+  history.replaceState({}, "", "?view=sources&range=7");
+  window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (holdStatus && input === "/api/effort/status") return new Response(null, { status: 503 });
+    if (input === "/api/dashboard") return Response.json({ ...await (await originalFetch(input)).json(), daily: [] });
+    return originalFetch(input, init);
+  }) as typeof window.fetch;
+  try {
+    appRoot.render(<App />);
+    await waitFor(() => Boolean(document.querySelector(".pattern-examples summary")), "Missing examples");
+    assert(document.querySelector(".pattern .overline")?.textContent?.includes("Last 7 days"), "Lost preset without daily totals");
+    click(".pattern-examples summary");
+    const measured = () => document.querySelector(".pattern-examples")?.textContent?.includes("observed account change") === true;
+    await waitFor(measured, "No quota evidence before disabling");
+    await waitFor(() => Boolean(document.querySelector(".provider-effort-pie") && document.querySelector(".effort-board tbody tr")),
+      "Missing effort evidence before disabling");
+    click(".pattern .agent-follow-up summary");
+    const clipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    try {
+      Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async () => {} } });
+      click(".pattern .agent-follow-up button");
+      await waitFor(() => document.querySelector(".pattern")?.textContent?.includes("Prompt copied.") === true, "Missing copy confirmation");
+    } finally {
+      if (clipboard) Object.defineProperty(navigator, "clipboard", clipboard);
+      else Reflect.deleteProperty(navigator, "clipboard");
+    }
+    holdStatus = true;
+    // Simulate another tab disabling indexing while this tab still has the old status.
+    const response = await originalFetch("/api/effort/settings", {
+      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enabled: false }),
+    });
+    assert(response.ok, "Could not disable indexing");
+    click('.allowance-policy button[aria-pressed="false"]');
+    await waitFor(() => Boolean(document.querySelector(".pattern")) &&
+      !document.querySelector(".pattern")?.textContent?.includes("Try a checkpoint") &&
+      document.querySelector(".profile-grid")?.getAttribute("aria-busy") === "false", "No neutral comparison after disabling");
+    assert(!measured() && !document.querySelector(".pattern-examples details[open]"), "Old quota evidence survived");
+    assert(!document.querySelector(".provider-effort-pie, .effort-board tbody tr"), "Old effort evidence survived");
+    assert(document.querySelector(".provider-effort")?.textContent?.includes("Enable transcript-derived effort indexing"), "Wrong disabled state");
+    assert(!document.querySelector(".effort-index-actions") && document.body.textContent?.includes("Waiting for the latest privacy settings."),
+      "Old indexing controls survived a cross-tab change");
+    assert(!document.querySelector(".pattern")?.textContent?.includes("Prompt copied."), "Copy feedback survived a topic change");
+    assert(document.querySelector(".pattern .agent-follow-up a")?.getAttribute("href") === practiceGuides.anthropic.input, "Old checkpoint guide survived");
+    assert(document.querySelector("#effort-analysis")?.getAttribute("tabindex") === "-1", "Disabled effort target cannot take focus");
+  } finally {
+    appRoot.unmount();
+    history.replaceState({}, "", previousUrl);
+    window.fetch = originalFetch;
+    await state("efficiency");
+  }
+});
+
 await test("efficiency signal opens a focused comparison and preserves filters", async () => {
   const originalFetch = window.fetch;
   const previousUrl = location.href;
@@ -2200,6 +2319,8 @@ await test("efficiency signal opens a focused comparison and preserves filters",
   let quotaRequests = 0;
   let failQuota = false;
   let inspectionOnly = false;
+  let advanceSnapshot = false;
+  let pollRevalidating = false;
   history.replaceState({}, "", "?range=7&cache=0");
   window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     if (failStatus && input === "/api/effort/status") return new Response(null, { status: 503 });
@@ -2207,7 +2328,22 @@ await test("efficiency signal opens a focused comparison and preserves filters",
       quotaRequests++;
       if (failQuota) return new Response(null, { status: 503 });
     }
-    if (holdFilter && String(input).startsWith("/api/insights?")) await holdFilter;
+    if (advanceSnapshot && input === "/api/dashboard") {
+      const snapshot = await (await originalFetch(input)).json();
+      // A newer dashboard can arrive before the corresponding finding measurements.
+      for (const session of snapshot.sessions as Session[]) {
+        if (session.sessionId.startsWith("review-")) {
+          session.cacheReadTokens = 80_000;
+          session.totalTokens += 80_000;
+          session.modelBreakdowns[0].cacheReadTokens = 80_000;
+        }
+      }
+      return Response.json({ ...snapshot, collectedAt: new Date(Date.parse(snapshot.collectedAt) + 60_000).toISOString() });
+    }
+    if (holdFilter && String(input).startsWith("/api/insights?")) {
+      if (advanceSnapshot) pollRevalidating = true;
+      await holdFilter;
+    }
     const response = await originalFetch(input, init);
     if (String(input).startsWith("/api/insights?") && !location.search.includes("view=")) {
       overviewRequests++;
@@ -2222,7 +2358,10 @@ await test("efficiency signal opens a focused comparison and preserves filters",
     const panel = document.querySelector(".top-finding-panel")!;
     assert(panel.textContent?.includes("4 of 10 sessions used at least 50,000 input tokens"), "Wrong checkpoint count");
     assert(panel.textContent?.includes("assistant usage events each,"), "Missing space after the event unit on Overview");
-    const target = panel.querySelector("a")!.hash;
+    const compare = panel.querySelector("a")!;
+    compare.focus();
+    assert(document.activeElement === compare && compare.tabIndex === 0, "Compare sessions is not keyboard reachable");
+    const target = compare.hash;
     assert(/^#pattern-[a-f0-9]{16}$/.test(target), "Invalid comparison id");
     assert(overviewRequests === 1, "Initial status caused a duplicate insights request");
     failStatus = true;
@@ -2242,7 +2381,48 @@ await test("efficiency signal opens a focused comparison and preserves filters",
     assert(link.search.includes("range=7") && link.search.includes("cache=0"), "Session link dropped global filters");
     assert(document.querySelectorAll(".pattern-examples .session-verdict").length === 2, "Missing verdict controls");
     const comparison = document.querySelector<HTMLElement>(target)!;
+    assert(comparison.querySelector(".overline")?.textContent === panel.querySelector(".panel-heading p")?.textContent, "Date or group changed on navigation");
+    assert(document.querySelector(".measure-grid")?.textContent?.includes("includes cache reads even when hidden"), "Missing cache composition scope");
     assert(comparison.textContent?.includes("assistant usage events each,"), "Missing space after the event unit in Data");
+    const guide = comparison.querySelector<HTMLAnchorElement>(".agent-follow-up a")!;
+    assert(guide.href === practiceGuides.anthropic.checkpoint && guide.referrerPolicy === "no-referrer", "Missing private practice link");
+    click(".pattern .agent-follow-up summary");
+    const clipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    let copied = "";
+    try {
+      Object.defineProperty(navigator, "clipboard", { configurable: true, value: {
+        writeText: async (text: string) => { copied = text; },
+      } });
+      click(".pattern .agent-follow-up button");
+      await waitFor(() => comparison.textContent?.includes("Prompt copied.") === true, "No copy feedback");
+      assert(copied === comparison.querySelector(".agent-follow-up p")?.textContent &&
+        copied.includes("first working result") && !copied.includes("comparison"), "Copied more than the fixed prompt");
+      const include = ".pattern .agent-follow-up input";
+      click(include);
+      await waitFor(() => comparison.querySelector(".agent-follow-up p")?.textContent?.includes("High input ·") === true,
+        "No investigation preview");
+      assert(!comparison.textContent?.includes("Prompt copied."), "Old copy status for the new prompt");
+      click(".pattern .agent-follow-up button");
+      await waitFor(() => comparison.textContent?.includes("Prompt copied.") === true, "No investigation copy feedback");
+      assert(copied === comparison.querySelector(".agent-follow-up p")?.textContent, "Copied evidence differed from preview");
+      const urls = copied.split("\n").filter(line => line.startsWith(location.origin));
+      // The suite runs on its own HTML page. Copied links must instead open the app root.
+      const examples = Array.from(comparison.querySelectorAll<HTMLAnchorElement>(".pattern-actions a"), a => a.origin + "/" + a.search);
+      assert(urls.length === 2 && urls.every((url, i) => url === examples[i]), "Wrong session links or filters");
+      assert(copied.includes("Claude") && copied.includes("75,000 input tokens") &&
+        copied.includes("12 assistant usage events") && !copied.includes("/fixture/"), "Incorrect investigation details");
+      click(".pattern .agent-follow-up summary");
+      await waitFor(() => !document.querySelector<HTMLInputElement>(include)?.checked, "Sharing choice persisted after closing");
+      click(".pattern .agent-follow-up summary");
+      assert(!comparison.querySelector(".agent-follow-up p")?.textContent?.includes("session="), "Reopening exposed links");
+      click(include);
+      Object.defineProperty(navigator, "clipboard", { configurable: true, value: undefined });
+      click(".pattern .agent-follow-up button");
+      await waitFor(() => comparison.textContent?.includes("copy it manually") === true, "Missing manual copy fallback");
+    } finally {
+      if (clipboard) Object.defineProperty(navigator, "clipboard", clipboard);
+      else Reflect.deleteProperty(navigator, "clipboard");
+    }
     comparison.style.width = "310px";
     assert(comparison.scrollWidth <= comparison.clientWidth + 1, "Comparison overflowed at narrow width");
     assert(getComputedStyle(comparison.querySelector(".pattern-examples")!).gridTemplateColumns.split(" ").length === 1, "Examples did not stack");
@@ -2263,9 +2443,31 @@ await test("efficiency signal opens a focused comparison and preserves filters",
     click(".pattern-examples summary");
     await waitFor(() => quotaRequests > before, "Quota panel did not request account context");
     await waitFor(() => document.querySelector(".pattern-examples")?.textContent?.includes("observed account change") === true, "Missing measured quota");
+    assert(document.querySelector(".pattern-examples")?.textContent?.includes("2 other local Claude sessions overlapped (up to 1 at once)"), "Distinct overlap was confused with concurrency");
     click(".pattern-examples > div:nth-child(2) summary");
     await waitFor(() => document.querySelector(".pattern-examples")?.textContent?.includes("No reliable movement") === true, "Missing quota fallback");
     const open = document.querySelector(".pattern-examples details[open]");
+    const investigation = ".finding .agent-follow-up";
+    click(investigation + " summary");
+    click(investigation + " input");
+    const preview = () => document.querySelector(investigation + " p")?.textContent;
+    await waitFor(() => Boolean(preview()?.includes("Cache reads 0 · Cache writes 60,000")), "Missing original session counts");
+    const originalPrompt = preview();
+    // Keep a real background poll's insights request pending while checking the old DOM.
+    link.focus();
+    advanceSnapshot = true;
+    holdFilter = new Promise(resolve => { releaseFilter = resolve; });
+    try {
+      triggerBackgroundPoll();
+      await waitFor(() => pollRevalidating, "Background poll did not revalidate comparisons");
+      assert(comparison.isConnected && open?.matches("details[open]") && open.isConnected, "Background poll closed quota details");
+      assert(document.activeElement === link, "Background poll lost comparison focus");
+      assert(preview() === originalPrompt, "Pending refresh combined counts from different snapshots");
+    } finally {
+      advanceSnapshot = false;
+      releaseFilter();
+      holdFilter = undefined;
+    }
     const checkRefresh = async (control: string, panel: string) => {
       holdFilter = new Promise(resolve => { releaseFilter = resolve; });
       click(control);
@@ -2285,14 +2487,22 @@ await test("efficiency signal opens a focused comparison and preserves filters",
     await checkRefresh(".finding-pagination button:last-child", ".findings-split__list");
     await waitFor(() => document.querySelector(".finding-pagination small")?.textContent?.includes("page 2") === true, "Paging did not finish");
     assert(comparison.isConnected && open?.isConnected, "Paging remounted the comparison and lost open quota details");
-    const openExampleAndReturn = async () => {
-      click(".pattern-actions a");
-      await waitFor(() => location.search.includes("view=sessions") && Boolean(document.querySelector(".session-table")), "Session did not open");
+    const openExampleAndReturn = async (selector = ".pattern-actions a") => {
+      const href = document.querySelector<HTMLAnchorElement>(selector)!.href;
+      const id = new URL(href).searchParams.get("session");
+      assert(Boolean(id), "Missing session ID");
+      click(selector);
+      await waitFor(() => location.search.includes("view=sessions") &&
+        document.querySelector(".session-detail")?.textContent?.includes(`Check the date filter for ${id}.`) === true,
+        `Missing prompt for ${id}`);
+      assert(document.querySelector(".session-detail")?.textContent?.includes(`The range check passed for ${id}.`), "Missing reply");
       history.back();
       await waitFor(() => document.activeElement?.matches(target) === true, "Back lost the comparison");
     };
     await openExampleAndReturn();
     assert(document.querySelector(".finding-pagination small")?.textContent?.includes("page 2"), "Back reset the review page");
+    await openExampleAndReturn(".pattern-examples > div:nth-child(2) .pattern-actions a");
+    await openExampleAndReturn(".finding__open");
     failQuota = true;
     click(".pattern-examples summary");
     await waitFor(() => document.querySelector(".pattern-examples")?.textContent?.includes("No reliable movement") === true, "Failed quota request kept loading");
@@ -2311,6 +2521,20 @@ await test("efficiency signal opens a focused comparison and preserves filters",
     assert(document.activeElement === selector(), "Comparison took focus away from the effort control");
     await openExampleAndReturn();
     assert(selector().value === "value:high", "Back reset the effort filter");
+    const policy = document.querySelector(".allowance-policy .active")?.textContent;
+    click('aside nav button[aria-label="Overview"]');
+    await waitFor(() => Boolean(document.querySelector(".top-finding-panel a")), "Overview inherited the effort filter");
+    click('aside nav button[aria-label="Data"]');
+    await waitFor(() => selector()?.value === "value:high", "Normal Data navigation reset the effort filter");
+    click('aside nav button[aria-label="Overview"]');
+    await waitFor(() => Boolean(document.querySelector(".top-finding-panel a")), "Missing comparison on return");
+    click(".top-finding-panel a");
+    await waitFor(() => document.activeElement?.matches(target) === true, "Reopening did not focus the comparison");
+    assert(selector().value === "all" && document.querySelector(".finding-pagination small")?.textContent?.includes("page 1"), "Compare did not reset review filters");
+    assert(document.querySelector(".allowance-policy .active")?.textContent === policy, "Compare reset the allowance policy");
+    selector().value = "value:high";
+    selector().dispatchEvent(new Event("change", { bubbles: true }));
+    await waitFor(() => Boolean(document.querySelector(".patterns")?.textContent?.includes("current session type")), "Effort selection lost");
     failStatus = false;
     const indexToggle = ".effort-index-actions button:first-child";
     click(indexToggle);
@@ -2325,6 +2549,26 @@ await test("efficiency signal opens a focused comparison and preserves filters",
     await waitFor(() => Boolean(document.querySelector("#patterns button")) && selector().disabled, "Could not disable indexing again");
     click("#patterns button");
     await waitFor(() => selector().value === "all" && Boolean(document.querySelector(".pattern")), "Clearing effort did not restore comparisons");
+    click(indexToggle);
+    await waitFor(() => Boolean(document.querySelector(".pattern")?.textContent?.includes("Try a checkpoint")), "Activity did not return");
+    // Even with a stale status poll and delayed insights, delete must remove activity immediately.
+    failStatus = true;
+    holdFilter = new Promise(resolve => { releaseFilter = resolve; });
+    const confirm = window.confirm;
+    try {
+      window.confirm = () => true;
+      click(".effort-index-actions .danger");
+      await waitFor(() => Boolean(document.querySelector('.data-facets[aria-busy="true"]')), "Delete did not invalidate insights");
+      assert(!document.querySelector(".pattern"), "Stale checkpoint remained after deletion");
+      assert(selector().disabled && selector().options.length === 1, "Stale effort options remained after deletion");
+    } finally {
+      window.confirm = confirm;
+      releaseFilter();
+      holdFilter = undefined;
+    }
+    await waitFor(() => selector().disabled && Boolean(document.querySelector(".pattern")), "Delete lost neutral comparison");
+    assert(!document.querySelector(".pattern")?.textContent?.includes("Try a checkpoint"), "Deleted events survived");
+    failStatus = false;
     history.replaceState({}, "", "?view=sources&range=3" + target);
     window.dispatchEvent(new PopStateEvent("popstate"));
     await waitFor(() => Boolean(document.querySelector(".patterns [role=status]")), "Stale pattern did not fall back");

@@ -246,7 +246,9 @@ Keep the dashboard tab open for live updates. Choose **Dock** to bring the panel
 
 [![An Overview checkpoint suggestion with a link to compare sessions](docs/screenshots/15.signal.png)](docs/screenshots/15.signal.png)
 
-Data compares sessions from the same working directory, provider, and model family. Input includes recorded cache writes and excludes cache reads. Recurring input comparisons work without indexing. Checkpoint suggestions require complete indexed activity, and cost comparisons require reconciled pricing.
+Data pairs a high-input session with a typical session from the same working directory, provider, and model family. Input includes recorded cache writes and excludes cache reads. These comparisons work without indexing. A checkpoint needs complete indexed activity. Keep the original workflow if pausing adds follow-up work or hurts the result.
+
+Cost-only comparisons pair a session from this folder with one from another project using the same provider and model family. Both groups need reconciled pricing. The percentages describe estimated pay-as-you-go cost. Quota readings describe the shared account, and other sessions may overlap.
 
 **Individual sessions** explains three observations you can investigate. Look for high cached reads per output token, multiple model families, or cache writes at least as high as reads. Open an example and rate the result. A longer session may be worthwhile, and these counts alone cannot establish quality or savings.
 

@@ -1,7 +1,9 @@
 import { ArrowUpRight, ChevronLeft, ChevronRight, Lightbulb } from "lucide-react";
+import { AgentFollowUp } from "./agent-follow-up";
 import { ComboPill } from "../../components/effort";
 import { type DecodedSessionEffort } from "../../hooks/use-effort";
 import { familyOf } from "../../model-family";
+import { readableDate } from "../../time-range";
 import { compactTokens, type DataFacets, type Insights, percent, providerColor, providerLabel, sessionHref, shortDate } from "./insights";
 
 export function EfficiencyFindings({
@@ -34,16 +36,18 @@ export function EfficiencyFindings({
           <h2>Individual sessions</h2>
         </div>
         <p>
-          These observations use whole sessions, including cache activity, in groups of at least
-          five sessions per provider and model family. Select a rule to see its criteria.
+          Each rule uses whole sessions, including cache activity. Each group needs five sessions
+          with the same provider and model family.
+          {" "}Compare <a className="text-link" href="#model-breakdown">models</a> or{" "}
+          <a className="text-link" href="#effort-analysis">model × effort</a> before changing defaults.
         </p>
       </header>
 
       <div className="finding-summary">
         <div className="finding-summary__stat">
           <b>{totals.flaggedSessions}</b>
-          <span>sessions to review</span>
-          <small>{percent(totals.sessionShare, 1)} of sessions in view · {totals.findings} findings</small>
+          <span>{totals.flaggedSessions === 1 ? "session" : "sessions"} to review</span>
+          <small>{percent(totals.sessionShare, 1)} of sessions in view · {totals.findings} {totals.findings === 1 ? "finding" : "findings"}</small>
         </div>
       </div>
 
@@ -80,8 +84,7 @@ export function EfficiencyFindings({
         <div className="findings-split__list" aria-busy={updating}>
       {groups.length === 0 ? (
         <p className="data-empty">
-          No session in this view matches {active ? `the ${active.label.toLowerCase()} rule` : "a review rule"}. Widen
-          the range or switch the session-type facet to see more.
+          No session matches {active ? "this rule" : "a review rule"}. Try a longer date range or change the session type.
         </p>
       ) : (
         <ol className="finding-list">
@@ -99,7 +102,9 @@ export function EfficiencyFindings({
                 <span className="finding__meta">
                   <i style={{ background: providerColor(group.provider) }} />
                   <span className="finding__where">{providerLabel(group.provider)} · {group.project} ·</span>
-                  {group.date ? <time dateTime={group.date}>{shortDate(group.date)}</time> : <span>{shortDate(group.date)}</span>}
+                  {group.date ? <time dateTime={group.date}>{shortDate(group.date)}</time>
+                    : group.reportingDay ? <time dateTime={group.reportingDay}>{readableDate(group.reportingDay)}</time>
+                    : <span>{shortDate(null)}</span>}
                 </span>
                 <span className="finding-group__totals">
                   {compactTokens.format(group.processed)} tokens
@@ -114,7 +119,7 @@ export function EfficiencyFindings({
               </div>
               <ol className="finding-group__findings">
                 {group.findings.map((finding) => (
-                  <li key={`${finding.ruleId}-${finding.headline}`} className={`finding severity-${finding.severity}`}>
+                  <li key={`${finding.ruleId}-${finding.headline}`} data-rule={finding.ruleId} className={`finding severity-${finding.severity}`}>
                     <div className="finding__top">
                       <span className="finding__rule">{rules.find((rule) => rule.id === finding.ruleId)?.label ?? finding.ruleId}</span>
                       <p className="finding__headline">{finding.headline}</p>
@@ -127,6 +132,7 @@ export function EfficiencyFindings({
                         </div>
                       ))}
                     </dl>
+                    <AgentFollowUp topic={finding.ruleId} provider={group.provider} model={group.model} evidence={{ group, finding }} />
                   </li>
                 ))}
               </ol>

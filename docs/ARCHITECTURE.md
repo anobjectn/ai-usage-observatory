@@ -330,10 +330,14 @@ sessions before existing metrics are computed.
 `/api/insights` reports recurring patterns separately from paginated session rules.
 `efficiency.recurring` contains coverage, a candidate count and up to six comparisons.
 Group whole sessions by normalized working directory, provider and one interactive model
-family after the global, session type and effort filters. Keep same-name directories separate. Exclude every directory
+family after the global, session type and effort filters. Normalize drive and UNC paths using
+Windows separators and preserve literal backslashes in POSIX names. A leading `//` or `\\`
+followed by a name denotes UNC. A mixed prefix such as `/\` stays a POSIX name. Keep same-name
+directories separate. Exclude every directory
 with the same Projects key from cost peers. Links use an opaque group hash. Where two cards
 would have the same heading, a short prefix of that hash distinguishes their folders.
-Cost-only cards link to a session nearest the median input cost share. Session dates follow
+Cost-only cards pair sessions nearest the target and peer median input cost shares.
+A combined card keeps the two within-directory input examples. Session dates follow
 the reporting time zone and last activity, falling back to the recorded period. Composition uses
 all four token buckets regardless of the cache display toggle.
 
@@ -344,7 +348,9 @@ all four token buckets regardless of the cache display toggle.
   input test survives dropping the largest session (at least nine sessions to start),
   each side has at least three members,
   median events at least double and median input per event does not increase. Reuse the digest
-  query and require all four token buckets to match for every session with the index ready.
+  query and require positive observations, matching totals and all four token buckets for
+  every session with the index ready. Rank supported experiments by matching dates, then
+  matching sessions, latest matching activity and opaque ID. Prices cannot break a tie.
   Codex turn contexts cannot support this interpretation. When indexing is disabled, the
   effort selector is unavailable. An existing effort filter returns no matching sessions
   until cleared, while unfiltered input comparisons remain available.
@@ -362,6 +368,24 @@ all four token buckets regardless of the cache display toggle.
   Cache composition reports actual write totals where available. Cache hit rate includes
   recorded writes in incoming traffic. Open cache amortization advice resolves on collection.
   Verdict writes use existing annotations. Quota readings load on demand and remain account-wide.
+  Disabling the index also excludes retained transcript activity from overlap counts.
+  Antigravity and Warp can still supply independent activity.
+- Dashboard and insights validators include the rate card and unpriced models. The client
+  checks the response index version and phase against the status poll and settings response.
+  Scope, price or index changes hide old comparisons during revalidation. Routine snapshot
+  refreshes, paging, changing the review rule or choosing a different allowance policy keep the
+  comparison open until the next response arrives. The dashboard reports pricing source and
+  fetch time, but only a change in rates or missing models invalidates a comparison on pricing
+  grounds. An index revision in the insights response clears open quota evidence even if the
+  status poll is late. A later revision retries a failed request. If daily totals are missing,
+  comparison headings retain the selected preset.
+- Individual findings carry the four whole-session token counts from the same snapshot as
+  the rule. High-read findings include the observed reads per output token and group median.
+  The server selects Gemini cache guidance only when Gemini contributions match both cache
+  totals. Hiding cache in the dashboard does not change this evidence. An open investigation
+  uses the finding response until its replacement arrives.
+
+See the [pilot verification record](efficiency-signal-pilot.md) for fixture results and limits.
 
 ## Model family x effort
 
@@ -378,7 +402,7 @@ to its last-activity day cannot suppress otherwise-valid model cells. Days prese
 denominator are returned as all-unknown coverage rather than disappearing.
 
 `/api/effort/combos` is the scoreboard. Tokens, observations, appearances, and reasoning share are
-combo-attributable. Median tokens, median cost, efficiency flag rate, and verdict are *whole-session*
+combo-attributable. Median tokens, median cost, share matching an individual review rule, and verdict are *whole-session*
 statistics over the sessions a combo **uniquely led** — the single combo with strictly more
 attributed tokens than every other. A tie is not broken alphabetically: those sessions contribute
 volume to every combo present and outcomes to none. Comparative cells need five led sessions;

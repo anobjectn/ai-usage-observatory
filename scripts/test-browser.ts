@@ -1,11 +1,11 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer as createSocketServer } from "node:net";
 import { createServer } from "vite";
 import react from "@vitejs/plugin-react";
 import { securityHeaders } from "../server/security-headers";
-import { dashboardFixture, fixtureDays } from "../tests/fixtures/dashboard";
+import { antigravitySessionFixture, dashboardFixture, fixtureDays, quickQuotaFixture } from "../tests/fixtures/dashboard";
 
 // Set every local source before the server modules resolve their database paths.
 const directory = mkdtempSync(join(tmpdir(), "aiuo-browser-tests-"));
@@ -25,10 +25,21 @@ const { calculateSessionQuotaContext } = await import("../server/session-quota-c
 
 // Use the real insights and annotation routes against the isolated index.
 let comparisonSeeded = false;
+function seedTranscript(sessionId: string, cwd: string) {
+  const file = join(directory, sessionId + ".jsonl");
+  writeFileSync(file, [
+    { type: "user", message: { role: "user", content: `Check the date filter for ${sessionId}.` } },
+    { type: "assistant", message: { role: "assistant", content: `The range check passed for ${sessionId}.` } },
+  ].map(row => JSON.stringify(row)).join("\n"));
+  db.query("INSERT INTO session_paths (session_id, agent, native_session_key, source_file, cwd, source_mtime, source_size) VALUES (?, 'claude', ?, ?, ?, 1, 1)")
+    .run(sessionId, sessionId, file, cwd);
+}
+
 function seedComparison() {
   setEffortEnabled(true);
   if (comparisonSeeded) return;
   comparisonSeeded = true;
+  snapshot.quotas = quickQuotaFixture();
   const model = "claude-example";
   const days = fixtureDays(6).slice(0, 3);
   const cwd = "/fixture/comparison";
@@ -44,8 +55,7 @@ function seedComparison() {
       metadata: { lastActivity: `${day}T12:00:00Z` }, totalTokens, totalCost: 0,
       modelsUsed: [model], modelBreakdowns: [{ modelName: model, ...buckets, cost: 0 }],
     });
-    db.query("INSERT INTO session_paths (session_id, agent, native_session_key, source_file, cwd, source_mtime, source_size) VALUES (?, 'claude', ?, ?, ?, 1, 1)")
-      .run(sessionId, sessionId, join(directory, sessionId), cwd);
+    seedTranscript(sessionId, cwd);
     db.query("INSERT INTO session_effort_state (session_id, parser_version, source_size, source_mtime, last_offset, resume_hash, coverage_state, last_indexed_at) VALUES (?, 1, 1, 1, 1, 'x', 'partial', 'now')")
       .run(sessionId);
     db.query(`INSERT INTO session_effort_usage (session_id, occurred_on, model, effort, observations, total_tokens, input_tokens, cache_read_tokens, output_tokens)
@@ -54,6 +64,7 @@ function seedComparison() {
   // Two pages of individual findings outside the comparison group.
   for (let i = 0; i < 13; i++) {
     const sessionId = `review-${i}`;
+    seedTranscript(sessionId, "/fixture/review");
     const buckets = { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0, cacheCreationTokens: 60_000 };
     snapshot.sessions.push({
       ...snapshot.sessions[0], ...buckets, sessionId, period: sessionId, agent: "claude", cwd: "/fixture/review",
@@ -69,7 +80,11 @@ function quotaFixture(sessionId: string) {
   const startAt = endAt - 600_000;
   return calculateSessionQuotaContext({
     sessionId, provider: "anthropic", basis: "bracketed_account_delta",
-    episodes: [{ startAt, endAt }], otherSessions: [], earliestObservationAt: startAt, sourceState: "connected",
+    episodes: [{ startAt, endAt }], earliestObservationAt: startAt, sourceState: "connected",
+    otherSessions: [
+      { sessionId: "comparison-6", provider: "anthropic", episodes: [{ startAt, endAt: startAt + 60_000 }] },
+      { sessionId: "comparison-9", provider: "anthropic", episodes: [{ startAt: endAt - 60_000, endAt }] },
+    ],
     points: [startAt, endAt].map((observedAt, i) => ({
       id: "fiveHour", kind: "window", cycleId: "reset:fixture", unit: "percentage_points",
       observedAt, usedPercent: 10 + 2 * i, usedUnits: null, limitUnits: null,
@@ -77,10 +92,31 @@ function quotaFixture(sessionId: string) {
   });
 }
 
+// Two cold-cache findings in the same model family. Only the second has
+// writes from another vendor. Keep Gemini dominant in both sessions.
+function cacheGuideSessions() {
+  return Array.from({ length: 5 }, (_, i) => {
+    const row = antigravitySessionFixture(snapshot.collectedAt);
+    const sessionId = `cache-guide-${i}`;
+    const writes = i < 2 ? 60_000 : 0;
+    const gemini = { ...row.modelBreakdowns[0], inputTokens: 80_000, cacheCreationTokens: i === 1 ? 0 : writes };
+    const modelBreakdowns = [gemini];
+    if (i === 1) {
+      modelBreakdowns.push({ modelName: "other", inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: writes, cost: 0 });
+    }
+    return {
+      ...row, sessionId, period: sessionId, inputTokens: gemini.inputTokens, cacheCreationTokens: writes,
+      totalTokens: gemini.inputTokens + row.outputTokens + row.cacheReadTokens + writes,
+      modelBreakdowns, modelsUsed: modelBreakdowns.map(model => model.modelName),
+    };
+  });
+}
+
+let sessions = snapshot.sessions;
 let offline = false;
 const read = async () => ({
   ...snapshot, rules: listRules(), settings: getSettings(),
-  sessions: snapshot.sessions.map((session) => ({ ...session, annotation: getAnnotation(session.sessionId) })),
+  sessions: sessions.map((session) => ({ ...session, annotation: getAnnotation(session.sessionId) })),
 }) as unknown as Awaited<ReturnType<typeof import("../server/collector").getSnapshot>>;
 const { createUpdateRoutes } = await import("../server/update/routes");
 // Update routes never touch this checkout: no fetch, and check timestamps stay in the temp directory.
@@ -103,6 +139,9 @@ const api = Bun.serve({
       if (path === "/__browser-test/state") {
         const { state } = await request.json() as { state: string };
         if (state === "efficiency") seedComparison();
+        const nextSessions = state === "cache-guides" ? cacheGuideSessions() : snapshot.sessions;
+        if (sessions !== nextSessions) snapshot.collectedAt = new Date().toISOString();
+        sessions = nextSessions;
         offline = state === "offline";
         snapshot.refresh = { inProgress: false, stale: state === "stale", lastError: state === "stale" ? "Fixture collection failed" : null };
         return Response.json({ ok: true });
@@ -131,7 +170,8 @@ const testPort = (reservation.address() as import("node:net").AddressInfo).port;
 await new Promise<void>((resolve, reject) => reservation.close((error) => error ? reject(error) : resolve()));
 const vite = await createServer({
   configFile: false, cacheDir: join(directory, "vite-cache"), plugins: [react()],
-  server: { host: "127.0.0.1", port: testPort, strictPort: true, headers: securityHeaders({ development: true }), proxy: {
+  // A test run uses a fixed checkout. Temporary file cleanup must not reload its page.
+  server: { watch: null, hmr: false, host: "127.0.0.1", port: testPort, strictPort: true, headers: securityHeaders({ development: true }), proxy: {
     "/api": { target: `http://127.0.0.1:${api.port}`, changeOrigin: true },
     "/__browser-test": { target: `http://127.0.0.1:${api.port}`, changeOrigin: true },
   } },

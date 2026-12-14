@@ -1,4 +1,11 @@
 import { describe, expect, test } from "bun:test";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { geminiGuides, practiceGuides } from "../tests/fixtures/practice-guides";
+import { AgentFollowUp } from "../src/views/data/agent-follow-up";
+import { EfficiencyFindings } from "../src/views/data/efficiency";
+import { investigationPrompt } from "../src/views/data/investigation";
+import { OutlierSessions } from "../src/views/data/outliers";
 import type { DashboardData, Session } from "../src/types";
 import { buildInsights, resolveScope } from "./insights";
 import { summarizeQuotaHistory } from "./quota";
@@ -94,8 +101,65 @@ describe("efficiency findings", () => {
     const flagged = insights.efficiency.groups.filter((group) => group.findings.some((finding) => finding.ruleId === "split-session"));
     expect(flagged.map((group) => group.sessionId)).toEqual(["heavy"]);
     expect(flagged[0].findings).toHaveLength(1);
+    const finding = flagged[0].findings[0];
+    expect(finding.cacheReadComparison).toEqual({ perOutput: 4_000, groupMedian: 50 });
+    const prompt = investigationPrompt({ group: flagged[0], finding }, new URL("http://localhost/"));
+    expect(prompt).toContain("Cache reads per output token · This session 4,000 · Group median 50");
     expect(flagged[0].findings[0].metrics.some(metric => metric.label.startsWith("Output share"))).toBe(true);
     expect(JSON.stringify(insights.efficiency)).not.toContain("recoverable");
+  });
+
+  test("a period-only finding reports its day without inventing a timestamp", () => {
+    const rows = Array.from({ length: 5 }, (_, index) => ({
+      ...session(`period-${index}`, "claude", "claude-opus-5", { cacheCreationTokens: 600_000 }),
+      period: index === 0 ? "2026/07/01" : "2026-07-01", metadata: { lastActivity: "" },
+    }));
+    const scope = resolveScope(new URLSearchParams("range=custom&from=2026-07-01&to=2026-07-01&finding=cold-cache"));
+    const insights = buildInsights(dashboard(rows), scope);
+    const { groups } = insights.efficiency;
+    expect(groups).toHaveLength(rows.length);
+    const html = renderToStaticMarkup(createElement(EfficiencyFindings, {
+      insights, facets: scope, updating: false, effortBySession: new Map(),
+      onChange: () => {}, onOpenSession: () => {},
+    }));
+    const day = new Date(2026, 6, 1).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+    expect(html).toContain(`<time dateTime="2026-07-01">${day}</time>`);
+    expect(html).not.toContain("no timestamp");
+    for (const group of groups) {
+      expect(group.date).toBeNull();
+      const prompt = investigationPrompt({ group, finding: group.findings[0] }, new URL("http://localhost/"));
+      expect(prompt).toContain("Reporting date 2026-07-01");
+      expect(prompt).not.toMatch(/Last activity|2026-07-01T/);
+    }
+  });
+
+  test("Antigravity cache guidance uses complete contributors regardless of cache display", () => {
+    const model = "gemini-2.5-pro";
+    const peers = [model, "other"].flatMap(name =>
+      Array.from({ length: 5 }, (_, i) => session(name + "-peer-" + i, "antigravity", name, {})));
+    const row = session("target", "antigravity", model, {
+      inputTokens: 80_000, outputTokens: 1_000, cacheReadTokens: 10_000, cacheCreationTokens: 60_000,
+    });
+    const main = row.modelBreakdowns[0];
+    const other = { ...main, inputTokens: 0, outputTokens: 0, modelName: "other" };
+    const guide = (cache: string, modelBreakdowns: Session["modelBreakdowns"]) => {
+      const scope = resolveScope(new URLSearchParams({ cache, finding: "cold-cache" }));
+      const { groups } = buildInsights(dashboard([...peers, { ...row, modelBreakdowns }]), scope).efficiency;
+      expect(groups).toHaveLength(1);
+      const group = groups[0];
+      const finding = group.findings[0];
+      const html = renderToStaticMarkup(createElement(AgentFollowUp, {
+        topic: finding.ruleId, provider: group.provider, model: group.model, evidence: { group, finding },
+      }));
+      return html.match(/href="([^"]+)"/)?.[1];
+    };
+    for (const cache of ["exclude", "include"]) {
+      expect(guide(cache, [main])).toBe(geminiGuides["cold-cache"]);
+      expect(guide(cache, [{ ...main, cacheCreationTokens: 0 }, { ...other, cacheReadTokens: 0 }])).toBe(practiceGuides.antigravity["cold-cache"]);
+      expect(guide(cache, [{ ...main, cacheReadTokens: 1 }])).toBe(practiceGuides.antigravity["cold-cache"]);
+      expect(guide(cache, [{ ...main, modelName: "other", cacheReadTokens: 0, cacheCreationTokens: 0 },
+        { ...other, modelName: model }])).toBe(geminiGuides["cold-cache"]);
+    }
   });
 
   test("cumulative writes alone never diagnose a full window or estimate turns", () => {
@@ -127,6 +191,33 @@ describe("efficiency findings", () => {
     expect(codex?.medianCacheWrites).toBeNull();
     expect(codex?.amplification).toBeNull();
     expect(insights.efficiency.groups.some((group) => group.findings.some((finding) => finding.ruleId === "cold-cache"))).toBe(false);
+  });
+
+  test("outlier selection precedes grouping and a partial model price stays unknown", () => {
+    const rows = Array.from({ length: 10 }, (_, i) =>
+      session("outlier-" + i, "claude", "claude-example", { outputTokens: i === 9 ? 1_000_000 : 1_000 + i }));
+    const snapshot = { ...dashboard(rows), unpricedModels: ["claude-example"] };
+    const result = buildInsights(snapshot, resolveScope(new URLSearchParams("outliers=only")));
+    expect(result.outliers.sessions).toMatchObject([{ sessionId: "outlier-9", cost: null }]);
+    const html = renderToStaticMarkup(createElement(OutlierSessions, { insights: result, onOpenSession: () => {} }));
+    expect(html).toContain("Unpriced");
+    expect(result.efficiency.recurring.coverage.small.sessions).toBe(1);
+    expect(buildInsights(snapshot, resolveScope(new URLSearchParams("outliers=typical"))).facets.sessionsShown).toBe(9);
+  });
+
+  test("findings and outliers keep pathTag fallback when cwd is absent without leaking Windows paths", () => {
+    const rows = Array.from({ length: 10 }, (_, i) => ({
+      ...session("proj-" + i, "claude", "claude-example", { outputTokens: i === 9 ? 1_000_000 : 1_000 + i }),
+      cwd: i === 9 ? null : "C:\\private\\repo",
+      pathTags: i === 9 ? ["work"] : [],
+    }));
+    const result = buildInsights(dashboard(rows), resolveScope(new URLSearchParams("range=all")));
+    expect(result.outliers.sessions).toMatchObject([{ sessionId: "proj-9", project: "work" }]);
+    expect(result.efficiency.recurring.coverage.missing.sessions).toBe(1);
+    expect(JSON.stringify(result)).not.toContain("private");
+    rows[9]!.pathTags = ["/private/repo"];
+    const hidden = buildInsights(dashboard(rows), resolveScope(new URLSearchParams("range=all")));
+    expect(hidden.outliers.sessions[0]?.project).toBe("unknown");
   });
 
   test("the finding facet narrows the list without changing the measurements", () => {

@@ -548,6 +548,7 @@ export function SessionQuotaContextPanel({
 }) {
   const providerLabel = context.provider === "anthropic" ? "Claude" : context.provider === "codex" ? "Codex" : context.provider === "antigravity" ? "Antigravity" : "Warp";
   const sameProvider = context.concurrency.distinctOtherSameProviderSessions;
+  const peak = context.concurrency.maxOtherSameProviderSessions;
   const evidence = context.basis === "embedded_account_observation" ? "Embedded snapshots" : "Bracketed snapshots";
   const balances = sessionQuotaBalanceItems(context).filter((balance) => quotaResourceApplies(balance.id, modelsUsed, context.provider));
   const availableBalances = balances.filter((balance) => balance.remainingPercent !== null || balance.remainingUnits !== null);
@@ -652,7 +653,8 @@ export function SessionQuotaContextPanel({
         </span>
         <span>
           {sameProvider > 0
-            ? `Up to ${context.concurrency.maxOtherSameProviderSessions} other local ${providerLabel} ${context.concurrency.maxOtherSameProviderSessions === 1 ? "session" : "sessions"} overlapped`
+            ? `${sameProvider} other local ${providerLabel} ${sameProvider === 1 ? "session" : "sessions"} overlapped` +
+              (peak < sameProvider ? ` (up to ${peak} at once)` : "")
             : `No other local ${providerLabel} session overlap detected`}
         </span>
       </div>
@@ -683,7 +685,9 @@ export function SessionQuotaContextPanel({
                 </a>{" "}<small>({sessionProviderLabels[other.provider]}, {overlapDurationLabel(other.overlapMs)})</small>
               </span>
             ))}. No causal split is available, so do not add the same account movement across these sessions.
-          </>) : "No local session overlap was recorded. Web, mobile, cloud, another machine, and other local processes remain unknown."}
+          </>) : sameProvider || context.concurrency.distinctOtherProviderSessions
+            ? "Individual overlap links are unavailable."
+            : "No local session overlap was recorded. Web, mobile, cloud, another machine, and other local processes remain unknown."}
         </p>
       </div>
       <details>
@@ -860,7 +864,11 @@ export function SessionDetailPanel({
   if (!warp && !antigravity && !detail?.available)
     return (
       <div className="session-detail session-detail--empty">
-        The indexed record is no longer available locally.
+        <p>The local transcript is unavailable. These counts come from the session summary.</p>
+        <p>Input {session.inputTokens.toLocaleString()} tokens · Output {session.outputTokens.toLocaleString()} tokens
+          {showCache && <> · Cache reads {session.cacheReadTokens.toLocaleString()} tokens</>}
+          {session.cacheCreationTokens > 0 && <> · Cache writes {session.cacheCreationTokens.toLocaleString()} tokens</>}</p>
+        {onRetry && <button type="button" className="secondary-button" onClick={onRetry}>Retry</button>}
       </div>
     );
   const models = session.modelBreakdowns.length

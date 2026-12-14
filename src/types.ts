@@ -96,20 +96,39 @@ export type Session = MetricRow & {
   antigravity?: AntigravitySessionStats;
   activityIntervals?: Array<{ startAt: number; endAt: number }>;
 };
+export type FindingDetail = {
+  ruleId: string;
+  severity: "notice" | "opportunity" | "urgent";
+  headline: string;
+  metrics: Array<{ label: string; value: string }>;
+  cacheReadComparison?: { perOutput: number; groupMedian: number };
+  geminiCacheOnly?: boolean;
+};
+
+export type FindingGroup = {
+  sessionId: string; provider: "anthropic" | "codex" | "antigravity"; agent: string;
+  date: string | null; reportingDay: string | null;
+  project: string; model: string; cost: number; processed: number;
+  // Keep the counts with the finding even if a newer dashboard arrives first.
+  tokens: Pick<Session, "inputTokens" | "outputTokens" | "cacheReadTokens" | "cacheCreationTokens">;
+  findings: FindingDetail[];
+};
+
+export type PatternExample = { id: string; day: string; input: number; output: number; events: number | null; share?: number };
 type PatternActivity = { events: number; perEvent: number };
 type PatternCoverage = { sessions: number; tokens: number; recordedCost: number };
 
 export type EfficiencyPattern = {
-  id: string; project: string; automation: boolean;
+  id: string; project: string; automation: boolean; hasWrites: boolean;
   provider: "anthropic" | "codex" | "antigravity"; family: string; sessions: number;
   input: {
-    baseline: number; cutoff: number; matches: number; dates: number; latest: string; median: number;
-    examples: Array<{ id: string; day: string; input: number; output: number; events: number | null }>;
+    baseline: number; cutoff: number; matches: number; dates: number; latest: string; latestAt: number; median: number;
+    examples: PatternExample[];
     workflow: { high: PatternActivity; rest: PatternActivity } | null;
     checkpoint: boolean;
   } | null;
   cost: {
-    direct: number; writes: number; hasWrites: boolean; exampleId: string;
+    direct: number; writes: number; hasWrites: boolean; examples: PatternExample[] | null;
     median: number; baseline: number; peers: number;
   } | null;
 };
@@ -118,7 +137,7 @@ export type PatternReport = {
   coverage: {
     missing: PatternCoverage; mixed: PatternCoverage; nonInteractive: PatternCoverage;
     small: PatternCoverage; eligible: PatternCoverage; reconciled: PatternCoverage;
-    groups: number; pricedGroups: number;
+    groups: number; pricedGroups: number; missingPeerPrices: number;
   };
   count: number;
   patterns: EfficiencyPattern[];

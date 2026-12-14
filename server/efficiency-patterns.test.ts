@@ -1,8 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { patternScope, patternTitle } from "../src/views/data/pattern-copy";
+import { PatternExplanation, patternScope, patternTitle } from "../src/views/data/pattern-copy";
 import { RecurringPatterns } from "../src/views/data/recurring";
+import { practiceGuides } from "../tests/fixtures/practice-guides";
 import { dashboardFixture } from "../tests/fixtures/dashboard";
 import { efficiencyPatterns } from "./efficiency-patterns";
 import { buildInsights, resolveScope } from "./insights";
@@ -65,9 +66,21 @@ describe("recurring input", () => {
     expect(check(group("demo", 3))?.checkpoint).toBe(false);
   });
 
+  test("event count and per-event boundaries use medians of individual sessions", () => {
+    const rows = group("demo", 4, 10, 25_000, 50_000);
+    const result = (counts: number[]) => efficiencyPatterns(rows, prices,
+      new Map(rows.map((r, i) => [r.sessionId, counts[i] ?? 2]))).patterns[0].input!;
+    expect(result([4, 4, 4, 4]).checkpoint).toBe(true);
+    expect(result([3, 3, 5, 5])).toMatchObject({
+      checkpoint: false, workflow: { high: { events: 4 }, rest: { events: 2, perEvent: 12_500 } },
+    });
+    expect(result([3, 3, 5, 5]).workflow!.high.perEvent).toBeGreaterThan(12_500);
+  });
+
   test("missing observations, larger input per event and Codex never imply a longer workflow", () => {
     const partial = new Map(events);
     partial.delete("demo9");
+    expect(efficiencyPatterns(group(), prices, partial).patterns[0].input?.examples.map(e => e.events)).toEqual([null, null]);
     for (const map of [new Map(), partial, new Map(group().map((s, i) => [s.sessionId, i < 4 ? 4 : 2]))]) {
       expect(efficiencyPatterns(group(), prices, map).patterns[0].input?.checkpoint).toBe(false);
     }
@@ -115,6 +128,98 @@ describe("recurring input", () => {
       db.run("ROLLBACK TO disabled_effort");
       db.run("RELEASE disabled_effort");
     }
+  });
+
+  test("normalize directory aliases without leaking Windows paths or merging dated runs", () => {
+    const rows = group().map((row, index) => ({ ...row,
+      cwd: index % 2 ? "C:/private/2026-07-01/./task-2/" : "C:\\private\\2026-07-01\\task-2",
+    }));
+    const report = efficiencyPatterns(rows, prices, events);
+    expect(report.patterns[0]).toMatchObject({ automation: true, project: "task", sessions: 10 });
+    expect(JSON.stringify(report)).not.toContain("private");
+    expect(efficiencyPatterns(rows.map((row, i) => i % 2 ? row : { ...row, cwd: "C:/private/2026-07-02/task-2" }), prices, events).count).toBe(0);
+    expect(efficiencyPatterns(rows.map((row, i) => ({ ...row, cwd: i % 2 ? "/work/repo " : "/work/repo" })), prices, events).count).toBe(0);
+    for (const other of ["/work/team\\repo", "\\\\work\\team\\repo", "//work/team/repo"]) {
+      const distinct = group().map((row, i) => ({ ...row, cwd: i % 2 ? other : "/work/team/repo" }));
+      expect(efficiencyPatterns(distinct, prices, events).coverage.small.sessions).toBe(10);
+    }
+    const mixed = group().map((row, i) => ({ ...row, cwd: i % 2 ? "/\\work/team\\repo" : "/\\work/team/repo" }));
+    expect(efficiencyPatterns(mixed, prices, events).coverage.small.sessions).toBe(10);
+    expect(efficiencyPatterns(rows.map(row => ({ ...row, cwd: "../../" })), prices, events).coverage.missing.sessions).toBe(10);
+  });
+
+  test("example activity units match the provider and singular counts", () => {
+    const claudeRows = group();
+    const claudeCounts = new Map(claudeRows.map((row, i) => [row.sessionId, i < 4 ? 12 : 1]));
+    const claudeHtml = renderToStaticMarkup(createElement(RecurringPatterns, {
+      report: efficiencyPatterns(claudeRows, prices, claudeCounts),
+      data, range: null, preset: "all", indexKey: "1-ready", target: null, onOpenSession: () => {}, onRated: () => {},
+    }));
+    expect(claudeHtml).toContain("Claude recorded no cache writes");
+    expect(claudeHtml).toContain("pause after the first working result");
+    expect(claudeHtml).toContain(`href="${practiceGuides.anthropic.checkpoint}"`);
+    expect(claudeHtml).toContain('referrerPolicy="no-referrer"');
+    expect(claudeHtml).toContain("12 events");
+    expect(claudeHtml).toContain("1 event<");
+    expect(claudeHtml).not.toContain("1 events");
+
+    const antigravityRows = group().map(row => ({ ...row, agent: "antigravity", provider: "antigravity" as const }));
+    const antigravityHtml = renderToStaticMarkup(createElement(RecurringPatterns, {
+      report: efficiencyPatterns(antigravityRows, prices, claudeCounts),
+      data, range: null, preset: "all", indexKey: "1-ready", target: null, onOpenSession: () => {}, onRated: () => {},
+    }));
+    expect(antigravityHtml).toContain("12 calls");
+    expect(antigravityHtml).toContain("1 call<");
+    expect(antigravityHtml).not.toContain("12 events");
+    expect(antigravityHtml).not.toContain("1 events");
+    const singles = new Map(claudeRows.map(row => [row.sessionId, 1]));
+    for (const rows of [claudeRows, antigravityRows]) {
+      const html = renderToStaticMarkup(createElement(RecurringPatterns, {
+        report: efficiencyPatterns(rows, prices, singles),
+        data, range: null, preset: "7", indexKey: "1-ready", target: null, onOpenSession: () => {}, onRated: () => {},
+      }));
+      expect(html).toContain("Last 7 days");
+      expect(html).toContain("Compare the two task summaries");
+      expect(html).not.toContain("pause after the first working result");
+      expect(html).toContain(rows === claudeRows ? "1 assistant usage event each" : "1 model call each");
+    }
+  });
+
+  test("rounded activity medians do not imply a visible difference", () => {
+    const rows = group("rounding", 4, 10, 24_999, 50_000);
+    const counts = new Map(rows.map((row, i) => [row.sessionId, i < 4 ? 4 : 2]));
+    const pattern = efficiencyPatterns(rows, prices, counts).patterns[0];
+    const html = renderToStaticMarkup(createElement(PatternExplanation, { pattern }));
+    expect(html).toContain("about the same in both sets (12.5K tokens)");
+  });
+
+  test("checkpoint ties use the stable key regardless of cost eligibility", () => {
+    const rows = [...group("a", 4, 10, 25_000, 55_000), ...group("b", 4, 10, 10_000, 50_000), ...group("other", 0, 30, 5_000)];
+    const counts = new Map(rows.map(row => [row.sessionId, row.inputTokens >= 50_000 ? 12 : 2]));
+    const ranked = efficiencyPatterns(rows, prices, counts).patterns;
+    expect(ranked.filter(p => p.input?.checkpoint)).toHaveLength(2);
+    expect(ranked.filter(p => p.cost)).toHaveLength(1);
+    expect(ranked.map(p => p.id)).toEqual(ranked.map(p => p.id).sort());
+    expect(efficiencyPatterns(rows.toReversed(), { ...prices, unpricedModels: [family] }, counts).patterns.map(p => p.id))
+      .toEqual(ranked.map(p => p.id));
+    // The later match on the same reporting date outranks the stable ID.
+    const later = rows.find(row => row.cwd === "/private/" + ranked[1].project && row.sessionId.endsWith("2"))!;
+    later.metadata.lastActivity = later.day + "T15:00:00Z";
+    expect(efficiencyPatterns(rows, prices, counts).patterns[0].id).toBe(ranked[1].id);
+  });
+
+  test("count each session once and use local last activity with a period fallback", () => {
+    const rows = group();
+    rows[0].metadata.lastActivity = "2026-07-02T01:00:00Z";
+    rows[1].metadata.lastActivity = "";
+    rows[1].period = "2026/07/01";
+    const snapshot = { ...data, ...prices, timeZone: "America/New_York", sessions: [...rows, ...rows] };
+    const result = buildInsights(snapshot, resolveScope(new URLSearchParams("range=custom&from=2026-07-01&to=2026-07-03")));
+    expect(result.facets.sessionsShown).toBe(10);
+    expect(result.efficiency.recurring.patterns[0].input).toMatchObject({ dates: 2, matches: 4 });
+    const day = buildInsights(snapshot, resolveScope(new URLSearchParams("range=custom&from=2026-07-01&to=2026-07-01")));
+    expect(day.facets.sessionsShown).toBe(5);
+    expect(day.efficiency.recurring.count).toBe(0);
   });
 
   test("the API honors path, date and agent filters, independent of paging, rule and cache visibility", () => {
@@ -187,7 +292,7 @@ describe("input cost share", () => {
   });
 
   const render = (result: ReturnType<typeof report>) => renderToStaticMarkup(createElement(RecurringPatterns, {
-    report: result, data, target: null, onOpenSession: () => {}, onRated: () => {},
+    report: result, data, range: null, preset: "all", indexKey: "1-ready", target: null, onOpenSession: () => {}, onRated: () => {},
   }));
 
   test("same-name folders have distinct private labels and example links to the correct sessions", () => {
@@ -203,7 +308,10 @@ describe("input cost share", () => {
     for (const [i, pattern] of result.patterns.entries()) {
       expect(html).toContain(labels[i]);
       expect(pattern.input).toBeNull();
-      const id = pattern.cost!.exampleId;
+      const [local, peer] = pattern.cost!.examples!;
+      const id = local.id;
+      expect(peer.id).toBe("peer2");
+      expect(html).toContain("session=" + peer.id);
       expect((i === 0 ? target : second).some(row => row.sessionId === id)).toBe(true);
       expect(html).toContain("session=" + id);
     }
@@ -217,6 +325,9 @@ describe("input cost share", () => {
     expect(html).toContain("10 sessions in 1 group<");
     expect(html).not.toContain("1 groups");
     expect(html).toContain("Even small groups can contribute");
+    expect(html).toContain("percentage points higher");
+    expect(html).toContain("Check the token mix");
+    expect(html).toContain("Do not estimate savings.");
     expect(html).toContain("group median is above zero");
   });
 
@@ -237,10 +348,22 @@ describe("input cost share", () => {
     }
   });
 
+  test("unpriced peers in small directories are visible even when every target is priced", () => {
+    const pool = [...group("a", 0, 4, 10_000), ...group("b", 0, 4, 10_000)];
+    pool[0].modelBreakdowns[0].cost = 0;
+    const result = report([...target, ...pool]);
+    expect(result.coverage).toMatchObject({ groups: 1, pricedGroups: 1, missingPeerPrices: 1 });
+    expect(result.patterns).toHaveLength(0);
+    expect(render(result)).toContain("Peer costs are missing or inconsistent for 1 group");
+  });
+
   test("one missing price or inconsistent contributor suppresses the comparison on either side", () => {
     const rows = [...target, ...peers];
     for (const index of [0, target.length]) {
       expect(report(rows.map((s, i) => i === index ? { ...s, totalCost: 10 } : s)).count).toBe(0);
+      const mismatch = report(rows.map((s, i) => i === index ? { ...s, totalTokens: 1 } : s));
+      expect(mismatch.count).toBe(0);
+      if (index === target.length) expect(render(mismatch)).toContain("Peer costs are missing or inconsistent");
       expect(report(rows.map((s, i) => i === index ? { ...s, cacheReadTokens: 1 } : s)).count).toBe(0);
     }
     expect(efficiencyPatterns(rows, { ...prices, unpricedModels: [family] }, new Map()).count).toBe(0);

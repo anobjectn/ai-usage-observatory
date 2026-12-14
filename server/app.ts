@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
 import { getSnapshot, refresh, refreshQuotas, syncLatestAntigravityEffort } from "./collector";
+import { comparisonPricingKey } from "../src/token-types";
 import { buildInsights, resolveScope } from "./insights";
 import { currentAnthropicCreditsSeq, dailyHeadroomQuotaSeries, extractAcknowledgedAnthropicWebCredits, importAnthropicWebCredits } from "./quota";
 import { getSessionDetail } from "./session-detail";
@@ -30,11 +31,15 @@ const snapshotQuotaRevision = (value: unknown) =>
   value && typeof value === "object" && "quotaRevision" in value && typeof (value as { quotaRevision?: unknown }).quotaRevision === "number"
     ? (value as { quotaRevision: number }).quotaRevision
     : 0;
+// A corrected rate or a newly unpriced model can invalidate a split independently of collection time.
+// Dashboard consumers also display the source and fetch timestamp.
+const dashboardPricingKey = (snapshot: Awaited<ReturnType<typeof getSnapshot>>) =>
+  JSON.stringify([snapshot.rateCard, snapshot.unpricedModels]);
 const dashboardEtagFor = (value: Awaited<ReturnType<typeof getSnapshot>>) =>
   // Annotation edits, quota-only refreshes (including same-ms commits), and refresh failures can
   // change the body without changing snapshot.collectedAt. Derive the revision from the snapshot
   // itself so an overlapping commit cannot attach the next revision's ETag to an older body.
-  effortEtag(["dashboard", value.collectedAt, value.quotas?.collectedAt ?? "", snapshotQuotaRevision(value), getAnnotationVersion(), JSON.stringify(value.refresh)]);
+  effortEtag(["dashboard", value.collectedAt, dashboardPricingKey(value), value.quotas?.collectedAt ?? "", snapshotQuotaRevision(value), getAnnotationVersion(), JSON.stringify(value.refresh)]);
 const dashboard = (request: Request, value: Awaited<ReturnType<typeof getSnapshot>>) => {
   const etag = dashboardEtagFor(value);
   const headers = { "Cache-Control": "private, no-cache", ETag: etag };
@@ -90,7 +95,7 @@ async function api(request: Request, url: URL, services: Services) {
     const snapshot = await services.getSnapshot({ allowCachedDuringRefresh: true });
     const scope = resolveScope(url.searchParams);
     const status = buildEffortStatus();
-    const key = effortEtag(["/api/insights", snapshot.collectedAt, snapshot.quotas?.collectedAt ?? "", snapshotQuotaRevision(snapshot), status.indexVersion, status.phase, status.quality, JSON.stringify(scope)]);
+    const key = effortEtag(["/api/insights", snapshot.collectedAt, comparisonPricingKey(snapshot.rateCard, snapshot.unpricedModels), snapshot.quotas?.collectedAt ?? "", snapshotQuotaRevision(snapshot), status.indexVersion, status.phase, status.quality, JSON.stringify(scope)]);
     if (request.headers.get("if-none-match") === key) return new Response(null, { status: 304, headers: { "Cache-Control": "private, no-cache", ETag: key } });
     return Response.json(buildInsights(snapshot as unknown as import("../src/types").DashboardData, scope), { headers: { "Cache-Control": "private, no-cache", ETag: key } });
   }

@@ -56,9 +56,13 @@ export const saveLocalEvidence = db.transaction((input: {
   for (const occurredAt of new Set(input.activityTimestamps)) insert.run(input.sessionId, input.provider, occurredAt);
 });
 
+// Warp and Antigravity collect activity independently. Retained transcript evidence
+// must also stay out of overlap queries for those providers while indexing is off.
+const visibleActivity = "(provider IN ('warp', 'antigravity') OR (SELECT enabled FROM effort_index_meta WHERE id = 1) = 1)";
+
 export function getSessionEpisodes(sessionId: string): ActivityEpisode[] {
   const rows = db.query(
-    "SELECT occurred_at AS occurredAt FROM session_activity_events WHERE session_id = ? ORDER BY occurred_at",
+    `SELECT occurred_at AS occurredAt FROM session_activity_events WHERE session_id = ? AND ${visibleActivity} ORDER BY occurred_at`,
   ).all(sessionId) as Array<{ occurredAt: number }>;
   return mergeActivityEpisodes(rows.map((row) => Number(row.occurredAt)));
 }
@@ -75,7 +79,7 @@ export function getSessionProvider(sessionId: string): EvidenceProvider | null {
 }
 
 export function listEvidenceSessionIds() {
-  return (db.query("SELECT session_id AS sessionId FROM session_evidence_meta ORDER BY session_id").all() as Array<{ sessionId: string }>)
+  return (db.query(`SELECT session_id AS sessionId FROM session_evidence_meta WHERE ${visibleActivity} ORDER BY session_id`).all() as Array<{ sessionId: string }>)
     .map((row) => row.sessionId);
 }
 
@@ -83,7 +87,7 @@ export function getEmbeddedQuotaObservations(sessionId: string): StoredQuotaObse
   return db.query(`SELECT session_id AS sessionId, provider, observed_at AS observedAt,
       resource_id AS resourceId, used_percent AS usedPercent, resets_at AS resetsAt, cycle_id AS cycleId,
       plan_id AS planId, plan_source AS planSource
-    FROM session_quota_observations WHERE session_id = ? ORDER BY observed_at, resource_id`)
+    FROM session_quota_observations WHERE session_id = ? AND ${visibleActivity} ORDER BY observed_at, resource_id`)
     .all(sessionId) as StoredQuotaObservation[];
 }
 
@@ -94,7 +98,7 @@ export function getEpisodesOverlapping(from: number, to: number): Array<{
 }> {
   const rows = db.query(`SELECT session_id AS sessionId, provider, occurred_at AS occurredAt
     FROM session_activity_events
-    WHERE occurred_at BETWEEN ? AND ?
+    WHERE occurred_at BETWEEN ? AND ? AND ${visibleActivity}
     ORDER BY session_id, occurred_at`).all(from - SESSION_IDLE_GAP_MS, to + SESSION_IDLE_GAP_MS) as Array<{
       sessionId: string;
       provider: EvidenceProvider;

@@ -11,7 +11,7 @@ import { OutlierSessions } from "./outliers";
 import { AllowanceProfiles } from "./profiles";
 import { CacheComposition, InferenceVolume, ModelBreakdown } from "./signals";
 import { EffortProvenance, ReasoningEffortAnalysis, useReasoningEffort } from "./effort";
-import type { DateRange } from "../../time-range";
+import type { DateRange, MetricRange } from "../../time-range";
 
 function agentSummary(providers: string[], modelFamilies: string[]) {
   if (providers.length === 0 && modelFamilies.length === 0) return "all agents";
@@ -33,7 +33,7 @@ export function UsageIntelligence({
   onOpenSession,
 }: {
   data: DashboardData;
-  days: string;
+  days: MetricRange;
   dateRange: DateRange | null;
   agent: AgentSelection;
   pathTag: string;
@@ -57,6 +57,7 @@ export function UsageIntelligence({
   });
   const { insights, error, changingScope, updatingPolicy, updatingFindings } = useInsights(
     { days, dateRange, providers, modelFamilies, pathTag, showCache, collectedAt: data.collectedAt,
+      rateCard: data.rateCard, unpricedModels: data.unpricedModels,
       quotasCollectedAt: data.quotas.collectedAt, quotaRevision: data.quotaRevision,
       indexKey: effort.status ? `${effort.status.indexVersion}-${effort.status.phase}` : undefined },
     facets,
@@ -120,7 +121,10 @@ export function UsageIntelligence({
     );
   }
 
-  const effortUnavailable = facets.effort !== "all" && !insights.facets.effortAvailable;
+  // A second tab can disable indexing before this tab's status poll succeeds.
+  // Never expose retained analysis while either response reports a disabled index.
+  const disabled = !insights.facets.effortAvailable || effort.status?.enabled === false;
+  const effortUnavailable = facets.effort !== "all" && disabled;
   return (
     <>
       <section className="intelligence-heading">
@@ -134,11 +138,13 @@ export function UsageIntelligence({
       <AllowanceProfiles
         updating={updatingPolicy}
         profiles={insights.profiles}
-        modelEffort={modelEffort.data}
+        modelEffort={disabled ? null : modelEffort.data}
+        effortStatus={disabled && effort.status ? { ...effort.status, enabled: false } : effort.status}
         policy={facets.policy}
         onPolicyChange={(policy) => onFacets({ policy })}
       />
       <FacetBar
+        effortDisabled={disabled}
         changingScope={changingScope}
         facets={facets}
         onChange={onFacets}
@@ -158,7 +164,7 @@ export function UsageIntelligence({
         </p>
       ) : (
         <>
-          <RecurringPatterns filtered={facets.effort !== "all" || facets.outliers !== "all"}
+          <RecurringPatterns range={dateRange} preset={days} indexKey={insights.facets.indexKey} filtered={facets.effort !== "all" || facets.outliers !== "all"}
             report={insights.efficiency.recurring} data={data} target={patternTarget}
             onWiden={["1", "3", "7", "14"].includes(days) ? onWiden : undefined}
             onRated={() => { onRated(); void effort.board.load(); }} onOpenSession={onOpenSession} />
@@ -168,8 +174,9 @@ export function UsageIntelligence({
             facets={facets}
             onChange={onFacets}
             onOpenSession={onOpenSession}
-            effortBySession={effort.decoded}
-            aside={<ReasoningEffortAnalysis effort={effort} projects={projectOptions} />}
+            effortBySession={disabled ? new Map() : effort.decoded}
+            aside={disabled ? <p className="effort-empty" id="effort-analysis" tabIndex={-1}>Effort indexing is off.</p> :
+              <ReasoningEffortAnalysis effort={effort} projects={projectOptions} />}
           />
           <section className="measure-grid">
             <InferenceVolume insights={insights} />
@@ -179,7 +186,9 @@ export function UsageIntelligence({
           <OutlierSessions insights={insights} onOpenSession={onOpenSession} />
         </>
       )}
-      {!changingScope && <EffortProvenance effort={effort} />}
+      {!changingScope && (!insights.facets.effortAvailable && effort.status?.enabled
+        ? <p role="status" className="effort-empty">Indexing is off. Waiting for the latest privacy settings.</p>
+        : <EffortProvenance effort={effort} />)}
     </>
   );
 }
