@@ -5,6 +5,27 @@ All notable changes to AI Usage Observatory are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.45.0] - 2026-12-13
+
+### Added
+
+- Open **Agent prompt** on an Efficiency Signal comparison or individual finding. Preview and copy a question for your agent. Select **Include session links and metrics** to add local links and measurements. The app sends nothing automatically.
+- Open a guide for the observation and provider. Claude Code, Codex, and Antigravity each have guidance for the task. Cost links use the model vendor’s pricing when available.
+- For cost-only comparisons, open a session from this folder and one from another project that used the same provider and model family.
+
+### Changed
+
+- Show how high-input sessions compare with the whole group and explain when activity records support a checkpoint. Distinguish estimated API costs from account quota changes.
+- Show how many other local sessions overlapped and how many ran at the same time. Keep token counts and a retry option available when a local transcript cannot be read.
+- Clarify how to pin Quick Quota Overview and use Dense layouts in the README.
+
+### Fixed
+
+- Keep the selected dates and cache setting when moving from Overview to Data. Keep open comparisons and keyboard focus during routine refreshes.
+- Clear transcript-derived evidence when indexing is disabled or deleted. Keep investigation measurements together when a newer dashboard snapshot arrives.
+- Withhold cost comparisons when prices are missing or token counts disagree. Mark unpriced outliers and identify unusually low as well as unusually high counts.
+- Keep mixed agent and model selections from excluding a session in a copied link. Show the reporting date when the last activity time is unavailable.
+
 ## [1.44.0] - 2026-12-13
 
 ### Added
@@ -1371,6 +1392,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - Correct path- and date-filtered totals, session extraction, navigation and
   modal behavior, project controls, and accessibility focus states.
 
+[1.45.0]: https://github.com/anobjectn/ai-usage-observatory/compare/v1.44.0...v1.45.0
 [1.44.0]: https://github.com/anobjectn/ai-usage-observatory/compare/v1.43.0...v1.44.0
 [1.43.0]: https://github.com/anobjectn/ai-usage-observatory/compare/v1.42.0...v1.43.0
 [1.42.0]: https://github.com/anobjectn/ai-usage-observatory/compare/v1.41.0...v1.42.0
