@@ -5,13 +5,13 @@
 ![Language](https://img.shields.io/badge/language-TypeScript-3178C6?logo=typescript&logoColor=white)
 ![Privacy](https://img.shields.io/badge/privacy-local--first%20%26%20no%20telemetry-0f766e)
 
-A local-first, read-only usage and quota tracker for Codex, Claude Code, Google Antigravity and optional Warp usage.
+A local-first, read-only usage and quota tracker for Anthropic’s Claude Code, OpenAI’s Codex, and Google Antigravity, with optional Warp support.
 
 Provider dashboards show how much capacity remains. The Observatory ties that usage to the work behind it: projects, sessions, models, token composition, reasoning effort, and change over time. It runs on your machine against data already stored there. No cloud account or telemetry service is required.
 
 The optional [`quota-service`](https://github.com/anobjectn/quota-service) is a separate local service that asks each provider how much of your allowance is left. With it, the Observatory adds live headroom, reset times, credits, and quota history for Claude, Codex, Antigravity, and Warp. Without it, every usage, cost, and session view still works.
 
-**New in 1.44.0** · Keep Quick Quota Overview above your work in Picture-in-Picture or a separate window. Dense gauges and grid layouts make quota checks fit smaller displays. See the [updated UI and setup guide](#inside-the-observatory).
+**New in 1.44.0** · Pin [Quick Quota Overview](#quick-quota-overview) above your work in supported browsers. The new **Dense** layout fits more providers in a smaller window.
 
 | Question | Where the answer comes from |
 | --- | --- |
@@ -215,7 +215,7 @@ In-app updates from a remote browser can check only, unless
 
 ## Inside the Observatory
 
-The v1.43.0 UI overhaul brings five-hour and weekly headroom into one gauge. The reported plan sits beside each provider, and **Details** opens reset times, credits, and limit history. The dashboard keeps its starfield and orrery. Quick Quota Overview uses that space for a responsive provider grid.
+The dashboard shows a split gauge for each provider with five-hour and weekly limits. For Claude, Codex, and Antigravity, you can see both remaining balances alongside your reported plan. Open **Details** for reset times, credits, and quota history.
 
 [![Overview with split quota gauges, plan tiers, and a 14-day usage summary](docs/screenshots/1.dashboard.png)](docs/screenshots/1.dashboard.png)
 
@@ -230,15 +230,15 @@ These screenshots show **November 30–December 13, 2026**, with **December 12 p
 
 Choose the last few days or a historical day, week, month, or custom period. A single day groups sessions by their last active hour. Select a numbered quota event to reveal its card. The chart remembers your layout, measure, and headroom provider.
 
-### Google Antigravity and Quick Quota Overview
+### Quick Quota Overview
 
-Antigravity shows the reported plan and the main five-hour and weekly limits. Quick Quota Overview groups additional model limits separately, so you can check partner models without losing sight of the main windows. Gemini sessions run by another agent stay with that agent.
+Select **Quota** in the top bar to compare remaining balances and reset countdowns across all connected providers. Choose [**Gauges**](docs/screenshots/8.quick-quota-status.png) or [**Grid**](docs/screenshots/13.quick-grid.png) and turn on **Dense** to save space.
 
-[![Quick Quota Overview with split gauges, reset countdowns, and model limits](docs/screenshots/8.quick-quota-status.png)](docs/screenshots/8.quick-quota-status.png)
+Choose **Pin on top** to keep the panel floating above other apps. This works in Google Chrome on desktop and other browsers that support the [Document Picture-in-Picture API](https://developer.mozilla.org/en-US/docs/Web/API/Window/documentPictureInPicture#browser_compatibility). If pinning is unavailable, **Pop out** opens a regular window.
 
-| [Quick grid](docs/screenshots/13.quick-grid.png) | [Antigravity details](docs/screenshots/14.antigravity.png) |
-| --- | --- |
-| [![Three provider columns with Warp spanning the second row](docs/screenshots/13.quick-grid.png)](docs/screenshots/13.quick-grid.png) | [![Google AI Ultra windows, reset times, reach history, and partner limits](docs/screenshots/14.antigravity.png)](docs/screenshots/14.antigravity.png) |
+Keep the dashboard tab open for live updates. Choose **Dock** to bring the panel back.
+
+[![Quick Quota Overview in Dense mode pinned above other desktop windows](docs/screenshots/16.quick-quota-pinned.png)](docs/screenshots/16.quick-quota-pinned.png)
 
 ### From a recommendation to the evidence
 
@@ -305,7 +305,7 @@ For Projects captures, open `ai-usage-observatory` and scroll it into view so
 - Six connected views — Overview, Explorer, Sessions, Projects, Models, and Data — share one dataset. Date, agent, path, and cache controls carry context between them.
 - Usage by day, week, month, session, project instance, and reconstructed five-hour block, using pinned `ccusage@20.0.51`.
 - Input, output, cache-read, and cache-creation tokens, with an option to exclude cache traffic.
-- Google Antigravity (Gemini) conversations from T3 Code's Antigravity driver and the Antigravity IDE and CLI. `ccusage` reports their tokens and API-equivalent cost, as for Claude and Codex; the Observatory adds the project folder, effort, reasoning split, and activity times from the same databases, and session detail reads a conversation's prompts, final replies, tools, and edited files on demand, as it does for Claude and Codex. Gemini run by another agent (Warp, for one) stays with that agent and is labelled Google.
+- Session details for Claude Code, Codex, and Google Antigravity. Open a session to see prompts, final replies, tool use, and edited files on demand.
 - Cost, model mix, and effort as model family x effort, the unit an effort label is comparable in. Missing effort labels are never shown as known data.
 - Path rules (glob or regular expression) applied retroactively to indexed history, plus durable session tags, notes, and verdicts.
 - **Efficiency Signal** offers a checkpoint experiment on Overview when repeated high-input sessions have more recorded model activity and no higher median input per event. It needs a healthy, enabled effort index and matching session totals. Data also shows recurring input patterns without indexing, side-by-side examples, cost comparisons when prices reconcile, and individual sessions to review. A longer session may be worthwhile. The app cannot estimate savings or infer success from these counts.
@@ -316,8 +316,9 @@ For Projects captures, open `ai-usage-observatory` and scroll it into view so
 
 **With the optional [`quota-service`](https://github.com/anobjectn/quota-service)** ([setup](#provider-allowance-data)):
 
-- Live headroom, resets, and credits for Claude, Codex, Warp, and Antigravity.
-- Locally observed quota history for trend and reach analysis, with account-tier attribution. Claude, Codex, and Antigravity each get weekly and five-hour headroom lines on the activity chart, quota-reach markers, and an allowance-capture card in Data, from their own five-hour and weekly windows. Antigravity's model windows (Gemini 4 Argon, the partner-model pool) appear on its quota card and in session quota context, which shows the ones that limit the session's models. The headroom lines, reach markers, and allowance-capture cards use only the five-hour and weekly windows.
+- Live headroom, resets, and credits for Claude, Codex, Antigravity, and Warp. Compare remaining quotas side by side in [Quick Quota Overview](#quick-quota-overview).
+- Locally observed quota history by account tier. For Claude, Codex, and Antigravity, the activity chart tracks five-hour and weekly headroom and marks when you reach a limit. Data shows how much of each allowance you used.
+- Model-specific limits appear separately on the provider’s quota card and in sessions that use the affected models. Only the main five-hour and weekly windows count toward headroom trends, limit markers, and allowance capture.
 - Per-session quota movement and closing balances, resolved to the quota cycle.
 
 History and per-session views need quota-service v1.3.0 or newer; tier assignments need v1.4.0 or newer; Antigravity quota needs v1.6.0 or newer with its `antigravity` provider enabled. Older services and other collectors can supply the same data through the SQLite path in [BYOQS](#byoqs).
