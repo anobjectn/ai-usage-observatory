@@ -62,13 +62,96 @@ test("a current quota reading keeps its headroom and reset countdown", () => {
   expect(html).not.toContain("expired");
 });
 
-test("the quota strip shortens window names and countdowns", () => {
+const durationMarkup = (...pairs: Array<[number, string]>) =>
+  `<span class="quota-glance__duration">${pairs
+    .map(
+      ([num, unit]) =>
+        `<span class="quota-glance__duration-num">${num}</span><span class="quota-glance__duration-unit">${unit}</span>`,
+    )
+    .join("")}</span>`;
+
+test("the quota strip shortens window names and styles duration digits and units separately", () => {
   const html = renderGlance("ok", Date.now() + 2 * 3_600_000 + 60_000);
   expect(html).toContain("<b>5h</b>");
-  expect(html).toContain(">97%</span>");
+  expect(html).toContain('<span class="quota-glance__pct">97%</span>');
   expect(html).toContain("<b>Weekly</b>");
-  expect(html).toContain("</svg>2h</small>");
-  expect(html).toContain("</svg>1d</small>");
+  expect(html).toContain(`</svg>${durationMarkup([2, "h"])}</small>`);
+  expect(html).toContain(`</svg>${durationMarkup([1, "d"])}</small>`);
+});
+
+test("the quota strip formats single-unit and compound durations without affecting labels or percentages", () => {
+  const now = Date.now();
+  const quotas: DashboardData["quotas"] = {
+    available: true,
+    collectedAt: new Date(now).toISOString(),
+    usage: {
+      generatedAt: now,
+      providers: [
+        {
+          provider: "codex",
+          status: "ok",
+          source: "fixture",
+          snapshot: {
+            kind: "window",
+            fiveHour: { usedPercent: 1, resetsAt: now + 28 * 60_000 - 1_000 },
+            weekly: { usedPercent: 17, resetsAt: now + (4 * 24 + 18) * 3_600_000 + 60_000 },
+          },
+        },
+        {
+          provider: "antigravity",
+          status: "ok",
+          source: "fixture",
+          snapshot: {
+            kind: "window",
+            fiveHour: { usedPercent: 0, resetsAt: now + 5 * 3_600_000 + 60_000 },
+            weekly: { usedPercent: 23, resetsAt: now + 22 * 3_600_000 + 60_000 },
+            modelWindows: {
+              "Claude and GPT models (5h)": { usedPercent: 0, resetsAt: null },
+              "Claude and GPT models (weekly)": { usedPercent: 0, resetsAt: null },
+            },
+            extra: {
+              modelWindowIdentity: {
+                "Claude and GPT models (5h)": { model: null, family: null },
+                "Claude and GPT models (weekly)": { model: null, family: null },
+              },
+            },
+          },
+        },
+        {
+          provider: "warp",
+          status: "ok",
+          source: "fixture",
+          snapshot: {
+            kind: "pool",
+            pool: {
+              used: 60,
+              limit: 1000,
+              usedPercent: 6,
+              refreshesAt: now + (16 * 24 + 21) * 3_600_000 + 60_000,
+            },
+          },
+        },
+      ],
+    },
+  };
+  const html = renderToStaticMarkup(createElement(QuotaDials, { quotas, timeZone: "UTC" }));
+  const glance = html.slice(html.indexOf('<dl class="quota-glance">'), html.indexOf("</dl>"));
+  // Single-unit and compound clock durations split digits and units cleanly.
+  expect(glance).toContain(`</svg>${durationMarkup([28, "m"])}</small>`);
+  expect(glance).toContain(`</svg>${durationMarkup([5, "h"])}</small>`);
+  expect(glance).toContain(`</svg>${durationMarkup([22, "h"])}</small>`);
+  expect(glance).toContain(`</svg>${durationMarkup([4, "d"], [18, "h"])}</small>`);
+  expect(glance).toContain(`</svg>${durationMarkup([16, "d"], [21, "h"])}</small>`);
+  // Row labels (including those with units) and percentages stay untouched.
+  expect(glance).toContain("<b>5h</b>");
+  expect(glance).toContain("<b>Weekly</b>");
+  expect(glance).toContain("<b>Partner 5h</b>");
+  expect(glance).toContain("<b>Partner w</b>");
+  expect(glance).toContain("<b>Monthly</b>");
+  expect(glance).toContain('<span class="quota-glance__pct">100%</span>');
+  expect(glance).toContain('<span class="quota-glance__pct">99%</span>');
+  expect(glance).toContain('<span class="quota-glance__pct">83%</span>');
+  expect(glance).toContain('<span class="quota-glance__pct">94%</span>');
 });
 
 test("the quota strip lists upcoming banked reset expirations on their own line", () => {
@@ -83,7 +166,9 @@ test("the quota strip lists upcoming banked reset expirations on their own line"
   } as unknown as DashboardData["quotas"]["resets"]);
   expect(html).toContain("quota-glance__resets");
   expect(html).toContain("<b>2</b><small>banked</small>");
-  expect(html.indexOf("</svg>5h</small>")).toBeLessThan(html.indexOf("</svg>2d5h</small>"));
+  expect(html.indexOf(`</svg>${durationMarkup([5, "h"])}</small>`)).toBeLessThan(
+    html.indexOf(`</svg>${durationMarkup([2, "d"], [5, "h"])}</small>`),
+  );
   expect(html).toContain("quota-glance__expiry is-lapsing");
   expect(html).not.toContain("quota-glance__expiry is-soon");
   expect(html).toContain("has-lapsing");

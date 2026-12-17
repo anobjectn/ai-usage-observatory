@@ -1,4 +1,4 @@
-import { type CSSProperties, useId, useState } from "react";
+import { type CSSProperties, Fragment, useId, useState } from "react";
 import { ChevronRight, CircleDollarSign, Clock3, RefreshCw, Sparkles, Zap } from "lucide-react";
 import {
   quotaPlanLabel,
@@ -422,13 +422,27 @@ function glanceWindowLabel(bucket: Pick<QuotaBucket, "windowLabel" | "compactLab
 }
 
 /* Whole hours past the first hour: the glance answers "how long, roughly"; the popover is exact.
-   On screen the units run together ("1d4h"); accessible names pass a space. */
-function glanceCountdown(ms: number, gap = ""): string {
+   Returning [value, unit] pairs lets accessible labels join with a space while visual rendering
+   styles digits and units separately without re-parsing. */
+function glanceCountdownParts(ms: number): Array<[number, string]> {
   const minutes = Math.max(1, Math.ceil(ms / 60_000));
   const days = Math.floor(minutes / 1_440);
   const hours = Math.floor((minutes % 1_440) / 60);
-  if (days > 0) return hours > 0 ? `${days}d${gap}${hours}h` : `${days}d`;
-  return hours > 0 ? `${hours}h` : `${minutes}m`;
+  if (days > 0) return hours > 0 ? [[days, "d"], [hours, "h"]] : [[days, "d"]];
+  return hours > 0 ? [[hours, "h"]] : [[minutes, "m"]];
+}
+
+function GlanceCountdown({ ms }: { ms: number }) {
+  return (
+    <span className="quota-glance__duration">
+      {glanceCountdownParts(ms).map(([num, unit]) => (
+        <Fragment key={unit}>
+          <span className="quota-glance__duration-num">{num}</span>
+          <span className="quota-glance__duration-unit">{unit}</span>
+        </Fragment>
+      ))}
+    </span>
+  );
 }
 
 /* A banked reset escalates as it nears expiry: tinted inside a week, glowing inside three days,
@@ -628,7 +642,9 @@ function GlanceBucket({
       ? bucket.resetAt - Date.now()
       : null;
   const summary = `${bucket.windowLabel}: ${left === null ? bucket.state : `${remainingLabel(left)} left`}${
-    untilReset === null ? "" : `, ${bucket.resetVerb} in ${glanceCountdown(untilReset, " ")}`
+    untilReset === null
+      ? ""
+      : `, ${bucket.resetVerb} in ${glanceCountdownParts(untilReset).map(([n, u]) => `${n}${u}`).join(" ")}`
   }`;
   const resetLabel = bucket.resetVerb === "renews" ? "Renews" : "Resets";
   return (
@@ -646,7 +662,7 @@ function GlanceBucket({
           {untilReset !== null && (
             <small className="quota-glance__reset">
               <Clock3 aria-hidden="true" />
-              {glanceCountdown(untilReset)}
+              <GlanceCountdown ms={untilReset} />
             </small>
           )}
         </>
@@ -716,7 +732,7 @@ function GlanceResets({ card }: { card: QuotaCard }) {
                 key={credit.id}
               >
                 <Clock3 aria-hidden="true" />
-                {glanceCountdown(credit.at - now)}
+                <GlanceCountdown ms={credit.at - now} />
               </small>
             ))}
             <ChartTooltipContext

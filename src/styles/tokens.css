@@ -182,6 +182,8 @@
   /* Labels (2xs) take the xs step: below 12px, mono labels and readings were hard to read. The
      name stays as a role, so a denser theme can shrink labels alone. */
   --text-2xs: var(--text-xs);
+  /* Scaled unit suffixes beside compact duration digits (e.g., 4d18h, 28m). */
+  --text-duration-unit: 0.84em;
   --text-xs: calc(12px * var(--type-scale-ui));
   --text-sm: calc(14px * var(--type-scale-ui));
   /* md shares the sm size: 14 and 15px read as one step, so the scale keeps a single one. The

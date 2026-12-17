@@ -1627,6 +1627,9 @@
   font-weight: var(--weight-regular);
 }
 .quota-glance__reset {
+  --duration-num-color: color-mix(in srgb,var(--color-text) 78%,var(--color-bg));
+  --duration-unit-color: color-mix(in srgb,var(--color-text) 42%,var(--color-bg));
+  --duration-num-weight: var(--weight-medium);
   display: inline-flex;
   align-items: center;
   gap: 2px;
@@ -1635,8 +1638,29 @@
 .quota-glance__reset svg {
   width: 11px;
   height: 11px;
+  flex-shrink: 0;
+}
+.quota-glance__duration {
+  display: inline-flex;
+  align-items: baseline;
+  font-variant-numeric: tabular-nums;
+}
+.quota-glance__duration-num {
+  color: var(--duration-num-color);
+  font-weight: var(--duration-num-weight);
+}
+.quota-glance__duration-unit {
+  color: var(--duration-unit-color);
+  font-weight: var(--weight-regular);
+  font-size: var(--text-duration-unit);
+  margin-left: 0.04em;
+}
+.quota-glance__duration-unit + .quota-glance__duration-num {
+  margin-left: 0.22em;
 }
 .quota-glance__bucket.is-low .quota-glance__reset {
+  --duration-num-color: var(--color-warn-text);
+  --duration-unit-color: color-mix(in srgb,var(--color-warn-text) 58%,var(--color-bg));
   color: var(--color-warn-text);
 }
 .quota-glance__pct {
@@ -1659,6 +1683,10 @@
   border-radius: var(--radius-chip);
   transition: color var(--duration-speedy) ease,background var(--duration-speedy) ease;
 }
+.quota-glance__expiry:is(.is-soon,.is-near) {
+  --duration-num-color: var(--color-warn-text);
+  --duration-unit-color: color-mix(in srgb,var(--color-warn-text) 58%,var(--color-bg));
+}
 .quota-glance__expiry.is-soon {
   color: var(--color-warn-text);
 }
@@ -1670,9 +1698,12 @@
 }
 .quota-glance__expiry.is-lapsing {
   --expiry-glow: var(--color-danger);
+  --duration-num-color: color-mix(in srgb,var(--color-danger) 70%,var(--color-text));
+  --duration-unit-color: color-mix(in srgb,var(--duration-num-color) 62%,var(--color-bg));
+  --duration-num-weight: var(--weight-semibold);
   border-color: color-mix(in srgb,var(--color-danger) var(--tint-border),transparent);
   background: color-mix(in srgb,var(--color-danger) var(--tint-subtle),transparent);
-  color: color-mix(in srgb,var(--color-danger) 70%,var(--color-text));
+  color: var(--duration-num-color);
   font-weight: var(--weight-semibold);
   animation: glance-expiry-glow 1.6s ease-in-out infinite;
 }
