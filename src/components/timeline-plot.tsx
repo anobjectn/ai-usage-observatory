@@ -163,36 +163,38 @@ export function markerTime(marker: QuotaMarker, timeZone: string) {
     .join(" · ");
 }
 
-export function QuotaEvents({ markers, timeZone, activeMarker, onSelect }: {
+export function QuotaEvents({ markers, timeZone, activeMarker, selectedPoint, onSelect }: {
   markers: QuotaMarker[];
   timeZone: string;
   activeMarker?: string;
+  /** The pinned column. Every event in it is outlined, whichever way it was selected. */
+  selectedPoint?: string;
   onSelect: (marker: QuotaMarker) => void;
 }) {
-  const selected = useRef<HTMLButtonElement>(null);
+  const container = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
-    const button = selected.current;
-    const list = button?.parentElement;
-    if (!button || !list) return;
+    const list = container.current;
+    if (!list) return;
+    const cards = [...list.children].filter((_, i) =>
+      activeMarker ? markers[i].key === activeMarker : markers[i].x === selectedPoint);
+    if (!cards.length) return;
     // Scroll only this list, never the page or the plot. The list stacks on phones.
-    const card = button.getBoundingClientRect();
+    const first = cards[0].getBoundingClientRect();
+    const last = cards.at(-1)!.getBoundingClientRect();
     const bounds = list.getBoundingClientRect();
-    const left = card.left - bounds.left;
-    const top = card.top - bounds.top;
-    const clippedX = left < 0 || left + card.width > list.clientWidth;
-    const clippedY = top < 0 || top + card.height > list.clientHeight;
-    if (clippedX || clippedY) {
-      list.scrollBy({
-        left: clippedX ? left + (card.width - list.clientWidth) / 2 : 0,
-        top: clippedY ? top + (card.height - list.clientHeight) / 2 : 0,
-      });
-    }
-  }, [activeMarker]);
+    // Center the cards, or start at the first one when they do not all fit.
+    const shift = (start: number, end: number, size: number) =>
+      start >= 0 && end <= size ? 0 : start - Math.max(0, (size - (end - start)) / 2);
+    const left = shift(first.left - bounds.left, last.right - bounds.left, list.clientWidth);
+    const top = shift(first.top - bounds.top, last.bottom - bounds.top, list.clientHeight);
+    if (left || top) list.scrollBy({ left, top });
+    // A refresh replaces `markers`; only a new selection should move the list.
+  }, [activeMarker, selectedPoint]);
   return (
-    <div className="activity-events" role="group" aria-label="Focus on a quota event">
+    <div className="activity-events" role="group" aria-label="Focus on a quota event" ref={container}>
       {markers.map((marker, i) => (
         <button type="button" key={marker.key} style={tint(marker.provider)} aria-pressed={activeMarker === marker.key}
-          ref={activeMarker === marker.key ? selected : null}
+          aria-current={marker.x === selectedPoint || undefined}
           onClick={() => onSelect(marker)}>
           <b>{i + 1}</b>
           <span>{marker.label}<small>{markerTime(marker, timeZone)}</small></span>

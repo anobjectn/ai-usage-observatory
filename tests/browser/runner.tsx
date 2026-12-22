@@ -1630,7 +1630,7 @@ await test("provider and project rankings follow the same selection and stack on
   }
 });
 
-await test("numbered quota markers reveal the exact event card without scrolling the page", async () => {
+await test("quota markers and selected days reveal their event cards without scrolling the page", async () => {
   const now = Date.parse("2026-12-12T14:00:00Z");
   const rows = antigravityDailyRows(now);
   const reachedAt = rows.map((row) => Date.parse(`${row.period}T12:00:00Z`));
@@ -1674,6 +1674,24 @@ await test("numbered quota markers reveal the exact event card without scrolling
         assert(doc.querySelector('.activity-tools [aria-pressed="true"]')?.textContent === "All agents",
           "Selecting a quota marker changed the headroom filter");
       }
+      // Selecting the column itself outlines and reveals every event of that day.
+      const outlined = () => cards.flatMap((card, i) => card.getAttribute("aria-current") === "true" ? [i] : []).join();
+      const border = (card: Element) => doc.defaultView!.getComputedStyle(card).borderColor;
+      const idleBorder = border(cards[4]);
+      const clickColumn = (marker: number) => {
+        const badge = markers[marker].getBoundingClientRect();
+        doc.querySelector(".activity-plot svg")!.dispatchEvent(new MouseEvent("click",
+          { bubbles: true, clientX: badge.left + badge.width / 2 }));
+      };
+      clickColumn(6);
+      await waitFor(() => outlined() === "6,7" && inView(cards[6]) && inView(cards[7]),
+        `Selecting a day did not reveal its event cards at ${width}px`);
+      assert(!list.querySelector('[aria-pressed="true"]'), "Selecting a day picked one of its events");
+      assert(border(cards[6]) !== idleBorder && border(cards[7]) !== idleBorder && border(cards[0]) === idleBorder,
+        "Only the selected day's cards should have a highlighted border");
+      assert(doc.defaultView!.scrollY === pageTop, "Selecting a day scrolled the page");
+      clickColumn(6);
+      await waitFor(() => outlined() === "" && border(cards[6]) === idleBorder, "Deselecting a day left its cards outlined");
     } finally {
       fixtureRoot.unmount();
       remove();

@@ -279,6 +279,7 @@ export function ActivityGraph({
         <Reading rows={rows} index={active} providers={providers} cost={cost} />
         {events && markers.length > 0 && (
           <QuotaEvents markers={markers} timeZone={timeZone} activeMarker={activeMarker?.key}
+            selectedPoint={pinned ? focus.point : undefined}
             onSelect={(marker) => select(rows.findIndex((row) => pointKey(row) === marker.x), marker, "card")} />
         )}
         {selectedEvent && (

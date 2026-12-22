@@ -119,6 +119,10 @@
   background: color-mix(in srgb,var(--agent-ink,var(--color-text)) 11%,transparent);
   border-color: color-mix(in srgb,var(--agent-ink,var(--color-text)) 50%,transparent);
 }
+/* Every event in the pinned column. The one picked directly is also filled. */
+.activity-events button[aria-current=true] {
+  border-color: var(--agent-ink);
+}
 .activity-graph button:hover {
   color: var(--color-text);
   background-color: var(--color-surface-overlay);

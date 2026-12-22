@@ -101,6 +101,7 @@ export function DayChart<T extends Day>({
       {events && events.markers.length > 0 && (
         <div className="activity-inspection">
           <QuotaEvents {...events} activeMarker={pinned ? pin?.marker : undefined}
+            selectedPoint={pinned ? pin?.point : undefined}
             onSelect={(marker) => select(points.findIndex((point) => point.date === marker.x), marker)} />
         </div>
       )}
