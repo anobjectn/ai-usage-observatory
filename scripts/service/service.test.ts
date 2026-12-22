@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { allowStart, clearStarts, gaveUpAt, maxRestarts, restartWindowMs } from "./crash-limit";
@@ -59,6 +60,10 @@ test("restart on crash leaves a clean stop alone", () => {
   expect(systemdUnit(definition({ restartOnCrash: true }))).toContain("\nRestart=on-failure\n");
 });
 
+test("directories with a line break never reach the definition", () => {
+  expect(servicePath("/usr/bin:/a\nRestart=always:/bin", () => true)).toBe("/usr/bin:/bin");
+});
+
 test("special characters in paths are escaped", () => {
   const odd = definition({ root: "/a & <b>/100% $HOME \"q\"" });
   expect(launchdPlist("a", odd)).toContain("<key>WorkingDirectory</key><string>/a &amp; &lt;b&gt;/100% $HOME \"q\"</string>");
@@ -87,25 +92,25 @@ test("launchd writes to the login directory only with atLogin, and switching rem
 });
 
 test("launchd state reports the process, a throttled restart, and an unloaded service", () => {
-  const print = (body: string) => launchdManager(context(fakeRunner({ print: { stdout: `gui/501/x = {\n\tpath = ${localPath()}\n${body}}\n` } }).run)).state();
-  expect(print("\tstate = running\n\tpid = 42\n")).toEqual({ loaded: true, pid: 42, atLogin: false, otherCheckout: false });
-  expect(print("\tstate = spawn scheduled\n")).toMatchObject({ loaded: true, pid: null });
-  expect(launchdManager(context(fakeRunner({ print: { code: 113 } }).run)).state()).toEqual({ loaded: false, pid: null, atLogin: false, otherCheckout: false });
+  const print = (body: string) => launchdManager(context(fakeRunner({ print: { stdout: `gui/501/x = {\n\tworking directory = ${root}\n${body}}\n` } }).run)).state();
+  expect(print("\tstate = running\n\tpid = 42\n")).toEqual({ loaded: true, pid: 42, waiting: false, atLogin: false, otherRoot: null });
+  expect(print("\tstate = spawn scheduled\n")).toMatchObject({ loaded: true, pid: null, waiting: true });
+  expect(launchdManager(context(fakeRunner({ print: { code: 113 } }).run)).state()).toEqual({ loaded: false, pid: null, waiting: false, atLogin: false, otherRoot: null });
 });
 
 test("launchd recognizes a service that belongs to another checkout", () => {
-  const loaded = fakeRunner({ print: { stdout: "x = {\n\tpath = /other/.usage-observatory/launchd.plist\n\tpid = 42\n}\n" } });
-  expect(launchdManager(context(loaded.run)).state().otherCheckout).toBe(true);
+  const loaded = fakeRunner({ print: { stdout: "x = {\n\tworking directory = /other\n\tpid = 42\n}\n" } });
+  expect(launchdManager(context(loaded.run)).state().otherRoot).toBe("/other");
   mkdirSync(dirname(loginPath()), { recursive: true });
-  writeFileSync(loginPath(), launchdPlist("test.observatory", definition({ root: `${root}-2` })));
-  expect(launchdManager(context(fakeRunner({ print: { code: 113 } }).run)).state()).toMatchObject({ otherCheckout: true, atLogin: false });
+  writeFileSync(loginPath(), launchdPlist("test.observatory", definition({ root: `${root} & 100% 2` })));
+  expect(launchdManager(context(fakeRunner({ print: { code: 113 } }).run)).state()).toMatchObject({ otherRoot: `${root} & 100% 2`, atLogin: false });
 });
 
 test("systemd enables the unit only with atLogin", () => {
   const { commands, run } = fakeRunner();
   const manager = systemdManager(context(run));
   manager.start(definition(), false);
-  expect(commands).toEqual(["systemctl --user daemon-reload", "systemctl --user disable test.observatory.service", "systemctl --user start test.observatory.service"]);
+  expect(commands).toEqual(["systemctl --user daemon-reload", "systemctl --user disable test.observatory.service", "systemctl --user reset-failed test.observatory.service", "systemctl --user start test.observatory.service"]);
   commands.length = 0;
   manager.start(definition(), true);
   expect(commands[1]).toBe("systemctl --user enable test.observatory.service");
@@ -115,12 +120,12 @@ test("systemd enables the unit only with atLogin", () => {
 
 test("systemd state covers running, waiting to restart, stopped, and another checkout", () => {
   const state = (stdout: string) => systemdManager(context(fakeRunner({ show: { stdout }, "is-enabled": { stdout: "enabled\n" } }).run)).state();
-  expect(state("MainPID=42\nActiveState=active\n")).toEqual({ loaded: true, pid: 42, atLogin: true, otherCheckout: false });
-  expect(state("MainPID=0\nActiveState=activating\n")).toMatchObject({ loaded: true, pid: null });
+  expect(state("MainPID=42\nActiveState=active\n")).toEqual({ loaded: true, pid: 42, waiting: false, atLogin: true, otherRoot: null });
+  expect(state("MainPID=0\nActiveState=activating\n")).toMatchObject({ loaded: true, pid: null, waiting: true });
   expect(state("MainPID=0\nActiveState=failed\n")).toMatchObject({ loaded: false, pid: null });
   mkdirSync(dirname(unitPath()), { recursive: true });
-  writeFileSync(unitPath(), systemdUnit(definition({ root: `${root}-2` })));
-  expect(state("MainPID=42\nActiveState=active\n").otherCheckout).toBe(true);
+  writeFileSync(unitPath(), systemdUnit(definition({ root: `${root} & 100% 2` })));
+  expect(state("MainPID=42\nActiveState=active\n").otherRoot).toBe(`${root} & 100% 2`);
 });
 
 test("a failed service command surfaces its error", () => {
@@ -129,14 +134,27 @@ test("a failed service command surfaces its error", () => {
   expect(() => launchdManager(context(run)).start(definition(), false)).toThrow("Bootstrap failed: 5");
 });
 
+test("an unreachable service manager is an error, not a stopped service", () => {
+  const { run } = fakeRunner({ print: { code: 125, stderr: "Domain does not support specified action" }, show: { code: 1, stderr: "Failed to connect to bus" } });
+  expect(() => launchdManager(context(run)).state()).toThrow("Domain does not support");
+  expect(() => systemdManager(context(run)).state()).toThrow("Failed to connect to bus");
+});
+
 test("the crash limit allows the first start and maxRestarts more, then stays down", () => {
   const start = 1_000_000;
   for (let index = 0; index <= maxRestarts; index += 1) expect(allowStart(root, start + index)).toBe(true);
   expect(gaveUpAt(root)).toBeNull();
   expect(allowStart(root, start + 100)).toBe(false);
   expect(gaveUpAt(root)).toBe(start + 100);
-  expect(allowStart(root, start + restartWindowMs)).toBe(true);
+  expect(allowStart(root, start + 1 + restartWindowMs)).toBe(true);
   expect(gaveUpAt(root)).toBeNull();
+});
+
+test("a long healthy run does not add a restart to the allowance", () => {
+  allowStart(root, 1_000);
+  const crash = 1_000 + 2 * restartWindowMs;
+  for (let index = 0; index < maxRestarts; index += 1) expect(allowStart(root, crash + index)).toBe(true);
+  expect(allowStart(root, crash + 100)).toBe(false);
 });
 
 test("clearing or a damaged record restores the full allowance", () => {
@@ -144,7 +162,90 @@ test("clearing or a damaged record restores the full allowance", () => {
   clearStarts(root);
   expect(gaveUpAt(root)).toBeNull();
   expect(allowStart(root, 2_000)).toBe(true);
-  writeFileSync(join(root, "service-starts.json"), "{broken");
+  writeFileSync(join(root, "service-restarts.json"), "{broken");
   expect(allowStart(root, 3_000)).toBe(true);
-  expect(JSON.parse(readFileSync(join(root, "service-starts.json"), "utf8")).starts).toEqual([3_000]);
+  expect(JSON.parse(readFileSync(join(root, "service-restarts.json"), "utf8")).restarts).toEqual([3_000]);
 });
+
+/** The real scripts in a throwaway checkout. The stub answers as if no service were loaded, so
+ * nothing reaches launchd or systemd. */
+function checkout(name = "work") {
+  const work = join(realpathSync(directory), name);
+  const source = join(import.meta.dir, "..", "..");
+  for (const part of ["scripts", "server", "src", "package.json", "tsconfig.json"]) cpSync(join(source, part), join(work, part), { recursive: true });
+  symlinkSync(join(source, "node_modules"), join(work, "node_modules"));
+  const bin = join(directory, "bin");
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(join(bin, "launchctl"), "#!/bin/sh\n[ \"$1\" = print ] && exit 113\necho \"unexpected: $*\" >&2; exit 1\n");
+  writeFileSync(join(bin, "systemctl"), "#!/bin/sh\n[ \"$2\" = show ] && printf 'ActiveState=inactive\\nMainPID=0\\n' && exit 0\n[ \"$2\" = is-enabled ] && exit 1\n[ \"$2\" = disable ] || [ \"$2\" = daemon-reload ] && exit 0\necho \"unexpected: $*\" >&2; exit 1\n");
+  for (const command of ["launchctl", "systemctl"]) chmodSync(join(bin, command), 0o755);
+  const run = (script: string, args: string[], env: Record<string, string> = {}) => {
+    const result = Bun.spawnSync([process.execPath, join("scripts", script), ...args], {
+      cwd: work, stdout: "pipe", stderr: "pipe",
+      env: { HOME: home, PATH: `${bin}:${process.env.PATH}`, USAGE_OBSERVATORY_TEST_SERVICE_LABEL: "test.observatory", ...env },
+    });
+    return { code: result.exitCode, output: result.stdout.toString() + result.stderr.toString() };
+  };
+  return { work, run };
+}
+const definitionPath = () => process.platform === "darwin" ? loginPath() : unitPath();
+const install = (installedRoot: string) => {
+  mkdirSync(dirname(definitionPath()), { recursive: true });
+  writeFileSync(definitionPath(), process.platform === "darwin" ? launchdPlist("test.observatory", definition({ root: installedRoot })) : systemdUnit(definition({ root: installedRoot })));
+};
+
+test("the service entry stops retrying when the app or its restart record is broken", () => {
+  const { work, run } = checkout();
+  const stateDir = join(work, ".usage-observatory");
+  const codes = () => Array.from({ length: maxRestarts + 3 }, () => run("service-entry.ts", ["--restart-on-crash"]).code);
+  // `server/update/git.ts` is one of the app files that the launcher imports.
+  writeFileSync(join(work, "server", "update", "git.ts"), "this is not TypeScript");
+  expect(codes()).toEqual([1, 1, 1, 1, 1, 1, 0, 0]);
+  clearStarts(stateDir);
+  mkdirSync(join(stateDir, "service-restarts.json"));
+  const refused = run("service-entry.ts", ["--restart-on-crash"]);
+  expect(refused).toMatchObject({ code: 0 });
+  expect(refused.output).toContain("restarts cannot be counted");
+}, 30_000);
+
+test("start checks everything before it touches the service", async () => {
+  const { work, run } = checkout();
+  expect(run("service.ts", ["start"])).toMatchObject({ code: 1, output: expect.stringContaining("not built yet") });
+  mkdirSync(join(work, "dist"));
+  writeFileSync(join(work, "dist", "index.html"), "");
+  writeFileSync(join(work, ".env.local"), "PORT=none");
+  expect(run("service.ts", ["start"]).output).toContain("PORT=none in the .env files is not a fixed port number");
+
+  const server = createServer();
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as AddressInfo;
+  writeFileSync(join(work, ".env.local"), `PORT=${port}`);
+  const busy = run("service.ts", ["start"], { OPENCODE_DATA_DIR: "/data/opencode" });
+  await new Promise<void>((resolve) => server.close(() => resolve()));
+  expect(busy.code).toBe(1);
+  expect(busy.output).toContain("not used by the service: OPENCODE_DATA_DIR.");
+  expect(busy.output).toContain(`Port ${port} is already in use`);
+  expect(existsSync(join(work, ".usage-observatory", "service.json"))).toBe(false);
+}, 30_000);
+
+test("saved options turn on only for a literal true", () => {
+  const { work, run } = checkout();
+  mkdirSync(join(work, ".usage-observatory"));
+  writeFileSync(join(work, ".usage-observatory", "service.json"), '{"atLogin":"false","restartOnCrash":1}');
+  expect(run("service.ts", ["status"]).output).toContain("Start at login: off. Restart after a crash: off.");
+}, 30_000);
+
+test("a service is protected while its checkout exists and can be removed once it is gone", () => {
+  const { work, run } = checkout();
+  const other = join(directory, "other");
+  mkdirSync(join(other, "scripts"), { recursive: true });
+  writeFileSync(join(other, "scripts", "service.ts"), "");
+  install(other);
+  expect(run("service.ts", ["remove"])).toMatchObject({ code: 1, output: expect.stringContaining(`another checkout: ${other}`) });
+  expect(existsSync(definitionPath())).toBe(true);
+  rmSync(other, { recursive: true });
+  expect(run("service.ts", ["status"]).output).toContain(`no longer exists: ${other}`);
+  expect(run("service.ts", ["remove"])).toMatchObject({ code: 0 });
+  expect(existsSync(definitionPath())).toBe(false);
+  expect(existsSync(work)).toBe(true);
+}, 30_000);

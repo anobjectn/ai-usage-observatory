@@ -26,7 +26,16 @@ function service(...args: string[]) {
   });
   return { code: result.exitCode, output: result.stdout.toString() + result.stderr.toString() };
 }
-const pid = () => Number(service("status").output.match(/pid (\d+)/)?.[1] ?? 0);
+const runningPid = () => {
+  const { code, output } = service("status");
+  return code === 0 ? Number(output.match(/^Running \(pid (\d+)\)/)?.[1] ?? 0) || null : null;
+};
+/** Never signals pid 0, which would be this test's own process group. */
+const pid = () => {
+  const running = runningPid();
+  if (running === null) throw new Error("The test service is not running.");
+  return running;
+};
 const answers = () => fetch(`http://127.0.0.1:${port}/`, { signal: AbortSignal.timeout(2_000) }).then((response) => response.ok, () => false);
 async function until(done: () => boolean | Promise<boolean>, limitMs = 40_000) {
   const deadline = Date.now() + limitMs;
@@ -87,11 +96,11 @@ test.if(enabled)("start, options, crash restart, crash limit, and remove against
   if (darwin) expect(existsSync(join(homeDirectory(), "Library", "LaunchAgents", `${label}.plist`))).toBe(true);
   const first = pid();
   process.kill(first, "SIGKILL");
-  expect(await until(async () => { const next = pid(); return next !== 0 && next !== first && await answers(); })).toBe(true);
+  expect(await until(async () => { const next = runningPid(); return next !== null && next !== first && await answers(); })).toBe(true);
 
   // A used-up allowance keeps the next crash down instead of looping.
-  const record = join(work, ".usage-observatory", "service-starts.json");
-  writeFileSync(record, JSON.stringify({ starts: Array.from({ length: maxRestarts + 1 }, () => Date.now()), gaveUpAt: null }));
+  const record = join(work, ".usage-observatory", "service-restarts.json");
+  writeFileSync(record, JSON.stringify({ restarts: Array.from({ length: maxRestarts }, () => Date.now()), gaveUpAt: null }));
   process.kill(pid(), "SIGKILL");
   expect(await until(() => service("status").output.includes(`after ${maxRestarts} restarts`))).toBe(true);
   expect(readFileSync(join(work, ".usage-observatory", "service.log"), "utf8")).toContain("Fix the problem above");
@@ -102,6 +111,18 @@ test.if(enabled)("start, options, crash restart, crash limit, and remove against
   await Bun.sleep(12_000);
   expect(await answers()).toBe(false);
   expect(service("restart", "--no-at-login", "--no-restart-on-crash").output).toContain("Start at login: off. Restart after a crash: off.");
+
+  // A start that fails does not leave the service retrying in the background.
+  const launcher = join(work, "scripts", "launcher.ts");
+  const source = readFileSync(launcher, "utf8");
+  writeFileSync(launcher, "process.exit(1);");
+  const failed = service("restart", "--restart-on-crash");
+  expect(failed).toMatchObject({ code: 1 });
+  expect(failed.output).toContain("so the service was stopped");
+  await Bun.sleep(12_000);
+  expect(service("status").output).toContain("Not running.");
+  writeFileSync(launcher, source);
+
   expect(service("remove")).toMatchObject({ code: 0 });
   expect(await answers()).toBe(false);
   if (darwin) expect(existsSync(join(homeDirectory(), "Library", "LaunchAgents", `${label}.plist`))).toBe(false);

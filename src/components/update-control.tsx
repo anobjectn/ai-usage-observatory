@@ -81,7 +81,7 @@ function CheckDetails({ check, status, onCheck }: { check: UpdateCheck; status: 
       case "dirty": return <><p>Uncommitted changes block the update. Commit or stash them, then check again.</p><Paths paths={check.paths} /></>;
       case "collision": return <><p>The update would overwrite these local files. Move them, then check again.</p><Paths paths={check.paths} /></>;
       case "git-busy": return <><p>A Git operation is in progress. Finish it, then check again.</p><Paths paths={check.paths} /></>;
-      case "incompatible": return <p>This update needs a newer launcher. Run <code>git pull --ff-only &amp;&amp; bun install &amp;&amp; bun run build</code>, then restart <code>bun run start</code>.</p>;
+      case "incompatible": return <p>This update needs a newer launcher. Run <code>git pull --ff-only &amp;&amp; bun install &amp;&amp; bun run build</code>, then restart the app: <code>bun run start</code>, or <code>bun run service restart</code> if it runs in the background.</p>;
       case "unsupported": return <p>{unsupportedText[check.reason ?? ""]?.(check) ?? check.reason}</p>;
       case "failed": return <><p>{failedText[check.reason ?? ""] ?? "The check failed."}</p><button className="update-inline-button" onClick={onCheck}>Check again</button></>;
       case "eligible": return <p>v{check.currentVersion} → v{check.targetVersion ?? "?"} · {plural(check.behind, "new commit")}</p>;
@@ -97,7 +97,7 @@ function CheckDetails({ check, status, onCheck }: { check: UpdateCheck; status: 
       )}
       {behind && (check.dependenciesChanged || check.migrationsChanged || check.launcherChanged) && (
         <p className="update-note">
-          {[check.dependenciesChanged && "Dependencies change.", check.migrationsChanged && "The database schema changes; a backup is made first.", check.launcherChanged && "The launcher changes; restart bun run start once afterward."].filter(Boolean).join(" ")}
+          {[check.dependenciesChanged && "Dependencies change.", check.migrationsChanged && "The database schema changes; a backup is made first.", check.launcherChanged && "The launcher changes; restart the app once afterward: bun run start, or bun run service restart if it runs in the background."].filter(Boolean).join(" ")}
         </p>
       )}
       {check.dirty && check.state !== "dirty" && <p className="update-note">Uncommitted changes: {check.paths.slice(0, 3).join(", ")}</p>}
@@ -144,7 +144,7 @@ function Details({ update }: { update: UpdateUi }) {
         </>
       )}
       {!active && job?.phase === "complete" && !check?.eligible && (
-        <p>Updated to <code>{short(job.target)}</code>.{status?.launcherRestartRequired && <> Restart <code>bun run start</code> once to load the new launcher.</>}</p>
+        <p>Updated to <code>{short(job.target)}</code>.{status?.launcherRestartRequired && <> Restart the app once to load the new launcher: <code>bun run start</code>, or <code>bun run service restart</code> if it runs in the background.</>}</p>
       )}
       {update.reloadNeeded && <p>The app server has updated. Reload this page to use the new version. <button className="update-inline-button" onClick={update.reload}>Reload page</button></p>}
       {!active && check && <CheckDetails check={check} status={status} onCheck={() => void update.runCheck()} />}

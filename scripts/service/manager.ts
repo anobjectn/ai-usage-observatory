@@ -1,9 +1,14 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { launchdPlist, plistRootLine, systemdUnit, unitRootLine, type ServiceDefinition } from "./definition";
+import { launchdPlist, plistRoot, systemdUnit, unitRoot, type ServiceDefinition } from "./definition";
 
 export type CommandRunner = (command: string[]) => { code: number; stdout: string; stderr: string };
-export type ServiceState = { loaded: boolean; pid: number | null; atLogin: boolean; otherCheckout: boolean };
+export type ServiceState = { loaded: boolean; pid: number | null; waiting: boolean; atLogin: boolean; otherRoot: string | null };
+
+/** `launchctl print` exits with this when the service is not loaded. */
+const launchdNotFound = 113;
+/** `launchctl bootout` exits with this when the service is still shutting down. */
+const launchdInProgress = 36;
 
 /** The part that differs between launchd and systemd. */
 export type ServiceManager = {
@@ -19,12 +24,12 @@ export type ManagerContext = { label: string; root: string; home: string; uid: n
 
 export class ServiceError extends Error {}
 
-function must(run: CommandRunner, command: string[]) {
+function must(run: CommandRunner, command: string[], accept?: number) {
   const result = run(command);
-  if (result.code !== 0) {
+  if (result.code !== 0 && result.code !== accept) {
     throw new ServiceError(`\`${command.join(" ")}\` failed (${result.code}): ${(result.stderr || result.stdout).trim() || "no output"}`);
   }
-  return result.stdout;
+  return result;
 }
 
 function write(path: string, text: string) {
@@ -42,16 +47,17 @@ export function launchdManager({ label, root, home, uid, run }: ManagerContext):
   const loginFile = () => existsSync(loginPath) ? readFileSync(loginPath, "utf8") : null;
   return {
     state() {
-      const { code, stdout } = run(["launchctl", "print", `${domain}/${label}`]);
+      const { code, stdout } = must(run, ["launchctl", "print", `${domain}/${label}`], launchdNotFound);
       const loaded = code === 0;
-      const loadedPath = stdout.match(/^\tpath = (.+)$/m)?.[1];
+      const loadedRoot = loaded ? stdout.match(/^\tworking directory = (.+)$/m)?.[1] ?? root : root;
       const installed = loginFile();
-      const foreignFile = installed !== null && !installed.includes(plistRootLine(root));
+      const installedRoot = installed === null ? root : plistRoot(installed) ?? root;
       return {
         loaded,
         pid: loaded ? pidFrom(stdout.match(/^\tpid = (\d+)$/m)?.[1]) : null,
-        atLogin: installed !== null && !foreignFile,
-        otherCheckout: foreignFile || (loaded && loadedPath !== localPath && loadedPath !== loginPath),
+        waiting: loaded && /^\tstate = spawn scheduled$/m.test(stdout),
+        atLogin: installed !== null && installedRoot === root,
+        otherRoot: [loadedRoot, installedRoot].find((owner) => owner !== root) ?? null,
       };
     },
     start(definition, atLogin) {
@@ -60,7 +66,7 @@ export function launchdManager({ label, root, home, uid, run }: ManagerContext):
       write(path, launchdPlist(label, definition));
       must(run, ["launchctl", "bootstrap", domain, path]);
     },
-    stop() { must(run, ["launchctl", "bootout", `${domain}/${label}`]); },
+    stop() { must(run, ["launchctl", "bootout", `${domain}/${label}`], launchdInProgress); },
     remove() {
       rmSync(loginPath, { force: true });
       rmSync(localPath, { force: true });
@@ -74,19 +80,23 @@ export function systemdManager({ label, root, home, run }: ManagerContext): Serv
   const systemctl = (...args: string[]) => ["systemctl", "--user", ...args];
   return {
     state() {
-      const properties = new Map(run(systemctl("show", unit, "--property=ActiveState,MainPID")).stdout
+      const properties = new Map(must(run, systemctl("show", unit, "--property=ActiveState,MainPID")).stdout
         .split("\n").map((line) => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)] as const));
+      const installedRoot = existsSync(unitPath) ? unitRoot(readFileSync(unitPath, "utf8")) ?? root : root;
       return {
         loaded: !["", "inactive", "failed"].includes(properties.get("ActiveState") ?? ""),
         pid: pidFrom(properties.get("MainPID")),
+        waiting: properties.get("ActiveState") === "activating",
         atLogin: run(systemctl("is-enabled", unit)).stdout.trim() === "enabled",
-        otherCheckout: existsSync(unitPath) && !readFileSync(unitPath, "utf8").split("\n").includes(unitRootLine(root)),
+        otherRoot: installedRoot === root ? null : installedRoot,
       };
     },
     start(definition, atLogin) {
       write(unitPath, systemdUnit(definition));
       must(run, systemctl("daemon-reload"));
       must(run, systemctl(atLogin ? "enable" : "disable", unit));
+      // Earlier starts must not count against one that a person asked for. Fails when there were none.
+      run(systemctl("reset-failed", unit));
       must(run, systemctl("start", unit));
     },
     stop() { must(run, systemctl("stop", unit)); },

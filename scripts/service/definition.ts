@@ -23,6 +23,7 @@ export function servicePath(path: string, exists: (directory: string) => boolean
   const temporaryRoots = [temporary, "/tmp", "/private/tmp"].map((root) => root.replace(/\/+$/, ""));
   return [...new Set(path.split(":"))].filter((directory) =>
     isAbsolute(directory)
+    && !unsafePath(directory)
     && !directory.replace(/\/+$/, "").endsWith("/node_modules/.bin")
     && !temporaryRoots.some((root) => directory === root || directory.startsWith(`${root}/`))
     && exists(directory)).join(":");
@@ -35,8 +36,11 @@ function entryArguments(definition: ServiceDefinition) {
 const xml = (text: string) => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 const string = (text: string) => `<string>${xml(text)}</string>`;
 
-/** The line that ties an installed definition to one checkout. */
-export const plistRootLine = (root: string) => `<key>WorkingDirectory</key>${string(root)}`;
+/** The checkout an installed definition runs from, or null when it names none. */
+export function plistRoot(plist: string) {
+  const root = plist.match(/<key>WorkingDirectory<\/key><string>(.*)<\/string>/)?.[1];
+  return root?.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&") ?? null;
+}
 
 export function launchdPlist(label: string, definition: ServiceDefinition) {
   return `<?xml version="1.0" encoding="UTF-8"?>
@@ -49,7 +53,7 @@ export function launchdPlist(label: string, definition: ServiceDefinition) {
   <array>
     ${[definition.bun, ...entryArguments(definition)].map(string).join("\n    ")}
   </array>
-  ${plistRootLine(definition.root)}
+  <key>WorkingDirectory</key>${string(definition.root)}
   <key>EnvironmentVariables</key>
   <dict>
     <key>PATH</key>${string(definition.path)}
@@ -71,16 +75,22 @@ const quoted = (text: string) => `"${specifier(text).replaceAll("\\", "\\\\").re
 /** Only command lines expand `$`. */
 const argument = (text: string) => quoted(text).replaceAll("$", "$$$$");
 
-export const unitRootLine = (root: string) => `WorkingDirectory=${specifier(root)}`;
+export const unitRoot = (unit: string) => unit.match(/^WorkingDirectory=(.+)$/m)?.[1].replaceAll("%%", "%") ?? null;
+
+/** Line breaks would end a line of the unit file early. */
+export const unsafePath = (path: string) => /[\x00-\x1f\x7f]/.test(path);
 
 export function systemdUnit(definition: ServiceDefinition) {
   return `# Written by \`bun run service\`. Manual changes are lost on the next start.
 [Unit]
 Description=AI Usage Observatory
+# Backstop for a service that fails before it can count its own restarts.
+StartLimitIntervalSec=600
+StartLimitBurst=8
 
 [Service]
 Type=simple
-${unitRootLine(definition.root)}
+WorkingDirectory=${specifier(definition.root)}
 Environment=${quoted(`PATH=${definition.path}`)}
 ExecStart=${[definition.bun, ...entryArguments(definition)].map(argument).join(" ")}
 Restart=${definition.restartOnCrash ? "on-failure" : "no"}

@@ -1,6 +1,6 @@
 /** `bun run service`: runs the launcher under launchd or systemd, outside the terminal or coding
  * agent that asked for it. Opt-in; `bun run start` does not use any of this. */
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, renameSync, rmSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
@@ -8,8 +8,8 @@ import { readJson, writeFileAtomic } from "../server/update/files";
 import { repoRoot as root } from "../server/update/git";
 import { portIsFree, portOwner } from "../server/update/job";
 import { clearStarts, gaveUpAt, maxRestarts } from "./service/crash-limit";
-import { defaultOptions, servicePath, type ServiceOptions } from "./service/definition";
-import { launchdManager, ServiceError, systemdManager, type CommandRunner, type ServiceManager } from "./service/manager";
+import { defaultOptions, servicePath, unsafePath, type ServiceOptions } from "./service/definition";
+import { launchdManager, ServiceError, systemdManager, type CommandRunner, type ServiceManager, type ServiceState } from "./service/manager";
 
 const usage = `Usage: bun run service <command> [options]
 
@@ -30,12 +30,17 @@ const settingNames = [
   "PORT", "QUOTA_SERVICE_URL", "QUOTA_SERVICE_ENABLED", "QUOTA_DB_PATH", "WARP_DB_PATH", "ANTIGRAVITY_DATA_DIRS",
   "USAGE_OBSERVATORY_ALLOWED_HOSTS", "USAGE_OBSERVATORY_REMOTE_UPDATES", "USAGE_OBSERVATORY_DB",
   "USAGE_OBSERVATORY_OFFLINE_PRICING", "CLAUDE_CONFIG_DIR", "CODEX_HOME",
+  // Where ccusage looks for the other agents' logs.
+  "AMP_DATA_DIR", "ANTIGRAVITY_DATA_DIR", "CLINE_DATA_DIR", "CODEBUFF_DATA_DIR", "COPILOT_HOME", "DROID_SESSIONS_DIR",
+  "GEMINI_DATA_DIR", "GOOSE_PATH_ROOT", "GROK_HOME", "HERMES_HOME", "KILO_DATA_DIR", "KIMI_DATA_DIR", "OPENCLAW_DIR",
+  "OPENCODE_DATA_DIR", "PI_AGENT_DIR", "QWEN_DATA_DIR", "XDG_DATA_HOME", "ZCODE_HOME",
 ];
 const stateDir = join(root, ".usage-observatory");
 const optionsPath = join(stateDir, "service.json");
 const logPath = join(stateDir, "service.log");
 const startLimitMs = 60_000;
 const stopLimitMs = 30_000;
+const logLimitBytes = 5 * 1024 * 1024;
 
 const run: CommandRunner = (command) => {
   const result = Bun.spawnSync(command, { stdout: "pipe", stderr: "pipe", env: { ...process.env, LC_ALL: "C" } });
@@ -84,7 +89,12 @@ async function until(done: () => boolean | Promise<boolean>, limitMs: number) {
 
 const answers = (port: number) => fetch(`http://127.0.0.1:${port}/`, { signal: AbortSignal.timeout(2_000) }).then(() => true, () => false);
 const logTail = (lines: number) => existsSync(logPath) ? readFileSync(logPath, "utf8").trimEnd().split("\n").slice(-lines).join("\n") : "";
-const savedOptions = (): ServiceOptions => ({ ...defaultOptions, ...readJson<Partial<ServiceOptions>>(optionsPath) });
+/** Only a literal `true` turns an option on, so a damaged file cannot. */
+function savedOptions(): ServiceOptions {
+  const saved = readJson<Partial<ServiceOptions>>(optionsPath);
+  return { atLogin: saved?.atLogin === true, restartOnCrash: saved?.restartOnCrash === true };
+}
+const noAnswer = (port: number) => `not answering at http://127.0.0.1:${port}. If you changed PORT, run \`bun run service restart\`.`;
 const describeOptions = (options: ServiceOptions) => `Start at login: ${options.atLogin ? "on" : "off"}. Restart after a crash: ${options.restartOnCrash ? "on" : "off"}.`;
 
 const { values: flags, positionals } = (() => {
@@ -107,10 +117,13 @@ function requestedOptions(): ServiceOptions {
   return { atLogin: flags["at-login"] ?? saved.atLogin, restartOnCrash: flags["restart-on-crash"] ?? saved.restartOnCrash };
 }
 
+/** A checkout that was moved or deleted cannot remove its own service, so this one may replace it. */
+const abandoned = (state: ServiceState) => state.otherRoot !== null && !existsSync(join(state.otherRoot, "scripts", "service.ts"));
+
 function ownState(manager: ServiceManager) {
   const state = manager.state();
-  if (state.otherCheckout) {
-    throw new ServiceError("The background service on this computer belongs to another checkout. Run `bun run service remove` there first.");
+  if (state.otherRoot !== null && !abandoned(state)) {
+    throw new ServiceError(`The background service on this computer belongs to another checkout: ${state.otherRoot}\nRun \`bun run service remove\` there first.`);
   }
   return state;
 }
@@ -118,6 +131,7 @@ function ownState(manager: ServiceManager) {
 /** Everything that can be wrong before the running service is touched. */
 function prepare() {
   if (!existsSync(join(root, "dist", "index.html"))) throw new ServiceError("The app is not built yet. Run `bun run build` first.");
+  if (unsafePath(root) || unsafePath(process.execPath)) throw new ServiceError("The path of this checkout or of bun contains a line break or another control character.");
   const settings = serviceSettings();
   const lost = settingNames.filter((name) => process.env[name] !== undefined && process.env[name] !== settings[name]);
   if (lost.length) console.warn(`Set in this shell but not used by the service: ${lost.join(", ")}. Add them to .env.local if the app needs them.`);
@@ -128,12 +142,12 @@ function prepare() {
 async function start(manager: ServiceManager, { port, path, bun }: ReturnType<typeof prepare>) {
   const options = requestedOptions();
   const state = ownState(manager);
-  if (state.pid !== null) {
+  if (state.pid !== null && !abandoned(state)) {
     const saved = savedOptions();
     if (options.atLogin !== saved.atLogin || options.restartOnCrash !== saved.restartOnCrash) {
       throw new ServiceError("The service is already running. Use `bun run service restart` with the same options to change them.");
     }
-    console.log(`Already running at http://127.0.0.1:${port}. ${describeOptions(options)}`);
+    console.log(`${await answers(port) ? `Already running at http://127.0.0.1:${port}.` : `Already running, but ${noAnswer(port)}`} ${describeOptions(options)}`);
     return;
   }
   if (state.loaded) await stop(manager);
@@ -142,6 +156,7 @@ async function start(manager: ServiceManager, { port, path, bun }: ReturnType<ty
     throw new ServiceError(`Port ${port} is already in use${owner ? ` by ${owner}` : ""}. Stop that process first.`);
   }
   clearStarts(stateDir);
+  if (existsSync(logPath) && statSync(logPath).size > logLimitBytes) renameSync(logPath, `${logPath}.old`);
   writeFileAtomic(optionsPath, JSON.stringify(options));
   manager.start({ root, bun, path, logPath, restartOnCrash: options.restartOnCrash }, options.atLogin);
 
@@ -152,7 +167,12 @@ async function start(manager: ServiceManager, { port, path, bun }: ReturnType<ty
     missing = manager.state().pid === null ? missing + 1 : 0;
     return ready || missing >= 4;
   }, startLimitMs);
-  if (missing) throw new ServiceError(`The app did not stay up. Last lines of ${logPath}:\n${logTail(15)}`);
+  if (missing) {
+    // Read the log first: stopping adds its own lines. Without the stop, it could keep crashing.
+    const lines = logTail(15);
+    if (manager.state().loaded) await stop(manager);
+    throw new ServiceError(`The app did not stay up, so the service was stopped. Last lines of ${logPath}:\n${lines}`);
+  }
   console.log(ready ? `Running at http://127.0.0.1:${port}. ${describeOptions(options)}` : `Started, but http://127.0.0.1:${port} does not answer yet. See \`bun run service logs\`.`);
   if (process.platform === "linux") console.log("systemd stops it when you log out, unless `loginctl enable-linger` is on for your account.");
 }
@@ -166,7 +186,7 @@ async function main() {
   const [command, ...extra] = positionals;
   if (flags.help || !command) return console.log(usage);
   const changesOptions = flags["at-login"] !== undefined || flags["restart-on-crash"] !== undefined;
-  if (extra.length || (changesOptions && command !== "start" && command !== "restart") || (flags.follow && command !== "logs")) {
+  if (extra.length || (changesOptions && command !== "start" && command !== "restart") || (flags.follow !== undefined && command !== "logs")) {
     throw new ServiceError(`That command does not take those arguments.\n\n${usage}`);
   }
   if (command === "logs") {
@@ -192,7 +212,7 @@ async function main() {
     if (ownState(manager).loaded) await stop(manager);
     manager.remove();
     clearStarts(stateDir);
-    writeFileAtomic(optionsPath, JSON.stringify(defaultOptions));
+    rmSync(optionsPath, { force: true });
     console.log("Removed. The app's data and log are still in .usage-observatory/.");
     return;
   }
@@ -200,12 +220,14 @@ async function main() {
     const state = ownState(manager);
     const port = servicePort(serviceSettings());
     const gaveUp = gaveUpAt(stateDir);
-    if (state.pid !== null) console.log(`Running (pid ${state.pid}), ${await answers(port) ? "answering" : "not answering"} at http://127.0.0.1:${port}.`);
+    if (state.pid !== null) console.log(`Running (pid ${state.pid}), ${await answers(port) ? `answering at http://127.0.0.1:${port}.` : noAnswer(port)}`);
     else if (gaveUp !== null) console.log(`Stopped at ${new Date(gaveUp).toLocaleString()} after ${maxRestarts} restarts in 10 minutes. See \`bun run service logs\`.`);
+    else if (state.waiting) console.log("Stopped after a crash. It starts again in a few seconds.");
     else {
       const owner = portOwner(port);
       console.log(`Not running.${owner ? ` Port ${port} is in use outside the service by ${owner}.` : ""}`);
     }
+    if (abandoned(state)) console.log(`It was set up by a checkout that no longer exists: ${state.otherRoot}\nRun \`bun run service start\` to replace it, or \`remove\` to delete it.`);
     console.log(describeOptions({ ...savedOptions(), atLogin: state.atLogin }));
     console.log(`Log: ${logPath}`);
     return;
