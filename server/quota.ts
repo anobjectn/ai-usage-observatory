@@ -145,9 +145,15 @@ function reportedPlan(snapshot: { kind?: unknown; extra?: unknown }): { plan: Qu
     ? snapshot.extra as Record<string, unknown>
     : {};
   const planType = typeof extra.planType === "string" ? extra.planType.trim() : "";
-  if (planType) {
+  const rawPlanName = typeof extra.rawPlanName === "string" ? extra.rawPlanName.trim() : "";
+  if (planType || rawPlanName) {
     return {
-      plan: { id: planType, label: planType, source: "provider", effectiveFrom: null },
+      plan: {
+        id: planType || rawPlanName,
+        label: rawPlanName || planType,
+        source: "provider",
+        effectiveFrom: null,
+      },
       specific: true,
     };
   }

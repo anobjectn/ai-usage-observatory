@@ -449,6 +449,18 @@ describe("quota history summary", () => {
       source: "provider",
       effectiveFrom: null,
     });
+    expect(resolveQuotaPlan({ kind: "window", extra: { planType: "pro", rawPlanName: "Google AI Pro" } }, assigned)).toEqual({
+      id: "pro",
+      label: "Google AI Pro",
+      source: "provider",
+      effectiveFrom: null,
+    });
+    expect(resolveQuotaPlan({ kind: "window", extra: { rawPlanName: "Google AI Ultra" } }, assigned)).toEqual({
+      id: "Google AI Ultra",
+      label: "Google AI Ultra",
+      source: "provider",
+      effectiveFrom: null,
+    });
     expect(resolveQuotaPlan({ kind: "pool", extra: { planType: "max_5x" } }, assigned)).toEqual(assigned);
   });
 
@@ -606,7 +618,7 @@ describe("Antigravity quota", () => {
     ], []);
     const fiveHour = reached.windows.find((window) => window.provider === "antigravity" && window.window === "fiveHour");
     expect(fiveHour).toMatchObject({ reachedCount: 1, reachedAt: [1_000] });
-    expect(fiveHour?.reaches?.[0]?.plan).toMatchObject({ id: "pro", source: "provider" });
+    expect(fiveHour?.reaches?.[0]?.plan).toMatchObject({ id: "pro", label: "Google AI Pro", source: "provider" });
     // The headroom overlay carries Antigravity's primary windows, once per five-minute bucket;
     // its model windows limit other models and never enter the series.
     expect(reached.series).toEqual([
