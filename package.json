@@ -12,6 +12,7 @@
     "screenshot:archive": "bun run scripts/capture-data-screenshot.ts",
     "build": "vite build",
     "start": "bun run scripts/launcher.ts",
+    "service": "bun run scripts/service.ts",
     "start:server": "bun run server/index.ts",
     "test": "bun test",
     "test:browser": "bun run scripts/test-browser.ts",

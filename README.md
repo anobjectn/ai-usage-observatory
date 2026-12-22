@@ -59,6 +59,10 @@ in the terminal. You do not need to reinstall or rebuild for each start.
 `bun run start` runs a small launcher that supervises the server and supports in-app updates.
 To run the server without the launcher, use `bun run start:server`.
 
+To keep the app running after you close the terminal or coding agent that started it, use
+`bun run service start` (macOS, or Linux with systemd). Starting at login and restarting after a
+crash are optional. See [Keep the app running in the background](docs/RUNNING.md).
+
 For frontend development with Vite, run `bun run dev` and open `http://127.0.0.1:5173`.
 
 All settings are optional. To change one, copy `.env.example` to `.env.local` (ignored by Git) and
@@ -108,7 +112,7 @@ automatically once a day.
 Requirements and limits:
 
 - Requires macOS or Linux. Native Windows is not supported for the launcher or in-app updates (use WSL2).
-- Run `bun run start`. The dev server (`bun run dev`) and `bun run start:server` can check, but
+- Run `bun run start` or `bun run service start`. The dev server (`bun run dev`) and `bun run start:server` can check, but
   they show the manual commands instead of updating.
 - The checkout must be on `main`, with `origin/main` (or no upstream) as its upstream. Other
   branches, detached HEAD, shallow clones, linked worktrees, sparse checkouts, and submodules are
@@ -120,7 +124,7 @@ Requirements and limits:
 - The update is a fast-forward only. There is no rebase, stash, or merge, and no automatic
   rollback.
 - The launcher does not replace itself. When an update changes the launcher, the app asks you to
-  restart `bun run start` once.
+  restart `bun run start` once (`bun run service restart` if it runs in the background).
 - Updates apply only from this computer. A remote browser through Tailscale Serve can check but
   not apply. To allow remote apply inside a trusted tailnet, set
   `USAGE_OBSERVATORY_REMOTE_UPDATES=1`. This is a browser origin policy, not authentication; do
@@ -136,7 +140,7 @@ The app shows the failed step, whether your checkout changed, the last log lines
 path. When your checkout is at the new version and clean, **Retry** runs the unfinished steps.
 If the app says the checkout is in an unexpected state, recover manually:
 
-1. Stop `bun run start` (Ctrl+C).
+1. Stop `bun run start` (Ctrl+C), or run `bun run service stop`.
 2. `git switch main`
 3. `git reset --keep <previous commit>` (the commit the update started from, shown in the app and
    in the log).
@@ -144,7 +148,7 @@ If the app says the checkout is in an unexpected state, recover manually:
 5. `bun run build`
 6. To restore the data as well, while nothing runs: replace `.usage-observatory/data.db` with the
    backup, then delete `data.db-wal` and `data.db-shm`. Writes after the backup are lost.
-7. `bun run start`
+7. `bun run start`, or `bun run service start`
 
 On macOS and Linux, `bun run start` automatically recovers `.usage-observatory/launcher.lock`
 when its owner is definitely gone, no update step is still running, and the app's port is free.

@@ -18,7 +18,7 @@ export const targetRef = "refs/remotes/origin/main";
 const protectedPrefixes = [".usage-observatory/", "node_modules/"];
 const protectedFiles = [".env.local"];
 /** Changes here mean the running launcher is older than the code it would supervise. */
-const launcherPaths = ["scripts/launcher.ts", "server/subprocess.ts", "server/db-path.ts", "server/request-host.ts"];
+const launcherPaths = ["scripts/launcher.ts", "scripts/service-entry.ts", "scripts/service/crash-limit.ts", "server/subprocess.ts", "server/db-path.ts", "server/request-host.ts"];
 
 export type GitOptions = { git?: string; env?: Record<string, string | undefined> };
 export type CheckOptions = GitOptions & {

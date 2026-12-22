@@ -63,6 +63,13 @@ process group with `USAGE_OBSERVATORY_MANAGED=1`, a per-start boot id, and a Bun
 only its own child, and exits when that child exits outside an update. The server exits when its
 launcher disappears. `bun run dev` and `bun run start:server` run no launcher.
 
+`bun run service` (`scripts/service.ts`) is an opt-in wrapper that has launchd or a systemd user
+unit run `scripts/service-entry.ts`, which imports the same launcher. launchd has no restart limit,
+so with `--restart-on-crash` the entry counts its own starts (`scripts/service/crash-limit.ts`) and
+exits successfully once the limit is reached; both managers restart only after a failure.
+`USAGE_OBSERVATORY_E2E=1 bun test scripts/service/service.e2e.test.ts` runs it against the real
+service manager under a separate name.
+
 `server/update/launcher-lock.ts` holds a nonblocking OS advisory lock on the permanent
 `.usage-observatory/launcher.guard` inode for the launcher's lifetime (Bun FFI to macOS/Linux
 `flock`, supporting both glibc and musl, with exclusive-create fallback on platforms without

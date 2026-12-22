@@ -8,7 +8,7 @@ import type { UpdateRunning, UpdateStatus } from "../src/types";
 import { resolveDbPath } from "../server/db-path";
 import { readHead, repoRoot } from "../server/update/git";
 import { isIpcRequest, type IpcRequest } from "../server/update/ipc";
-import { defaultRunStep, defaultVerify, portIsFree, Updater, type ServerHandle } from "../server/update/job";
+import { defaultRunStep, defaultVerify, portIsFree, portOwner, Updater, type ServerHandle } from "../server/update/job";
 import { startMaintenanceServer } from "../server/update/maintenance";
 import { acquireLauncherLock } from "../server/update/launcher-lock";
 
@@ -21,7 +21,7 @@ const { release: releaseLock } = await acquireLauncherLock({
   root,
   assertPortFree: async () => {
     if (await portIsFree(port)) return;
-    const owner = portOwner();
+    const owner = portOwner(port);
     throw new Error(`Port ${port} is already in use${owner ? ` by ${owner}` : ""}. Stop that process, or set PORT to another port, then run bun run start again.`);
   },
   onRecovered: (pid) => console.log(`Recovered stale launcher lock from pid ${pid}. Starting AI Usage Observatory.`),
@@ -158,19 +158,6 @@ async function shutdown(code = 0) {
 
 process.on("SIGINT", () => void shutdown(0));
 process.on("SIGTERM", () => void shutdown(0));
-
-/** Names the process that holds the port, when `lsof` can tell. */
-function portOwner() {
-  try {
-    const output = Bun.spawnSync(["lsof", "-nP", `-iTCP:${port}`, "-sTCP:LISTEN", "-Fpc"], { stdout: "pipe", stderr: "ignore" }).stdout.toString();
-    const pid = output.match(/^p(\d+)$/m)?.[1];
-    if (!pid) return null;
-    const command = Bun.spawnSync(["ps", "-o", "command=", "-p", pid], { stdout: "pipe", stderr: "ignore" }).stdout.toString().trim();
-    return `PID ${pid}${command ? ` (${command})` : ""}`;
-  } catch {
-    return null;
-  }
-}
 
 await updater.recover();
 if (updater.job?.phase === "failed") {

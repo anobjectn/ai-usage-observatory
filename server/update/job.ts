@@ -411,3 +411,16 @@ export async function portIsFree(port: number) {
     return false;
   }
 }
+
+/** Names the process that holds the port, when `lsof` can tell. */
+export function portOwner(port: number) {
+  try {
+    const output = Bun.spawnSync(["lsof", "-nP", `-iTCP:${port}`, "-sTCP:LISTEN", "-Fpc"], { stdout: "pipe", stderr: "ignore" }).stdout.toString();
+    const pid = output.match(/^p(\d+)$/m)?.[1];
+    if (!pid) return null;
+    const command = Bun.spawnSync(["ps", "-o", "command=", "-p", pid], { stdout: "pipe", stderr: "ignore" }).stdout.toString().trim();
+    return `PID ${pid}${command ? ` (${command})` : ""}`;
+  } catch {
+    return null;
+  }
+}
