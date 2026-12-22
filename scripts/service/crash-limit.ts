@@ -40,5 +40,5 @@ export function allowStart(stateDir: string, now = Date.now()) {
 }
 
 export const gaveUpAt = (stateDir: string) => read(stateDir)?.gaveUpAt ?? null;
-/** A start that a person asked for gets a full allowance. */
-export const clearStarts = (stateDir: string) => rmSync(recordPath(stateDir), { force: true });
+/** The next start gets a full allowance. */
+export const clearStarts = (stateDir: string) => rmSync(recordPath(stateDir), { force: true, recursive: true });

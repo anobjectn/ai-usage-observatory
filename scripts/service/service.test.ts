@@ -103,7 +103,7 @@ test("launchd recognizes a service that belongs to another checkout", () => {
   expect(launchdManager(context(loaded.run)).state().otherRoot).toBe("/other");
   mkdirSync(dirname(loginPath()), { recursive: true });
   writeFileSync(loginPath(), launchdPlist("test.observatory", definition({ root: `${root} & 100% 2` })));
-  expect(launchdManager(context(fakeRunner({ print: { code: 113 } }).run)).state()).toMatchObject({ otherRoot: `${root} & 100% 2`, atLogin: false });
+  expect(launchdManager(context(fakeRunner({ print: { code: 113 } }).run)).state()).toMatchObject({ otherRoot: `${root} & 100% 2`, atLogin: true });
 });
 
 test("systemd enables the unit only with atLogin", () => {
@@ -132,6 +132,15 @@ test("a failed service command surfaces its error", () => {
   const { run } = fakeRunner({ bootstrap: { code: 5, stderr: "Bootstrap failed: 5: Input/output error\n" } });
   expect(() => launchdManager(context(run)).start(definition(), false)).toThrow(ServiceError);
   expect(() => launchdManager(context(run)).start(definition(), false)).toThrow("Bootstrap failed: 5");
+});
+
+test("a definition that this command did not write is refused, never replaced", () => {
+  const { run } = fakeRunner({ print: { code: 113 } });
+  for (const [path, manager] of [[loginPath(), launchdManager(context(run))], [unitPath(), systemdManager(context(run))]] as const) {
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, "WorkingDirectory=/mine\n<key>WorkingDirectory</key><string>/mine</string>");
+    expect(() => manager.state()).toThrow("was not written by `bun run service`");
+  }
 });
 
 test("an unreachable service manager is an error, not a stopped service", () => {
@@ -167,8 +176,8 @@ test("clearing or a damaged record restores the full allowance", () => {
   expect(JSON.parse(readFileSync(join(root, "service-restarts.json"), "utf8")).restarts).toEqual([3_000]);
 });
 
-/** The real scripts in a throwaway checkout. The stub answers as if no service were loaded, so
- * nothing reaches launchd or systemd. */
+/** The real scripts in a throwaway checkout. The stub answers as if no service were loaded, or one
+ * is running when `running` exists, so nothing reaches launchd or systemd. */
 function checkout(name = "work") {
   const work = join(realpathSync(directory), name);
   const source = join(import.meta.dir, "..", "..");
@@ -176,17 +185,23 @@ function checkout(name = "work") {
   symlinkSync(join(source, "node_modules"), join(work, "node_modules"));
   const bin = join(directory, "bin");
   mkdirSync(bin, { recursive: true });
-  writeFileSync(join(bin, "launchctl"), "#!/bin/sh\n[ \"$1\" = print ] && exit 113\necho \"unexpected: $*\" >&2; exit 1\n");
-  writeFileSync(join(bin, "systemctl"), "#!/bin/sh\n[ \"$2\" = show ] && printf 'ActiveState=inactive\\nMainPID=0\\n' && exit 0\n[ \"$2\" = is-enabled ] && exit 1\n[ \"$2\" = disable ] || [ \"$2\" = daemon-reload ] && exit 0\necho \"unexpected: $*\" >&2; exit 1\n");
+  writeFileSync(join(bin, "launchctl"), "#!/bin/sh\n[ \"$1\" = print ] && [ -e \"$HOME/running\" ] && printf '\\tpid = 42\\n' && exit 0\n[ \"$1\" = print ] && exit 113\necho \"unexpected: $*\" >&2; exit 1\n");
+  writeFileSync(join(bin, "systemctl"), "#!/bin/sh\n[ \"$2\" = show ] && [ -e \"$HOME/running\" ] && printf 'ActiveState=active\\nMainPID=42\\n' && exit 0\n[ \"$2\" = show ] && printf 'ActiveState=inactive\\nMainPID=0\\n' && exit 0\n[ \"$2\" = is-enabled ] && exit 1\n[ \"$2\" = disable ] || [ \"$2\" = daemon-reload ] && exit 0\necho \"unexpected: $*\" >&2; exit 1\n");
   for (const command of ["launchctl", "systemctl"]) chmodSync(join(bin, command), 0o755);
+  const options = (env: Record<string, string>) => ({
+    cwd: work, stdout: "pipe" as const, stderr: "pipe" as const,
+    env: { HOME: home, PATH: `${bin}:${process.env.PATH}`, USAGE_OBSERVATORY_TEST_SERVICE_LABEL: "test.observatory", ...env },
+  });
   const run = (script: string, args: string[], env: Record<string, string> = {}) => {
-    const result = Bun.spawnSync([process.execPath, join("scripts", script), ...args], {
-      cwd: work, stdout: "pipe", stderr: "pipe",
-      env: { HOME: home, PATH: `${bin}:${process.env.PATH}`, USAGE_OBSERVATORY_TEST_SERVICE_LABEL: "test.observatory", ...env },
-    });
+    const result = Bun.spawnSync([process.execPath, join("scripts", script), ...args], options(env));
     return { code: result.exitCode, output: result.stdout.toString() + result.stderr.toString() };
   };
-  return { work, run };
+  /** For tests whose own server must answer while the command runs. */
+  const runAsync = async (script: string, args: string[], env: Record<string, string> = {}) => {
+    const child = Bun.spawn([process.execPath, join("scripts", script), ...args], options(env));
+    return await new Response(child.stdout).text() + await new Response(child.stderr).text();
+  };
+  return { work, run, runAsync };
 }
 const definitionPath = () => process.platform === "darwin" ? loginPath() : unitPath();
 const install = (installedRoot: string) => {
@@ -206,6 +221,52 @@ test("the service entry stops retrying when the app or its restart record is bro
   const refused = run("service-entry.ts", ["--restart-on-crash"]);
   expect(refused).toMatchObject({ code: 0 });
   expect(refused.output).toContain("restarts cannot be counted");
+  expect(run("service.ts", ["status"])).toMatchObject({ code: 0, output: expect.stringContaining("restart record cannot be read") });
+  rmSync(join(work, "scripts", "service", "crash-limit.ts"));
+  expect(run("service-entry.ts", ["--restart-on-crash"])).toMatchObject({ code: 0, output: expect.stringContaining("restarts cannot be counted") });
+}, 30_000);
+
+test("a clean exit does not use up a restart, a crash does", () => {
+  const { work, run } = checkout();
+  const record = join(work, ".usage-observatory", "service-restarts.json");
+  const exits = (code: number) => { writeFileSync(join(work, "scripts", "launcher.ts"), `process.exit(${code});`); run("service-entry.ts", ["--restart-on-crash"]); };
+  exits(1);
+  exits(1);
+  expect(JSON.parse(readFileSync(record, "utf8")).restarts).toHaveLength(1);
+  exits(0);
+  expect(existsSync(record)).toBe(false);
+}, 30_000);
+
+test("logs, status and remove work while the app's own code is broken", () => {
+  const { work, run } = checkout();
+  for (const file of ["git.ts", "job.ts"]) writeFileSync(join(work, "server", "update", file), "this is not TypeScript");
+  mkdirSync(join(work, ".usage-observatory"));
+  writeFileSync(join(work, ".usage-observatory", "service.log"), "the reason\n");
+  install(work);
+  expect(run("service.ts", ["logs"])).toMatchObject({ code: 0, output: "the reason\n" });
+  expect(run("service.ts", ["status"])).toMatchObject({ code: 0, output: expect.stringContaining("Not running.") });
+  expect(run("service.ts", ["remove"])).toMatchObject({ code: 0 });
+  expect(existsSync(definitionPath())).toBe(false);
+}, 30_000);
+
+test("only this app counts as answering, with or without a proxy", async () => {
+  const { work, runAsync } = checkout();
+  writeFileSync(join(home, "running"), "");
+  let reply = () => Response.json({ running: { version: "1" } });
+  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => reply() });
+  const proxy = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => Response.json({ running: {} }) });
+  try {
+    writeFileSync(join(work, ".env.local"), `PORT=${server.port}`);
+    expect(await runAsync("service.ts", ["status"])).toContain(`answering at http://127.0.0.1:${server.port}.\n`);
+    reply = () => new Response("Not found", { status: 404 });
+    expect(await runAsync("service.ts", ["status"])).toContain("the app is not answering");
+    server.stop(true);
+    const url = `http://127.0.0.1:${proxy.port}`;
+    expect(await runAsync("service.ts", ["status"], { HTTP_PROXY: url, http_proxy: url })).toContain("the app is not answering");
+  } finally {
+    server.stop(true);
+    proxy.stop(true);
+  }
 }, 30_000);
 
 test("start checks everything before it touches the service", async () => {
@@ -238,8 +299,9 @@ test("saved options turn on only for a literal true", () => {
 test("a service is protected while its checkout exists and can be removed once it is gone", () => {
   const { work, run } = checkout();
   const other = join(directory, "other");
-  mkdirSync(join(other, "scripts"), { recursive: true });
-  writeFileSync(join(other, "scripts", "service.ts"), "");
+  mkdirSync(other);
+  // Any version of the app, also one from before this command existed.
+  writeFileSync(join(other, "package.json"), "{}");
   install(other);
   expect(run("service.ts", ["remove"])).toMatchObject({ code: 1, output: expect.stringContaining(`another checkout: ${other}`) });
   expect(existsSync(definitionPath())).toBe(true);

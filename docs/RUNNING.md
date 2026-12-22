@@ -13,7 +13,7 @@ Run these from your checkout. [Install and build the app](../README.md#first-tim
 
 | Command | What it does |
 | --- | --- |
-| `bun run service start` | Starts the app in the background and waits until it answers |
+| `bun run service start` | Starts the app in the background and waits up to a minute until it answers |
 | `bun run service stop` | Stops it |
 | `bun run service restart` | Stops it, then starts it again |
 | `bun run service status` | Shows whether it runs, its address, its options and its log |
@@ -47,7 +47,8 @@ Without these options, the app stays down after a crash, logout or reboot until 
 - **Updates:** In-app updates work as they do with `bun run start`. When the app asks you to
   restart `bun run start`, use `bun run service restart`.
 - **One checkout:** Only one checkout per user account can use the service at a time. Run `remove`
-  before you move or delete it. If you forgot, run `start` or `remove` in any other checkout.
+  before you move or delete it. If you forgot, run `start` or `remove` in any other checkout, or
+  use the commands under [Remove it by hand](#remove-it-by-hand).
 - **Linux:** systemd stops your services when you log out. To keep them, run
   `loginctl enable-linger`.
 
@@ -55,10 +56,11 @@ Without these options, the app stays down after a crash, logout or reboot until 
 
 | Message | What to do |
 | --- | --- |
-| `Port 4318 is already in use` | Another copy is running. The message names its process; stop that one first. |
-| `The app did not stay up` | Fix the error in the log lines below the message, then run `start` again. |
+| `Port 4318 is already in use` | Another copy is running. Stop that one first; the message names its process when it can. |
+| `The app did not stay up` | Fix the error in the log lines below the message, then run `start` again. Your options are kept, including start at login. |
 | `Stopped … after 5 restarts` | Fix the error in `bun run service logs`, then run `start`. |
 | `belongs to another checkout` | Run `bun run service remove` in the checkout the message names. |
+| `was not written by` | A service file with the same name exists that this command did not create. Move it away if you do not need it. |
 | `restarts cannot be counted` in the log | Check that the disk is not full and that you can write to `.usage-observatory/`. |
 | `Operation not permitted` in the log (macOS) | macOS may block background apps from Desktop, Documents and Downloads. Move the checkout elsewhere. |
 | `Recovered stale launcher lock` in the log | Nothing. The last run was cut off, and the launcher cleaned up after it. |
@@ -68,3 +70,18 @@ Files: `.usage-observatory/service.log` and `service.json` hold the log and your
 service definition is `.usage-observatory/launchd.plist` on macOS, or
 `~/Library/LaunchAgents/local.ai-usage-observatory.plist` with `--at-login`. On Linux it is
 `~/.config/systemd/user/ai-usage-observatory.service`.
+
+## Remove it by hand
+
+Only needed when no checkout is left to run `bun run service remove`.
+
+```bash
+# macOS
+launchctl bootout "gui/$(id -u)/local.ai-usage-observatory"
+rm -f ~/Library/LaunchAgents/local.ai-usage-observatory.plist
+
+# Linux
+systemctl --user disable --now ai-usage-observatory.service
+rm -f ~/.config/systemd/user/ai-usage-observatory.service
+systemctl --user daemon-reload
+```

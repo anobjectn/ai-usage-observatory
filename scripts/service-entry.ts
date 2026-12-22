@@ -1,13 +1,18 @@
 /** What launchd or systemd runs for `bun run service`: the ordinary launcher, plus a restart limit.
  * The limit runs before any app code loads, so that broken app code cannot get around it. */
 import { join } from "node:path";
-import { allowStart, maxRestarts, restartWindowMs } from "./service/crash-limit";
 
 console.log(`[${new Date().toISOString()}] AI Usage Observatory service starting.`);
 if (process.argv.includes("--restart-on-crash")) {
   let refusal = "";
   try {
-    if (!allowStart(join(import.meta.dir, "..", ".usage-observatory"))) {
+    // Loaded here so that a missing or broken counter is refused like any other failure to count.
+    const { allowStart, clearStarts, maxRestarts, restartWindowMs } = await import("./service/crash-limit");
+    const stateDir = join(import.meta.dir, "..", ".usage-observatory");
+    if (allowStart(stateDir)) {
+      // After a clean exit, such as a logout, the next start is not a restart after a crash.
+      process.on("exit", (code) => { if (code === 0) clearStarts(stateDir); });
+    } else {
       refusal = `Stopped after ${maxRestarts} restarts within ${restartWindowMs / 60_000} minutes. Fix the problem above, then run \`bun run service start\`.`;
     }
   } catch (error) {

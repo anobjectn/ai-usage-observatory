@@ -1,12 +1,11 @@
 /** `bun run service`: runs the launcher under launchd or systemd, outside the terminal or coding
- * agent that asked for it. Opt-in; `bun run start` does not use any of this. */
+ * agent that asked for it. Opt-in; `bun run start` does not use any of this.
+ * App code loads only where it is needed, so that `logs`, `stop` and `remove` work when it is broken. */
 import { existsSync, readFileSync, realpathSync, renameSync, rmSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { readJson, writeFileAtomic } from "../server/update/files";
-import { repoRoot as root } from "../server/update/git";
-import { portIsFree, portOwner } from "../server/update/job";
 import { clearStarts, gaveUpAt, maxRestarts } from "./service/crash-limit";
 import { defaultOptions, servicePath, unsafePath, type ServiceOptions } from "./service/definition";
 import { launchdManager, ServiceError, systemdManager, type CommandRunner, type ServiceManager, type ServiceState } from "./service/manager";
@@ -33,8 +32,10 @@ const settingNames = [
   // Where ccusage looks for the other agents' logs.
   "AMP_DATA_DIR", "ANTIGRAVITY_DATA_DIR", "CLINE_DATA_DIR", "CODEBUFF_DATA_DIR", "COPILOT_HOME", "DROID_SESSIONS_DIR",
   "GEMINI_DATA_DIR", "GOOSE_PATH_ROOT", "GROK_HOME", "HERMES_HOME", "KILO_DATA_DIR", "KIMI_DATA_DIR", "OPENCLAW_DIR",
-  "OPENCODE_DATA_DIR", "PI_AGENT_DIR", "QWEN_DATA_DIR", "XDG_DATA_HOME", "ZCODE_HOME",
+  "OPENCODE_DATA_DIR", "PI_AGENT_DIR", "QWEN_DATA_DIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "ZCODE_HOME",
+  "COPILOT_OTEL_FILE_EXPORTER_PATH",
 ];
+const root = join(import.meta.dir, "..");
 const stateDir = join(root, ".usage-observatory");
 const optionsPath = join(stateDir, "service.json");
 const logPath = join(stateDir, "service.log");
@@ -50,6 +51,7 @@ const run: CommandRunner = (command) => {
 function selectManager(): ServiceManager {
   // The label override lets the end-to-end test run beside a real service.
   const testLabel = process.env.USAGE_OBSERVATORY_TEST_SERVICE_LABEL;
+  if (testLabel !== undefined && !/^[\w.-]+$/.test(testLabel)) throw new ServiceError("USAGE_OBSERVATORY_TEST_SERVICE_LABEL is not a plain name.");
   const context = { root, home: homedir(), uid: process.getuid?.() ?? 0, run };
   if (process.platform === "darwin") return launchdManager({ ...context, label: testLabel ?? "local.ai-usage-observatory" });
   if (process.platform === "linux" && Bun.which("systemctl")) return systemdManager({ ...context, label: testLabel ?? "ai-usage-observatory" });
@@ -87,14 +89,29 @@ async function until(done: () => boolean | Promise<boolean>, limitMs: number) {
   return false;
 }
 
-const answers = (port: number) => fetch(`http://127.0.0.1:${port}/`, { signal: AbortSignal.timeout(2_000) }).then(() => true, () => false);
+/** True when this app answers, also during an update. Another program on the port does not count. */
+async function answers(port: number) {
+  // Otherwise fetch asks the shell's proxy, whose error page would look like an answer.
+  process.env.NO_PROXY = process.env.no_proxy = "127.0.0.1";
+  try {
+    const response = await fetch(`http://127.0.0.1:${port}/api/update/status`, { signal: AbortSignal.timeout(2_000) });
+    const body = await response.json() as Record<string, unknown> | null;
+    return response.ok && typeof body?.running === "object";
+  } catch { return false; }
+}
+/** Names the process on a port when it can. Only a hint, so broken app code must not matter. */
+const ownerOf = (port: number) => import("../server/update/job").then(({ portOwner }) => portOwner(port), () => null);
+function gaveUp() {
+  try { return gaveUpAt(stateDir); }
+  catch (error) { console.warn(`The restart record cannot be read: ${error instanceof Error ? error.message : error}`); return null; }
+}
 const logTail = (lines: number) => existsSync(logPath) ? readFileSync(logPath, "utf8").trimEnd().split("\n").slice(-lines).join("\n") : "";
 /** Only a literal `true` turns an option on, so a damaged file cannot. */
 function savedOptions(): ServiceOptions {
   const saved = readJson<Partial<ServiceOptions>>(optionsPath);
   return { atLogin: saved?.atLogin === true, restartOnCrash: saved?.restartOnCrash === true };
 }
-const noAnswer = (port: number) => `not answering at http://127.0.0.1:${port}. If you changed PORT, run \`bun run service restart\`.`;
+const noAnswer = (port: number) => `the app is not answering at http://127.0.0.1:${port}. If you changed PORT, run \`bun run service restart\`.`;
 const describeOptions = (options: ServiceOptions) => `Start at login: ${options.atLogin ? "on" : "off"}. Restart after a crash: ${options.restartOnCrash ? "on" : "off"}.`;
 
 const { values: flags, positionals } = (() => {
@@ -118,12 +135,12 @@ function requestedOptions(): ServiceOptions {
 }
 
 /** A checkout that was moved or deleted cannot remove its own service, so this one may replace it. */
-const abandoned = (state: ServiceState) => state.otherRoot !== null && !existsSync(join(state.otherRoot, "scripts", "service.ts"));
+const abandoned = (state: ServiceState) => state.otherRoot !== null && !existsSync(join(state.otherRoot, "package.json"));
 
 function ownState(manager: ServiceManager) {
   const state = manager.state();
   if (state.otherRoot !== null && !abandoned(state)) {
-    throw new ServiceError(`The background service on this computer belongs to another checkout: ${state.otherRoot}\nRun \`bun run service remove\` there first.`);
+    throw new ServiceError(`The background service on this computer belongs to another checkout: ${state.otherRoot}\nRun \`bun run service remove\` there first. If it has no such command, switch it to a version that does.`);
   }
   return state;
 }
@@ -151,8 +168,9 @@ async function start(manager: ServiceManager, { port, path, bun }: ReturnType<ty
     return;
   }
   if (state.loaded) await stop(manager);
+  const { portIsFree } = await import("../server/update/job");
   if (!await portIsFree(port)) {
-    const owner = portOwner(port);
+    const owner = await ownerOf(port);
     throw new ServiceError(`Port ${port} is already in use${owner ? ` by ${owner}` : ""}. Stop that process first.`);
   }
   clearStarts(stateDir);
@@ -219,12 +237,12 @@ async function main() {
   if (command === "status") {
     const state = ownState(manager);
     const port = servicePort(serviceSettings());
-    const gaveUp = gaveUpAt(stateDir);
+    const stoppedAt = state.pid === null ? gaveUp() : null;
     if (state.pid !== null) console.log(`Running (pid ${state.pid}), ${await answers(port) ? `answering at http://127.0.0.1:${port}.` : noAnswer(port)}`);
-    else if (gaveUp !== null) console.log(`Stopped at ${new Date(gaveUp).toLocaleString()} after ${maxRestarts} restarts in 10 minutes. See \`bun run service logs\`.`);
+    else if (stoppedAt !== null) console.log(`Stopped at ${new Date(stoppedAt).toLocaleString()} after ${maxRestarts} restarts in 10 minutes. See \`bun run service logs\`.`);
     else if (state.waiting) console.log("Stopped after a crash. It starts again in a few seconds.");
     else {
-      const owner = portOwner(port);
+      const owner = await ownerOf(port);
       console.log(`Not running.${owner ? ` Port ${port} is in use outside the service by ${owner}.` : ""}`);
     }
     if (abandoned(state)) console.log(`It was set up by a checkout that no longer exists: ${state.otherRoot}\nRun \`bun run service start\` to replace it, or \`remove\` to delete it.`);

@@ -37,6 +37,14 @@ function write(path: string, text: string) {
   writeFileSync(path, text);
 }
 
+/** The checkout named in an installed definition, or `root` when none is installed. */
+function installedRoot(path: string, root: string, parse: (text: string) => string | null) {
+  if (!existsSync(path)) return root;
+  const owner = parse(readFileSync(path, "utf8"));
+  if (owner === null) throw new ServiceError(`${path} was not written by \`bun run service\`. Move it away first.`);
+  return owner;
+}
+
 const pidFrom = (text: string | undefined) => Number(text) > 0 ? Number(text) : null;
 
 export function launchdManager({ label, root, home, uid, run }: ManagerContext): ServiceManager {
@@ -44,20 +52,18 @@ export function launchdManager({ label, root, home, uid, run }: ManagerContext):
   /** launchd loads this directory at login, so only `--at-login` writes there. */
   const loginPath = join(home, "Library", "LaunchAgents", `${label}.plist`);
   const localPath = join(root, ".usage-observatory", "launchd.plist");
-  const loginFile = () => existsSync(loginPath) ? readFileSync(loginPath, "utf8") : null;
   return {
     state() {
       const { code, stdout } = must(run, ["launchctl", "print", `${domain}/${label}`], launchdNotFound);
       const loaded = code === 0;
       const loadedRoot = loaded ? stdout.match(/^\tworking directory = (.+)$/m)?.[1] ?? root : root;
-      const installed = loginFile();
-      const installedRoot = installed === null ? root : plistRoot(installed) ?? root;
+      const loginRoot = installedRoot(loginPath, root, plistRoot);
       return {
         loaded,
         pid: loaded ? pidFrom(stdout.match(/^\tpid = (\d+)$/m)?.[1]) : null,
         waiting: loaded && /^\tstate = spawn scheduled$/m.test(stdout),
-        atLogin: installed !== null && installedRoot === root,
-        otherRoot: [loadedRoot, installedRoot].find((owner) => owner !== root) ?? null,
+        atLogin: existsSync(loginPath),
+        otherRoot: [loadedRoot, loginRoot].find((owner) => owner !== root) ?? null,
       };
     },
     start(definition, atLogin) {
@@ -82,13 +88,13 @@ export function systemdManager({ label, root, home, run }: ManagerContext): Serv
     state() {
       const properties = new Map(must(run, systemctl("show", unit, "--property=ActiveState,MainPID")).stdout
         .split("\n").map((line) => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)] as const));
-      const installedRoot = existsSync(unitPath) ? unitRoot(readFileSync(unitPath, "utf8")) ?? root : root;
+      const owner = installedRoot(unitPath, root, unitRoot);
       return {
         loaded: !["", "inactive", "failed"].includes(properties.get("ActiveState") ?? ""),
         pid: pidFrom(properties.get("MainPID")),
         waiting: properties.get("ActiveState") === "activating",
         atLogin: run(systemctl("is-enabled", unit)).stdout.trim() === "enabled",
-        otherRoot: installedRoot === root ? null : installedRoot,
+        otherRoot: owner === root ? null : owner,
       };
     },
     start(definition, atLogin) {

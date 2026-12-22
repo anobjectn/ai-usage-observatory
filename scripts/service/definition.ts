@@ -36,8 +36,11 @@ function entryArguments(definition: ServiceDefinition) {
 const xml = (text: string) => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 const string = (text: string) => `<string>${xml(text)}</string>`;
 
-/** The checkout an installed definition runs from, or null when it names none. */
+/** In both definitions. A file without it is not ours to replace or delete. */
+const signature = "Written by `bun run service`.";
+/** The checkout an installed definition runs from, or null when this command did not write it. */
 export function plistRoot(plist: string) {
+  if (!plist.includes(signature)) return null;
   const root = plist.match(/<key>WorkingDirectory<\/key><string>(.*)<\/string>/)?.[1];
   return root?.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&") ?? null;
 }
@@ -45,7 +48,7 @@ export function plistRoot(plist: string) {
 export function launchdPlist(label: string, definition: ServiceDefinition) {
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<!-- Written by \`bun run service\`. Manual changes are lost on the next start. -->
+<!-- ${signature} Manual changes are lost on the next start. -->
 <plist version="1.0">
 <dict>
   <key>Label</key>${string(label)}
@@ -75,13 +78,13 @@ const quoted = (text: string) => `"${specifier(text).replaceAll("\\", "\\\\").re
 /** Only command lines expand `$`. */
 const argument = (text: string) => quoted(text).replaceAll("$", "$$$$");
 
-export const unitRoot = (unit: string) => unit.match(/^WorkingDirectory=(.+)$/m)?.[1].replaceAll("%%", "%") ?? null;
+export const unitRoot = (unit: string) => !unit.includes(signature) ? null : unit.match(/^WorkingDirectory=(.+)$/m)?.[1].replaceAll("%%", "%") ?? null;
 
 /** Line breaks would end a line of the unit file early. */
 export const unsafePath = (path: string) => /[\x00-\x1f\x7f]/.test(path);
 
 export function systemdUnit(definition: ServiceDefinition) {
-  return `# Written by \`bun run service\`. Manual changes are lost on the next start.
+  return `# ${signature} Manual changes are lost on the next start.
 [Unit]
 Description=AI Usage Observatory
 # Backstop for a service that fails before it can count its own restarts.
