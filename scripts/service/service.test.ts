@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -136,10 +136,23 @@ test("a failed service command surfaces its error", () => {
 
 test("a definition that this command did not write is refused, never replaced", () => {
   const { run } = fakeRunner({ print: { code: 113 } });
-  for (const [path, manager] of [[loginPath(), launchdManager(context(run))], [unitPath(), systemdManager(context(run))]] as const) {
+  for (const [path, manager] of [[loginPath(), launchdManager(context(run))], [localPath(), launchdManager(context(run))], [unitPath(), systemdManager(context(run))]] as const) {
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, "WorkingDirectory=/mine\n<key>WorkingDirectory</key><string>/mine</string>");
     expect(() => manager.state()).toThrow("was not written by `bun run service`");
+    rmSync(path);
+  }
+});
+
+test("writing a definition replaces a symlink, not the file it points to", () => {
+  const target = join(directory, "target");
+  for (const [path, manager] of [[localPath(), launchdManager(context(fakeRunner().run))], [unitPath(), systemdManager(context(fakeRunner().run))]] as const) {
+    writeFileSync(target, "precious");
+    mkdirSync(dirname(path), { recursive: true });
+    symlinkSync(target, path);
+    manager.start(definition(), false);
+    expect(readFileSync(target, "utf8")).toBe("precious");
+    expect(lstatSync(path).isSymbolicLink()).toBe(false);
   }
 });
 
@@ -222,6 +235,9 @@ test("the service entry stops retrying when the app or its restart record is bro
   expect(refused).toMatchObject({ code: 0 });
   expect(refused.output).toContain("restarts cannot be counted");
   expect(run("service.ts", ["status"])).toMatchObject({ code: 0, output: expect.stringContaining("restart record cannot be read") });
+  writeFileSync(join(stateDir, "service-restarts.json", "notes"), "");
+  expect(() => clearStarts(stateDir)).toThrow();
+  expect(existsSync(join(stateDir, "service-restarts.json", "notes"))).toBe(true);
   rmSync(join(work, "scripts", "service", "crash-limit.ts"));
   expect(run("service-entry.ts", ["--restart-on-crash"])).toMatchObject({ code: 0, output: expect.stringContaining("restarts cannot be counted") });
 }, 30_000);
@@ -239,7 +255,7 @@ test("a clean exit does not use up a restart, a crash does", () => {
 
 test("logs, status and remove work while the app's own code is broken", () => {
   const { work, run } = checkout();
-  for (const file of ["git.ts", "job.ts"]) writeFileSync(join(work, "server", "update", file), "this is not TypeScript");
+  for (const file of ["files.ts", "git.ts", "job.ts"]) writeFileSync(join(work, "server", "update", file), "this is not TypeScript");
   mkdirSync(join(work, ".usage-observatory"));
   writeFileSync(join(work, ".usage-observatory", "service.log"), "the reason\n");
   install(work);
@@ -252,14 +268,23 @@ test("logs, status and remove work while the app's own code is broken", () => {
 test("only this app counts as answering, with or without a proxy", async () => {
   const { work, runAsync } = checkout();
   writeFileSync(join(home, "running"), "");
-  let reply = () => Response.json({ running: { version: "1" } });
+  let reply = () => Response.json({ managed: true, mode: "prod", running: null });
   const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => reply() });
-  const proxy = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => Response.json({ running: {} }) });
+  const proxy = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => Response.json({ managed: true, mode: "prod" }) });
   try {
     writeFileSync(join(work, ".env.local"), `PORT=${server.port}`);
     expect(await runAsync("service.ts", ["status"])).toContain(`answering at http://127.0.0.1:${server.port}.\n`);
-    reply = () => new Response("Not found", { status: 404 });
-    expect(await runAsync("service.ts", ["status"])).toContain("the app is not answering");
+    for (const other of [() => new Response("Not found", { status: 404 }), () => Response.json(null), () => Response.json({ managed: false, mode: "dev", running: {} })]) {
+      reply = other;
+      expect(await runAsync("service.ts", ["status"])).toContain("the app is not answering");
+    }
+    mkdirSync(join(work, "dist"));
+    writeFileSync(join(work, "dist", "index.html"), "");
+    // The stub fails on anything but a query, so this also shows that nothing was stopped.
+    if (Bun.which("lsof")) expect(await runAsync("service.ts", ["restart"])).toContain("The service was not touched.");
+    writeFileSync(join(work, ".env.local"), "PORT=none");
+    expect(await runAsync("service.ts", ["status"])).toContain("Running (pid 42).\n");
+    writeFileSync(join(work, ".env.local"), `PORT=${server.port}`);
     server.stop(true);
     const url = `http://127.0.0.1:${proxy.port}`;
     expect(await runAsync("service.ts", ["status"], { HTTP_PROXY: url, http_proxy: url })).toContain("the app is not answering");
@@ -287,6 +312,24 @@ test("start checks everything before it touches the service", async () => {
   expect(busy.output).toContain("not used by the service: OPENCODE_DATA_DIR.");
   expect(busy.output).toContain(`Port ${port} is already in use`);
   expect(existsSync(join(work, ".usage-observatory", "service.json"))).toBe(false);
+}, 30_000);
+
+test("start moves an oversized log aside, and refuses a checkout path with a line break", () => {
+  const { work, run } = checkout();
+  const log = join(work, ".usage-observatory", "service.log");
+  for (const part of ["dist", ".usage-observatory"]) mkdirSync(join(work, part));
+  writeFileSync(join(work, "dist", "index.html"), "");
+  writeFileSync(join(work, ".env.local"), "PORT=47392");
+  writeFileSync(log, "");
+  truncateSync(log, 6 * 1024 * 1024);
+  // The stub refuses to start anything.
+  expect(run("service.ts", ["start"])).toMatchObject({ code: 1, output: expect.stringContaining("unexpected") });
+  expect([existsSync(log), existsSync(`${log}.old`)]).toEqual([false, true]);
+
+  const odd = checkout("line\nbreak");
+  mkdirSync(join(odd.work, "dist"));
+  writeFileSync(join(odd.work, "dist", "index.html"), "");
+  expect(odd.run("service.ts", ["start"]).output).toContain("contains a line break");
 }, 30_000);
 
 test("saved options turn on only for a literal true", () => {

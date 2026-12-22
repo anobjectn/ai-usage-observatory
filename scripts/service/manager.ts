@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { launchdPlist, plistRoot, systemdUnit, unitRoot, type ServiceDefinition } from "./definition";
 
@@ -34,7 +34,10 @@ function must(run: CommandRunner, command: string[], accept?: number) {
 
 function write(path: string, text: string) {
   mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, text);
+  // The rename replaces a symlink itself. Writing in place would change the file it points to.
+  const temporary = `${path}.${process.pid}.tmp`;
+  writeFileSync(temporary, text);
+  renameSync(temporary, path);
 }
 
 /** The checkout named in an installed definition, or `root` when none is installed. */
@@ -58,6 +61,8 @@ export function launchdManager({ label, root, home, uid, run }: ManagerContext):
       const loaded = code === 0;
       const loadedRoot = loaded ? stdout.match(/^\tworking directory = (.+)$/m)?.[1] ?? root : root;
       const loginRoot = installedRoot(loginPath, root, plistRoot);
+      // Only for its signature: a moved checkout carries this file along with its old path.
+      installedRoot(localPath, root, plistRoot);
       return {
         loaded,
         pid: loaded ? pidFrom(stdout.match(/^\tpid = (\d+)$/m)?.[1]) : null,

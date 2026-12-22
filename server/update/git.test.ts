@@ -62,9 +62,9 @@ describe("update check relationships", () => {
     expect(await check(repo.work)).toMatchObject({ dependenciesChanged: true, migrationsChanged: true, launcherChanged: true, eligible: true });
   });
 
-  test("the background service's entry counts as the launcher", async () => {
+  test.each(["scripts/service-entry.ts", "scripts/service/crash-limit.ts"])("%s counts as the launcher", async (path) => {
     const repo = setup();
-    repo.push({ "scripts/service-entry.ts": "export {};\n" });
+    repo.push({ [path]: "export {};\n" });
     expect(await check(repo.work)).toMatchObject({ launcherChanged: true });
   });
 

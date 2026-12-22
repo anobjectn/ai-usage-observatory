@@ -41,4 +41,4 @@ export function allowStart(stateDir: string, now = Date.now()) {
 
 export const gaveUpAt = (stateDir: string) => read(stateDir)?.gaveUpAt ?? null;
 /** The next start gets a full allowance. */
-export const clearStarts = (stateDir: string) => rmSync(recordPath(stateDir), { force: true, recursive: true });
+export const clearStarts = (stateDir: string) => rmSync(recordPath(stateDir), { force: true });

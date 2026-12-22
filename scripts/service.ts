@@ -1,13 +1,12 @@
 /** `bun run service`: runs the launcher under launchd or systemd, outside the terminal or coding
  * agent that asked for it. Opt-in; `bun run start` does not use any of this.
  * App code loads only where it is needed, so that `logs`, `stop` and `remove` work when it is broken. */
-import { existsSync, readFileSync, realpathSync, renameSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { readJson, writeFileAtomic } from "../server/update/files";
 import { clearStarts, gaveUpAt, maxRestarts } from "./service/crash-limit";
-import { defaultOptions, servicePath, unsafePath, type ServiceOptions } from "./service/definition";
+import { servicePath, unsafePath, type ServiceOptions } from "./service/definition";
 import { launchdManager, ServiceError, systemdManager, type CommandRunner, type ServiceManager, type ServiceState } from "./service/manager";
 
 const usage = `Usage: bun run service <command> [options]
@@ -33,7 +32,7 @@ const settingNames = [
   "AMP_DATA_DIR", "ANTIGRAVITY_DATA_DIR", "CLINE_DATA_DIR", "CODEBUFF_DATA_DIR", "COPILOT_HOME", "DROID_SESSIONS_DIR",
   "GEMINI_DATA_DIR", "GOOSE_PATH_ROOT", "GROK_HOME", "HERMES_HOME", "KILO_DATA_DIR", "KIMI_DATA_DIR", "OPENCLAW_DIR",
   "OPENCODE_DATA_DIR", "PI_AGENT_DIR", "QWEN_DATA_DIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "ZCODE_HOME",
-  "COPILOT_OTEL_FILE_EXPORTER_PATH",
+  "COPILOT_OTEL_FILE_EXPORTER_PATH", "DSH_HOME", "ORCA_USER_DATA_PATH", "T3CODE_HOME",
 ];
 const root = join(import.meta.dir, "..");
 const stateDir = join(root, ".usage-observatory");
@@ -89,18 +88,34 @@ async function until(done: () => boolean | Promise<boolean>, limitMs: number) {
   return false;
 }
 
-/** True when this app answers, also during an update. Another program on the port does not count. */
+/** True when the app answers under its launcher, also during an update. A dev server or another
+ * program on the port does not count. */
 async function answers(port: number) {
   // Otherwise fetch asks the shell's proxy, whose error page would look like an answer.
   process.env.NO_PROXY = process.env.no_proxy = "127.0.0.1";
   try {
     const response = await fetch(`http://127.0.0.1:${port}/api/update/status`, { signal: AbortSignal.timeout(2_000) });
     const body = await response.json() as Record<string, unknown> | null;
-    return response.ok && typeof body?.running === "object";
+    return response.ok && body?.managed === true && body.mode === "prod";
   } catch { return false; }
 }
 /** Names the process on a port when it can. Only a hint, so broken app code must not matter. */
 const ownerOf = (port: number) => import("../server/update/job").then(({ portOwner }) => portOwner(port), () => null);
+/** The process that holds a port, unless that is the running service itself or cannot be told. */
+async function otherOwner(port: number, servicePid: number) {
+  const { portIsFree } = await import("../server/update/job");
+  if (await portIsFree(port)) return null;
+  const owner = await ownerOf(port);
+  const pid = owner?.match(/^PID (\d+)/)?.[1];
+  if (!pid) return null;
+  // The launcher starts the server that holds the port.
+  const parent = Number(run(["ps", "-o", "ppid=", "-p", pid]).stdout);
+  return Number(pid) === servicePid || parent === servicePid ? null : owner;
+}
+function resetRestarts() {
+  try { clearStarts(stateDir); }
+  catch (error) { throw new ServiceError(`The restart record cannot be cleared: ${error instanceof Error ? error.message : error}`); }
+}
 function gaveUp() {
   try { return gaveUpAt(stateDir); }
   catch (error) { console.warn(`The restart record cannot be read: ${error instanceof Error ? error.message : error}`); return null; }
@@ -108,7 +123,8 @@ function gaveUp() {
 const logTail = (lines: number) => existsSync(logPath) ? readFileSync(logPath, "utf8").trimEnd().split("\n").slice(-lines).join("\n") : "";
 /** Only a literal `true` turns an option on, so a damaged file cannot. */
 function savedOptions(): ServiceOptions {
-  const saved = readJson<Partial<ServiceOptions>>(optionsPath);
+  let saved: Partial<ServiceOptions> | null = null;
+  try { saved = JSON.parse(readFileSync(optionsPath, "utf8")) as Partial<ServiceOptions> | null; } catch { /* None yet, or damaged. */ }
   return { atLogin: saved?.atLogin === true, restartOnCrash: saved?.restartOnCrash === true };
 }
 const noAnswer = (port: number) => `the app is not answering at http://127.0.0.1:${port}. If you changed PORT, run \`bun run service restart\`.`;
@@ -173,9 +189,10 @@ async function start(manager: ServiceManager, { port, path, bun }: ReturnType<ty
     const owner = await ownerOf(port);
     throw new ServiceError(`Port ${port} is already in use${owner ? ` by ${owner}` : ""}. Stop that process first.`);
   }
-  clearStarts(stateDir);
+  resetRestarts();
   if (existsSync(logPath) && statSync(logPath).size > logLimitBytes) renameSync(logPath, `${logPath}.old`);
-  writeFileAtomic(optionsPath, JSON.stringify(options));
+  mkdirSync(stateDir, { recursive: true });
+  writeFileSync(optionsPath, JSON.stringify(options));
   manager.start({ root, bun, path, logPath, restartOnCrash: options.restartOnCrash }, options.atLogin);
 
   let missing = 0;
@@ -217,7 +234,11 @@ async function main() {
   if (command === "start") return start(manager, prepare());
   if (command === "restart") {
     const prepared = prepare();
-    if (ownState(manager).loaded) await stop(manager);
+    const state = ownState(manager);
+    // Checked while the app still runs: a changed PORT must not cost the user a working app.
+    const owner = state.pid === null ? null : await otherOwner(prepared.port, state.pid);
+    if (owner) throw new ServiceError(`Port ${prepared.port} is already in use by ${owner}. The service was not touched.`);
+    if (state.loaded) await stop(manager);
     return start(manager, prepared);
   }
   if (command === "stop") {
@@ -229,20 +250,22 @@ async function main() {
   if (command === "remove") {
     if (ownState(manager).loaded) await stop(manager);
     manager.remove();
-    clearStarts(stateDir);
+    resetRestarts();
     rmSync(optionsPath, { force: true });
     console.log("Removed. The app's data and log are still in .usage-observatory/.");
     return;
   }
   if (command === "status") {
     const state = ownState(manager);
-    const port = servicePort(serviceSettings());
+    let port: number | null = null;
+    // A bad setting must not hide the rest.
+    try { port = servicePort(serviceSettings()); } catch (error) { console.warn(error instanceof Error ? error.message : error); }
     const stoppedAt = state.pid === null ? gaveUp() : null;
-    if (state.pid !== null) console.log(`Running (pid ${state.pid}), ${await answers(port) ? `answering at http://127.0.0.1:${port}.` : noAnswer(port)}`);
+    if (state.pid !== null) console.log(port === null ? `Running (pid ${state.pid}).` : `Running (pid ${state.pid}), ${await answers(port) ? `answering at http://127.0.0.1:${port}.` : noAnswer(port)}`);
     else if (stoppedAt !== null) console.log(`Stopped at ${new Date(stoppedAt).toLocaleString()} after ${maxRestarts} restarts in 10 minutes. See \`bun run service logs\`.`);
     else if (state.waiting) console.log("Stopped after a crash. It starts again in a few seconds.");
     else {
-      const owner = await ownerOf(port);
+      const owner = port === null ? null : await ownerOf(port);
       console.log(`Not running.${owner ? ` Port ${port} is in use outside the service by ${owner}.` : ""}`);
     }
     if (abandoned(state)) console.log(`It was set up by a checkout that no longer exists: ${state.otherRoot}\nRun \`bun run service start\` to replace it, or \`remove\` to delete it.`);

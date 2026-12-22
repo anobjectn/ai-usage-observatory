@@ -2,9 +2,8 @@ import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 
-/** Both default to off: a plain `start` adds nothing to login and never restarts by itself. */
+/** Both are off until asked for: a plain `start` adds nothing to login and never restarts by itself. */
 export type ServiceOptions = { atLogin: boolean; restartOnCrash: boolean };
-export const defaultOptions: ServiceOptions = { atLogin: false, restartOnCrash: false };
 
 export type ServiceDefinition = {
   root: string;
