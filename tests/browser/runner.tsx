@@ -914,7 +914,14 @@ await test("jumping to a later session page loads its border reading and shows q
   const reachedAt = firstAt - 29.5 * 60_000;
   const history = data.quotas.history!;
   history.available = true;
-  history.windows.push({ provider: "codex", window: "fiveHour", reachedCount: 1, lastReachedAt: reachedAt, reachedAt: [reachedAt] });
+  history.windows.push({
+    provider: "codex",
+    window: "fiveHour",
+    reachedCount: 1,
+    lastReachedAt: reachedAt,
+    reachedAt: [reachedAt],
+    reaches: [{ reachedAt, plan: { id: "prolite", label: "prolite", source: "provider", effectiveFrom: null } }],
+  });
   const requests: string[][] = [];
   const originalFetch = window.fetch;
   window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -951,6 +958,7 @@ await test("jumping to a later session page loads its border reading and shows q
     const boundary = () => document.querySelector(".session-reset-divider:not(.session-reset-divider--event)");
     await waitFor(() => Boolean(boundary()), "The reset boundary did not appear after the neighbour loaded");
     assert(boundary()?.previousElementSibling?.textContent?.includes("5-hour quota exhausted"), "The cross-page exhaustion event did not appear above the first row");
+    assert(boundary()?.previousElementSibling?.querySelector(".session-reset-divider__plan")?.textContent === "Pro Lite", "The exhaustion divider did not show the then-active tier");
     click('[aria-label="Previous session page"]');
     await waitFor(() => requests.length === 3, "The middle page did not request its quota readings");
     assert(!requests[2].includes("quota-fixture-29") && !requests[2].includes("quota-fixture-14"), "The middle page refetched cached readings");

@@ -5,7 +5,9 @@ import {
   reachClockSummary,
   reachHourBuckets,
   reachTierBuckets,
+  reachTierSummary,
   reachWeekBuckets,
+  windowReachRecords,
 } from "../quota-reaches";
 import {
   buildAnthropicCreditView,
@@ -312,12 +314,7 @@ function ReachPattern({
   const clockSummary = reachClockSummary(hours);
   const weekMax = Math.max(1, ...weeks.map((week) => week.count));
   const hourMax = Math.max(1, ...hours.map((bucket) => bucket.count));
-  const reachDetails = reachedAt.map((instant) =>
-    reaches?.find((reach) => reach.reachedAt === instant) ?? {
-      reachedAt: instant,
-      plan: { id: null, label: null, source: "unknown" as const, effectiveFrom: null },
-    },
-  );
+  const reachDetails = windowReachRecords({ reachedAt, reaches });
   const tierBuckets = reachTierBuckets(reachDetails);
   const tierSource = (source: QuotaReach["plan"]["source"]) =>
     source === "provider"
@@ -627,6 +624,37 @@ function GlanceTip({
   );
 }
 
+export function glanceBucketRows(
+  card: Pick<QuotaCard, "state" | "stateLabel">,
+  bucket: QuotaBucket,
+  trackingSince: string | null,
+): Array<[label: string, value: string]> {
+  const left = glanceLeft(bucket);
+  const resetLabel = bucket.resetVerb === "renews" ? "Renews" : "Resets";
+  const reachTiers = bucket.historyWindow
+    ? reachTierSummary(windowReachRecords({ reachedAt: bucket.reachedAt ?? [], reaches: bucket.reaches }))
+    : null;
+  const rows: Array<[label: string, value: string] | false | null | undefined> = [
+    left === null
+      ? ["Status", bucket.detail]
+      : ["Left", `${remainingLabel(left)} · ${remainingLabel(100 - left)} used`],
+    left !== null && bucket.detail !== `${remainingLabel(left)} left` && ["Used", bucket.detail],
+    Boolean(bucket.scope) && ["Limits", bucket.scope!.replace(/^Limits: /, "")],
+    bucket.state === "suspended"
+      ? ["Status", "Rate limit temporarily suspended"]
+      : [resetLabel, resetCopy(bucket.resetAt, bucket.resetVerb).replace(/^(resets|renews) /, "")],
+    bucket.historyWindow && [
+      "Limit hit",
+      bucket.reachedCount === undefined
+        ? "not tracked"
+        : `${bucket.reachedCount}×${trackingSince ? ` since ${trackingSince}` : ""}`,
+    ],
+    Boolean(reachTiers) && ["By tier", reachTiers!],
+    card.state !== "ok" && ["Reading", card.stateLabel],
+  ];
+  return rows.filter((row): row is [string, string] => Boolean(row));
+}
+
 function GlanceBucket({
   card,
   bucket,
@@ -646,7 +674,6 @@ function GlanceBucket({
       ? ""
       : `, ${bucket.resetVerb} in ${glanceCountdownParts(untilReset).map(([n, u]) => `${n}${u}`).join(" ")}`
   }`;
-  const resetLabel = bucket.resetVerb === "renews" ? "Renews" : "Resets";
   return (
     <span
       role="group"
@@ -674,23 +701,7 @@ function GlanceBucket({
           <GlanceTip
             title={`${card.providerLabel} · ${bucket.windowLabel}`}
             aside={card.planLabel}
-            rows={[
-              left === null
-                ? ["Status", bucket.detail]
-                : ["Left", `${remainingLabel(left)} · ${remainingLabel(100 - left)} used`],
-              left !== null && bucket.detail !== `${remainingLabel(left)} left` && ["Used", bucket.detail],
-              Boolean(bucket.scope) && ["Limits", bucket.scope!.replace(/^Limits: /, "")],
-              bucket.state === "suspended"
-                ? ["Status", "Rate limit temporarily suspended"]
-                : [resetLabel, resetCopy(bucket.resetAt, bucket.resetVerb).replace(/^(resets|renews) /, "")],
-              bucket.historyWindow && [
-                "Limit hit",
-                bucket.reachedCount === undefined
-                  ? "not tracked"
-                  : `${bucket.reachedCount}×${trackingSince ? ` since ${trackingSince}` : ""}`,
-              ],
-              card.state !== "ok" && ["Reading", card.stateLabel],
-            ]}
+            rows={glanceBucketRows(card, bucket, trackingSince)}
             note={
               bucket.historyWindow && bucket.reachedCount !== undefined
                 ? "Window levels are provider reported; limit hits are counted locally."

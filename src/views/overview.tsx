@@ -576,6 +576,11 @@ export function Overview({
                         Limit reaches
                         <b>{row.limitReaches === null ? "not tracked" : row.limitReaches}</b>
                         {row.reachBreakdown && <small>{row.reachBreakdown}</small>}
+                        {row.reachTierBreakdown && (
+                          <small className="provider-capacity__tiers" title="Then-active subscription tiers when limits were reached">
+                            ({row.reachTierBreakdown})
+                          </small>
+                        )}
                       </span>
                       {row.resetsApplied !== undefined && (
                         <span>

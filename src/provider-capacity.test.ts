@@ -117,4 +117,21 @@ test("connected capacity remains visible when the filtered range has no activity
   const rows = providerCapacityRows([], quotas());
   expect(rows).toHaveLength(2);
   expect(rows.every((row) => row.tokenShare === 0)).toBe(true);
+  expect(rows.every((row) => row.reachTierBreakdown === null)).toBe(true);
+});
+
+test("providerCapacityRows summarizes recorded reach tiers when available", () => {
+  const tiered = quotas();
+  tiered.history!.windows[0]!.reachedAt = [1, 2];
+  tiered.history!.windows[0]!.reaches = [
+    { reachedAt: 1, plan: { id: "max_5x", label: "max_5x", source: "provider", effectiveFrom: null } },
+    { reachedAt: 2, plan: { id: "max_20x", label: "Claude Max 20x", source: "configured", effectiveFrom: 2 } },
+  ];
+  tiered.history!.windows[1]!.reachedAt = [3];
+  tiered.history!.windows[1]!.reaches = [
+    { reachedAt: 3, plan: { id: "max_5x", label: "max_5x", source: "provider", effectiveFrom: null } },
+  ];
+  const rows = providerCapacityRows([], tiered);
+  expect(rows[0]!.reachTierBreakdown).toBe("Max 5x 2 · Claude Max 20x 1");
+  expect(rows[1]!.reachTierBreakdown).toBeNull();
 });

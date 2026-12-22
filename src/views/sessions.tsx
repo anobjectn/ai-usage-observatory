@@ -528,6 +528,14 @@ export function Sessions({
                                 aria-hidden="true"
                               />
                               {sessionProviderLabels[event.provider]}
+                              {event.planLabel && (
+                                <span
+                                  className="session-reset-divider__plan"
+                                  title="Subscription tier active when the limit was reached"
+                                >
+                                  {event.planLabel}
+                                </span>
+                              )}
                             </span>
                             <span className="session-reset-divider__window">
                               {event.label} · <DateStamp value={new Date(event.at).toISOString()} />

@@ -1367,6 +1367,39 @@ test("sessionQuotaEvents places limit hits and banked resets between two adjacen
     "Banked reset applied · Reset 5h",
   ]);
   expect(sessionQuotaEvents({ ...history, available: false }, 0, 5000)).toEqual([]);
+
+  const tiered = {
+    ...history,
+    windows: [
+      {
+        provider: "codex" as const,
+        window: "fiveHour" as const,
+        reachedCount: 2,
+        lastReachedAt: 3000,
+        reachedAt: [3000, 1500],
+        reaches: [
+          { reachedAt: 3000, plan: { id: "prolite", label: "prolite", source: "provider" as const, effectiveFrom: null } },
+          { reachedAt: 1500, plan: { id: null, label: null, source: "unknown" as const, effectiveFrom: null } },
+        ],
+      },
+      {
+        provider: "anthropic" as const,
+        window: "weekly" as const,
+        reachedCount: 1,
+        lastReachedAt: 2500,
+        reachedAt: [2500],
+        reaches: [
+          { reachedAt: 2500, plan: { id: "max_20x", label: "Claude Max 20x", source: "configured" as const, effectiveFrom: 2000 } },
+        ],
+      },
+    ],
+  } as QuotaHistory;
+  expect(sessionQuotaEvents(tiered, 4000, 1000).map((event) => [event.provider, event.kind, event.planLabel ?? null])).toEqual([
+    ["codex", "reset", null],
+    ["codex", "quota", "Pro Lite"],
+    ["anthropic", "weekly", "Claude Max 20x"],
+    ["codex", "quota", null],
+  ]);
 });
 
 test("insight comparisons stay mounted through refreshes and paging but not price or scope changes", async () => {

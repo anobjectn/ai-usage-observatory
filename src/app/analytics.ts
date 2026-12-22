@@ -4,7 +4,7 @@ import { providerFromAgent, type ActivityProvider } from "../provider";
 import { type ModelRowInput } from "../token-types";
 import { addOneHourWrites } from "../types";
 import { quotaProviderNotice, type QuotaNotice } from "../quota-notice";
-import { quotaPlanLabel } from "../quota-reaches";
+import { quotaPlanLabel, quotaReachPlanLabel, reachTierSummary, windowReachRecords } from "../quota-reaches";
 import { ALL_GEMINI_IDENTITY, windowIdentity, windowScopeLabel, type WindowIdentity } from "../antigravity-quota";
 import type {
   DashboardData,
@@ -1084,6 +1084,7 @@ export type ProviderCapacityRow = {
   }>;
   limitReaches: number | null;
   reachBreakdown: string | null;
+  reachTierBreakdown: string | null;
   resetsApplied: number | null | undefined;
 };
 
@@ -1146,6 +1147,11 @@ export function providerCapacityRows(
         .filter((bucket) => (bucket.reachedCount ?? 0) > 0)
         .map((bucket) => `${bucket.windowLabel} ${bucket.reachedCount}`)
         .join(" · ") || null;
+      const reachTierBreakdown = reachTierSummary(
+        historyWindows.flatMap((bucket) =>
+          windowReachRecords({ reachedAt: bucket.reachedAt ?? [], reaches: bucket.reaches }),
+        ),
+      );
       return {
         provider: card.provider,
         label: card.providerLabel,
@@ -1161,6 +1167,7 @@ export function providerCapacityRows(
         })),
         limitReaches,
         reachBreakdown,
+        reachTierBreakdown,
         resetsApplied:
           card.provider === "codex"
             ? quotas.history?.available
@@ -1283,6 +1290,8 @@ export type SessionQuotaEvent = {
   kind: "quota" | "weekly" | "reset";
   label: string;
   at: number;
+  /** Then-active subscription tier name when the reach was recorded, if known. */
+  planLabel?: string | null;
 };
 
 
@@ -1301,12 +1310,18 @@ export function sessionQuotaEvents(
   if (!Number.isFinite(older) && !Number.isFinite(newer)) return [];
   const within = (at: number) => at > older && at <= newer;
   const reached = history.windows.flatMap((window) =>
-    window.reachedAt.filter(within).map((at) => ({
-      provider: window.provider,
-      kind: window.window === "weekly" ? ("weekly" as const) : ("quota" as const),
-      label: window.window === "weekly" ? "Weekly quota exhausted" : "5-hour quota exhausted",
-      at,
-    })),
+    windowReachRecords(window)
+      .filter((reach) => within(reach.reachedAt))
+      .map((reach) => {
+        const planLabel = quotaReachPlanLabel(reach.plan);
+        return {
+          provider: window.provider,
+          kind: window.window === "weekly" ? ("weekly" as const) : ("quota" as const),
+          label: window.window === "weekly" ? "Weekly quota exhausted" : "5-hour quota exhausted",
+          at: reach.reachedAt,
+          ...(planLabel ? { planLabel } : {}),
+        };
+      }),
   );
   const resets = history.codexBankedResets.used
     .filter((reset) => within(reset.usedAt))

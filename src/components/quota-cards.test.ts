@@ -3,7 +3,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { DashboardData, QuotaProvider } from "../types";
 import { quotaCards } from "../app/analytics";
-import { QuotaDials } from "./quota-cards";
+import { glanceBucketRows, QuotaDials } from "./quota-cards";
 
 function renderGlance(
   status: QuotaProvider["status"],
@@ -417,4 +417,38 @@ test("only unavailable or missing windows use the provider error as their status
       expect(card.notice?.raw).toBe(error);
     }
   }
+});
+
+test("the glance popover includes recorded reach tiers when available", () => {
+  const reachedAt = Date.parse("2026-07-10T12:00:00Z");
+  const withTiers = antigravityQuotas({}, {
+    available: true,
+    trackingSince: reachedAt - 86_400_000,
+    windows: [
+      {
+        provider: "antigravity",
+        window: "fiveHour",
+        reachedCount: 1,
+        lastReachedAt: reachedAt,
+        reachedAt: [reachedAt],
+        reaches: [{ reachedAt, plan: { id: "pro", label: "Google AI Pro", source: "provider", effectiveFrom: null } }],
+      },
+      { provider: "antigravity", window: "weekly", reachedCount: 0, lastReachedAt: null, reachedAt: [] },
+    ],
+    codexBankedResets: { usedCount: 0, used: [] },
+  });
+  const card = quotaCards(withTiers).find((entry) => entry.provider === "antigravity")!;
+  expect(glanceBucketRows(card, card.buckets[0]!, "Jul 9")).toContainEqual(["By tier", "Google AI Pro 1"]);
+
+  const withoutTiers = antigravityQuotas({}, {
+    available: true,
+    trackingSince: reachedAt - 86_400_000,
+    windows: [
+      { provider: "antigravity", window: "fiveHour", reachedCount: 1, lastReachedAt: reachedAt, reachedAt: [reachedAt] },
+      { provider: "antigravity", window: "weekly", reachedCount: 0, lastReachedAt: null, reachedAt: [] },
+    ],
+    codexBankedResets: { usedCount: 0, used: [] },
+  });
+  const plainCard = quotaCards(withoutTiers).find((entry) => entry.provider === "antigravity")!;
+  expect(glanceBucketRows(plainCard, plainCard.buckets[0]!, "Jul 9").map(([label]) => label)).not.toContain("By tier");
 });
