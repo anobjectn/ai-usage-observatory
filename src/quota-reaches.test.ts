@@ -2,10 +2,13 @@ import { expect, test } from "bun:test";
 import { quotaCards } from "./app/analytics";
 import {
   quotaPlanLabel,
+  quotaReachPlanLabel,
   reachClockSummary,
   reachHourBuckets,
   reachTierBuckets,
+  reachTierSummary,
   reachWeekBuckets,
+  windowReachRecords,
 } from "./quota-reaches";
 import type { DashboardData, QuotaProvider, WindowQuotaSnapshot } from "./types";
 
@@ -115,6 +118,25 @@ test("quotaPlanLabel spells out provider plan ids", () => {
   expect(quotaPlanLabel("prolite")).toBe("Pro Lite");
   expect(quotaPlanLabel("plus")).toBe("Plus");
   expect(quotaPlanLabel("Claude Max 20x")).toBe("Claude Max 20x");
+});
+
+test("quotaReachPlanLabel and reachTierSummary keep known tiers and omit unknown-only history", () => {
+  expect(quotaReachPlanLabel({ id: "prolite", label: "prolite", source: "provider", effectiveFrom: null })).toBe("Pro Lite");
+  expect(quotaReachPlanLabel({ id: "pro", label: "Google AI Pro", source: "provider", effectiveFrom: null })).toBe("Google AI Pro");
+  expect(quotaReachPlanLabel({ id: "max_20x", label: "Claude Max 20x", source: "configured", effectiveFrom: 1 })).toBe("Claude Max 20x");
+  expect(quotaReachPlanLabel({ id: null, label: null, source: "unknown", effectiveFrom: null })).toBeNull();
+  expect(quotaReachPlanLabel(null)).toBeNull();
+
+  const records = windowReachRecords({
+    reachedAt: [3, 2, 1],
+    reaches: [
+      { reachedAt: 3, plan: { id: "max_5x", label: "max_5x", source: "provider", effectiveFrom: null } },
+      { reachedAt: 1, plan: { id: "max_20x", label: "Claude Max 20x", source: "configured", effectiveFrom: 1 } },
+    ],
+  });
+  expect(records.map((reach) => quotaReachPlanLabel(reach.plan))).toEqual(["Max 5x", null, "Claude Max 20x"]);
+  expect(reachTierSummary(records)).toBe("Claude Max 20x 1 · Max 5x 1 · Unknown 1");
+  expect(reachTierSummary(windowReachRecords({ reachedAt: [1, 2] }))).toBeNull();
 });
 
 test("quotaCards shows the tier reported on each window snapshot", () => {

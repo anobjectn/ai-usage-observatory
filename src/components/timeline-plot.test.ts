@@ -31,3 +31,48 @@ test("Projects numbers distant events left to right in one lane and pairs times 
   expect(first).toContain("5h quota reached");
   expect(html).toContain(first);
 });
+
+test("markerTime adds per-instant tiers only when reaches in one entry have differing tiers", () => {
+  const firstAt = Date.parse("2026-07-02T09:00:00Z");
+  const secondAt = Date.parse("2026-07-02T18:00:00Z");
+  const sameTier = dailyQuotaMarkers({
+    available: true,
+    trackingSince: firstAt,
+    windows: [{
+      provider: "codex",
+      window: "fiveHour",
+      reachedCount: 2,
+      lastReachedAt: secondAt,
+      reachedAt: [secondAt, firstAt],
+      reaches: [
+        { reachedAt: secondAt, plan: { id: "plus", label: "plus", source: "provider", effectiveFrom: null } },
+        { reachedAt: firstAt, plan: { id: "plus", label: "plus", source: "provider", effectiveFrom: null } },
+      ],
+    }],
+    codexBankedResets: { usedCount: 0, used: [] },
+  }, ["2026-07-02"], null, "UTC");
+  expect(sameTier[0]?.label).toBe("Codex 5h quota reached ×2 (Plus)");
+  expect(markerTime(sameTier[0]!, "UTC")).not.toContain("(Plus)");
+
+  const mixedTier = dailyQuotaMarkers({
+    available: true,
+    trackingSince: firstAt,
+    windows: [{
+      provider: "anthropic",
+      window: "fiveHour",
+      reachedCount: 2,
+      lastReachedAt: secondAt,
+      reachedAt: [secondAt, firstAt],
+      reaches: [
+        { reachedAt: secondAt, plan: { id: "max_20x", label: "Claude Max 20x", source: "configured", effectiveFrom: secondAt } },
+        { reachedAt: firstAt, plan: { id: "max_5x", label: "max_5x", source: "provider", effectiveFrom: null } },
+      ],
+    }],
+    codexBankedResets: { usedCount: 0, used: [] },
+  }, ["2026-07-02"], null, "UTC");
+  expect(mixedTier[0]?.label).toBe("Claude 5h quota reached ×2 (Max 5x, Claude Max 20x)");
+  const stamped = markerTime(mixedTier[0]!, "UTC");
+  expect(stamped).toContain("(Max 5x)");
+  expect(stamped).toContain("(Claude Max 20x)");
+  expect(stamped.indexOf("(Max 5x)")).toBeLessThan(stamped.indexOf("(Claude Max 20x)"));
+});

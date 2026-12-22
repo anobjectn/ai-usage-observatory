@@ -141,3 +141,104 @@ test("Antigravity reaches draw as their own markers, after Claude and Codex at a
   // Banked resets stay Codex's: the Antigravity filter carries none.
   expect(hourlyQuotaMarkers(withAntigravity, "2026-07-18", "antigravity", timeZone).map((marker) => marker.x)).toEqual(["14"]);
 });
+
+test("quota markers include the then-active subscription tier name when recorded", () => {
+  const laterQuotaAt = quotaAt + 45 * 60_000;
+  const tiered: QuotaHistory = {
+    available: true,
+    trackingSince: quotaAt,
+    windows: [
+      {
+        provider: "codex",
+        window: "fiveHour",
+        reachedCount: 1,
+        lastReachedAt: quotaAt,
+        reachedAt: [quotaAt],
+        reaches: [{ reachedAt: quotaAt, plan: { id: "plus", label: "plus", source: "provider", effectiveFrom: null } }],
+      },
+      {
+        provider: "codex",
+        window: "weekly",
+        reachedCount: 1,
+        lastReachedAt: weeklyAt,
+        reachedAt: [weeklyAt],
+        reaches: [{ reachedAt: weeklyAt, plan: { id: "prolite", label: "prolite", source: "provider", effectiveFrom: null } }],
+      },
+      {
+        provider: "anthropic",
+        window: "fiveHour",
+        reachedCount: 2,
+        lastReachedAt: laterQuotaAt,
+        reachedAt: [laterQuotaAt, quotaAt],
+        reaches: [
+          { reachedAt: laterQuotaAt, plan: { id: "max_20x", label: "Claude Max 20x", source: "configured", effectiveFrom: laterQuotaAt } },
+          { reachedAt: quotaAt, plan: { id: "max_5x", label: "max_5x", source: "provider", effectiveFrom: null } },
+        ],
+      },
+      {
+        provider: "antigravity",
+        window: "weekly",
+        reachedCount: 1,
+        lastReachedAt: weeklyAt,
+        reachedAt: [weeklyAt],
+        reaches: [{ reachedAt: weeklyAt, plan: { id: "pro", label: "Google AI Pro", source: "provider", effectiveFrom: null } }],
+      },
+    ],
+    codexBankedResets: { usedCount: 1, used: [{ id: "reset-1", title: "Reset", usedAt: resetAt }] },
+  };
+
+  expect(shown(dailyQuotaMarkers(tiered, ["2026-07-18"], null, timeZone))).toEqual([
+    {
+      x: "2026-07-18",
+      kind: "quota",
+      provider: "anthropic",
+      label: "Claude 5h quota reached ×2 (Max 5x, Claude Max 20x)",
+      entries: [{
+        kind: "quota",
+        label: "5h quota reached",
+        count: 2,
+        timestamps: [quotaAt, laterQuotaAt],
+        planLabels: ["Max 5x", "Claude Max 20x"],
+      }],
+    },
+    {
+      x: "2026-07-18",
+      kind: "mixed",
+      provider: "codex",
+      label: "Codex 5h quota reached (Plus) · Codex weekly quota reached (Pro Lite) · Codex reset applied",
+      entries: [
+        { kind: "quota", label: "5h quota reached", count: 1, timestamps: [quotaAt], planLabels: ["Plus"] },
+        { kind: "weekly", label: "weekly quota reached", count: 1, timestamps: [weeklyAt], planLabels: ["Pro Lite"] },
+        { kind: "reset", label: "reset applied", count: 1, timestamps: [resetAt] },
+      ],
+    },
+    {
+      x: "2026-07-18",
+      kind: "weekly",
+      provider: "antigravity",
+      label: "Antigravity weekly quota reached (Google AI Pro)",
+      entries: [{ kind: "weekly", label: "weekly quota reached", count: 1, timestamps: [weeklyAt], planLabels: ["Google AI Pro"] }],
+    },
+  ]);
+
+  const partialTier: QuotaHistory = {
+    ...history,
+    windows: [
+      {
+        provider: "anthropic",
+        window: "fiveHour",
+        reachedCount: 2,
+        lastReachedAt: laterQuotaAt,
+        reachedAt: [laterQuotaAt, quotaAt],
+        reaches: [
+          { reachedAt: laterQuotaAt, plan: { id: null, label: null, source: "unknown", effectiveFrom: null } },
+          { reachedAt: quotaAt, plan: { id: "max_5x", label: "max_5x", source: "provider", effectiveFrom: null } },
+        ],
+      },
+    ],
+    codexBankedResets: { usedCount: 0, used: [] },
+  };
+  const [partialMarker] = dailyQuotaMarkers(partialTier, ["2026-07-18"], "anthropic", timeZone);
+  expect(partialMarker?.label).toBe("Claude 5h quota reached ×2");
+  expect(partialMarker?.entries[0]?.planLabels).toEqual(["Max 5x", null]);
+});

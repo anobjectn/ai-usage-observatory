@@ -1,4 +1,5 @@
 import type { QuotaHistory } from "./types";
+import { quotaReachPlanLabel, windowReachRecords } from "./quota-reaches";
 import { dateKeyInTimeZone, hourInTimeZone, systemTimeZone } from "./reporting-time";
 
 export type QuotaMarker = {
@@ -19,6 +20,8 @@ export type QuotaMarkerEntry = {
   count: number;
   /** Ascending; one instant per reach or applied reset. */
   timestamps: number[];
+  /** Then-active subscription tier name per timestamp (parallel to `timestamps`), omitted when unknown. */
+  planLabels?: Array<string | null>;
 };
 
 type MarkerKind = "quota" | "weekly" | "reset";
@@ -37,6 +40,7 @@ type MarkerEvent = {
   timestamp: number;
   kind: MarkerKind;
   provider: MarkerProvider;
+  planLabel: string | null;
 };
 
 const kindLabels: Record<MarkerKind, string> = {
@@ -49,18 +53,28 @@ function events(history?: QuotaHistory): MarkerEvent[] {
   if (!history?.available) return [];
   // Reaches cover Claude, Codex and Antigravity's primary windows; banked resets are Codex's alone.
   const quotaEvents = history.windows.flatMap((window) =>
-    window.reachedAt.map((timestamp) => ({
-      timestamp,
+    windowReachRecords(window).map((reach) => ({
+      timestamp: reach.reachedAt,
       kind: window.window === "weekly" ? ("weekly" as const) : ("quota" as const),
       provider: window.provider,
+      planLabel: quotaReachPlanLabel(reach.plan),
     })),
   );
   const resetEvents = history.codexBankedResets.used.map((reset) => ({
     timestamp: reset.usedAt,
     kind: "reset" as const,
     provider: "codex" as const,
+    planLabel: null,
   }));
   return [...quotaEvents, ...resetEvents];
+}
+
+function entryPlanSuffix(entry: QuotaMarkerEntry): string {
+  if (!entry.planLabels) return "";
+  const known = entry.planLabels.filter((plan): plan is string => plan !== null);
+  if (known.length !== entry.timestamps.length) return "";
+  const distinct = [...new Set(known)];
+  return distinct.length ? ` (${distinct.join(", ")})` : "";
 }
 
 function groupMarkers(
@@ -68,14 +82,17 @@ function groupMarkers(
   bucketFor: (timestamp: number) => string | null,
   providerFilter: ProviderFilter,
 ): QuotaMarker[] {
-  const buckets = new Map<string, Map<MarkerKind, number[]>>();
+  const buckets = new Map<string, Map<MarkerKind, Array<{ timestamp: number; planLabel: string | null }>>>();
   for (const event of events(history)) {
     if (providerFilter !== null && event.provider !== providerFilter) continue;
     const x = bucketFor(event.timestamp);
     if (x === null) continue;
     const key = `${x}:${event.provider}`;
-    const bucket = buckets.get(key) ?? new Map<MarkerKind, number[]>();
-    bucket.set(event.kind, [...(bucket.get(event.kind) ?? []), event.timestamp]);
+    const bucket = buckets.get(key) ?? new Map<MarkerKind, Array<{ timestamp: number; planLabel: string | null }>>();
+    bucket.set(event.kind, [
+      ...(bucket.get(event.kind) ?? []),
+      { timestamp: event.timestamp, planLabel: event.planLabel },
+    ]);
     buckets.set(key, bucket);
   }
   return [...buckets.entries()].map(([bucketKey, kinds]): QuotaMarker => {
@@ -86,8 +103,17 @@ function groupMarkers(
     const entries = (["quota", "weekly", "reset"] as const)
       .filter((candidate) => kinds.get(candidate)?.length)
       .map((candidate) => {
-        const timestamps = [...kinds.get(candidate)!].sort((left, right) => left - right);
-        return { kind: candidate, label: kindLabels[candidate], count: timestamps.length, timestamps };
+        const ordered = [...kinds.get(candidate)!].sort((left, right) => left.timestamp - right.timestamp);
+        const timestamps = ordered.map((item) => item.timestamp);
+        const planLabels = ordered.map((item) => item.planLabel);
+        const hasKnownPlan = planLabels.some((plan) => plan !== null);
+        return {
+          kind: candidate,
+          label: kindLabels[candidate],
+          count: timestamps.length,
+          timestamps,
+          ...(hasKnownPlan ? { planLabels } : {}),
+        };
       });
     const kind = entries.length > 1 ? "mixed" : entries[0]?.kind ?? "quota";
     return {
@@ -96,7 +122,7 @@ function groupMarkers(
       kind,
       provider,
       label: entries
-        .map((entry) => `${name} ${entry.label}${entry.count > 1 ? ` ×${entry.count}` : ""}`)
+        .map((entry) => `${name} ${entry.label}${entry.count > 1 ? ` ×${entry.count}` : ""}${entryPlanSuffix(entry)}`)
         .join(" · "),
       entries,
     };

@@ -105,7 +105,14 @@ export function antigravityQuotaHistory(now = Date.now()): NonNullable<Dashboard
     available: true,
     trackingSince: noon(days[0]!) - 86_400_000,
     windows: [
-      { provider: "antigravity", window: "fiveHour", reachedCount: 1, lastReachedAt: reachedAt, reachedAt: [reachedAt] },
+      {
+        provider: "antigravity",
+        window: "fiveHour",
+        reachedCount: 1,
+        lastReachedAt: reachedAt,
+        reachedAt: [reachedAt],
+        reaches: [{ reachedAt, plan: { id: "pro", label: "Google AI Pro", source: "provider", effectiveFrom: null } }],
+      },
       { provider: "antigravity", window: "weekly", reachedCount: 0, lastReachedAt: null, reachedAt: [] },
     ],
     series: days.flatMap((day, index) => [

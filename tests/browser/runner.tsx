@@ -755,6 +755,8 @@ await test("date changes keep global agents and the chosen headroom through miss
     const day = document.querySelector<HTMLSelectElement>('select[aria-label="Activity day"]')!;
     assert(day.value === data.daily[2].period && active("Codex"), "Quota number changed the day or headroom filter");
     assert(document.querySelector(".activity-events button")?.getAttribute("aria-pressed") === "true", "Quota number did not highlight its event card");
+    assert(document.querySelector(".activity-events button")?.textContent?.includes("Antigravity 5h quota reached (Google AI Pro)") === true, "Quota event card did not include the then-active tier");
+    assert(document.querySelector(".activity-event-note")?.textContent?.includes("Antigravity 5h quota reached (Google AI Pro)") === true, "Selected quota event note did not include the then-active tier");
     clickMarker("path");
     await waitFor(() => !document.querySelector(".activity-pin"), "Quota guide did not toggle the same day off");
     assert(!document.querySelector('.activity-events [aria-pressed="true"]'), "Unpinning left a card highlighted");

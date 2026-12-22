@@ -140,14 +140,27 @@ export function TimelinePlot({
 }
 
 export function markerTime(marker: QuotaMarker, timeZone: string) {
-  return marker.entries.flatMap((entry) => entry.timestamps.map((time) => ({ time, label: entry.label })))
+  return marker.entries
+    .flatMap((entry) => {
+      const plans = entry.planLabels;
+      // When every instant in an entry shares one known tier, marker.label already names it;
+      // when tiers differ or only some instants know their tier, pair each instant with its own.
+      const perInstantPlan = Boolean(plans && new Set(plans).size > 1);
+      return entry.timestamps.map((time, index) => ({
+        time,
+        label: entry.label,
+        plan: perInstantPlan ? plans?.[index] ?? null : null,
+      }));
+    })
     .sort((a, b) => a.time - b.time)
-    .map(({ time, label }) => {
+    .map(({ time, label, plan }) => {
       const stamp = new Date(time).toLocaleString(undefined, {
         month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone, timeZoneName: "short",
       });
-      return marker.kind === "mixed" ? `${label} · ${stamp}` : stamp;
-    }).join(" · ");
+      const withPlan = plan ? `${stamp} (${plan})` : stamp;
+      return marker.kind === "mixed" ? `${label} · ${withPlan}` : withPlan;
+    })
+    .join(" · ");
 }
 
 export function QuotaEvents({ markers, timeZone, activeMarker, onSelect }: {

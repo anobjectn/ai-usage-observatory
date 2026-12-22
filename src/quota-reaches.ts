@@ -1,5 +1,5 @@
 import { dateKeyInTimeZone, hourInTimeZone, systemTimeZone } from "./reporting-time";
-import type { QuotaReach } from "./types";
+import type { QuotaPlan, QuotaReach } from "./types";
 
 export type ReachWeekBucket = {
   /** Calendar key (YYYY-MM-DD) of the Monday opening the week, in the reporting timezone. */
@@ -30,6 +30,65 @@ export function quotaPlanLabel(label: string | null): string {
     .filter(Boolean)
     .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
     .join(" ");
+}
+
+/** Formats a reach's recorded subscription tier name when known, or null when missing/unknown. */
+export function quotaReachPlanLabel(plan: QuotaPlan | null | undefined): string | null {
+  if (!plan || plan.source === "unknown") return null;
+  const raw = plan.label?.trim() || plan.id?.trim() || "";
+  return raw ? quotaPlanLabel(raw) : null;
+}
+
+/** Pairs each reach instant with its recorded plan when available, preserving `reachedAt` order
+ * and degrading cleanly to `unknown` when historical payloads omit `reaches`. */
+export function windowReachRecords(window: {
+  reachedAt: number[];
+  reaches?: QuotaReach[];
+}): QuotaReach[] {
+  if (!window.reaches?.length) {
+    return window.reachedAt.map((reachedAt) => ({
+      reachedAt,
+      plan: { id: null, label: null, source: "unknown" as const, effectiveFrom: null },
+    }));
+  }
+  if (!window.reachedAt.length) return window.reaches;
+  const byTime = new Map<number, QuotaReach[]>();
+  for (const reach of window.reaches) {
+    const existing = byTime.get(reach.reachedAt);
+    if (existing) existing.push(reach);
+    else byTime.set(reach.reachedAt, [reach]);
+  }
+  return window.reachedAt.map((reachedAt) =>
+    byTime.get(reachedAt)?.shift() ?? {
+      reachedAt,
+      plan: { id: null, label: null, source: "unknown" as const, effectiveFrom: null },
+    },
+  );
+}
+
+/** Compact summary of reaches by then-active tier (e.g. "Max 5x 3 · Plus 1"),
+ * or null when no reach carries a recorded tier. */
+export function reachTierSummary(reaches: QuotaReach[]): string | null {
+  const counts = new Map<string, number>();
+  let known = 0;
+  for (const reach of reaches) {
+    const label = quotaReachPlanLabel(reach.plan);
+    if (label) {
+      known += 1;
+      counts.set(label, (counts.get(label) ?? 0) + 1);
+    } else {
+      counts.set("Unknown", (counts.get("Unknown") ?? 0) + 1);
+    }
+  }
+  if (known === 0) return null;
+  return [...counts.entries()]
+    .sort((left, right) => {
+      if (left[0] === "Unknown" && right[0] !== "Unknown") return 1;
+      if (right[0] === "Unknown" && left[0] !== "Unknown") return -1;
+      return right[1] - left[1] || left[0].localeCompare(right[0]);
+    })
+    .map(([label, count]) => `${label} ${count}`)
+    .join(" · ");
 }
 
 /** Counts reaches under the recorded plan in effect when each quota cycle first hit its wall.
