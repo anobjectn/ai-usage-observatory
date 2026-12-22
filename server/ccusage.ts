@@ -7,10 +7,11 @@ import { runCommand } from "./subprocess";
 const binary = join(process.cwd(), "node_modules", ".bin", "ccusage");
 
 /** ccusage finds Antigravity's IDE and CLI directories by itself, but not T3 Code's driver
- * directory. `ANTIGRAVITY_DATA_DIR` replaces its search, so it carries every root. */
+ * directory. `ANTIGRAVITY_DATA_DIR` replaces its search, so it carries every root.
+ * ccusage sends a daily usage ping unless told not to; the Observatory promises no telemetry. */
 export function ccusageEnvironment(base: Record<string, string | undefined> = process.env) {
   const antigravity = antigravityCcusageDataDir();
-  return antigravity === undefined ? { ...base } : { ...base, ANTIGRAVITY_DATA_DIR: antigravity };
+  return { ...base, CCUSAGE_TELEMETRY_DISABLED: "1", ...(antigravity === undefined ? {} : { ANTIGRAVITY_DATA_DIR: antigravity }) };
 }
 
 async function invoke(args: string[]) {
@@ -18,7 +19,7 @@ async function invoke(args: string[]) {
 }
 
 export async function ccusageVersion() {
-  const output = await runCommand([binary, "--version"]);
+  const output = await runCommand([binary, "--version"], { env: ccusageEnvironment() });
   return output.trim().replace(/^ccusage\s+/, "");
 }
 

@@ -597,9 +597,13 @@ describe("roots shared with ccusage", () => {
   test("an override reaches ccusage as given, so a missing directory never falls back to real data", () => {
     useRoots(join(directory, "a"), join(directory, "missing"));
     expect(antigravityCcusageDataDir()).toBe(`${join(directory, "a")},${join(directory, "missing")}`);
-    expect(ccusageEnvironment({ PATH: "/bin" })).toEqual({ PATH: "/bin", ANTIGRAVITY_DATA_DIR: `${join(directory, "a")},${join(directory, "missing")}` });
+    expect(ccusageEnvironment({ PATH: "/bin" })).toMatchObject({ PATH: "/bin", ANTIGRAVITY_DATA_DIR: `${join(directory, "a")},${join(directory, "missing")}` });
     useRoots();
     expect(antigravityCcusageDataDir()).toContain("no-antigravity-data");
+  });
+
+  test("ccusage runs with its telemetry off, whatever the shell says", () => {
+    expect(ccusageEnvironment({ CCUSAGE_TELEMETRY_DISABLED: "0" }).CCUSAGE_TELEMETRY_DISABLED).toBe("1");
   });
 
   test("conversation databases and their logs feed the ccusage fingerprint", async () => {
