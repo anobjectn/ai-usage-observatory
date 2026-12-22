@@ -252,7 +252,6 @@ describe("Codex attribution contract", () => {
     expect(accumulator.observedUsageTokens).toBe(1650);
   });
 
-  const parentUsage = { inputTokens: 1000, cachedInputTokens: 400, cacheCreationTokens: 0, outputTokens: 60, reasoningOutputTokens: 25, totalTokens: 1060 };
   const forkLines = (ownTimestamp: string) => [
     JSON.stringify({ type: "session_meta", payload: { id: "child", forked_from_id: "parent" } }),
     JSON.stringify({ type: "session_meta", payload: { id: "parent" } }),
@@ -265,13 +264,13 @@ describe("Codex attribution contract", () => {
   ];
   const runFork = (plan: CodexReplayPlan, ownTimestamp = "2026-07-01T15:02:00.000Z") => {
     const accumulator = createAccumulator();
-    const state = { ...emptyState(), codexReplayPlan: plan, codexReplay: { phase: "matching" as const, index: 0 } };
+    const state = { ...emptyState(), codexReplayPlan: plan, codexReplay: { index: 0, skip: plan.skip, copied: plan.copied } };
     for (const line of forkLines(ownTimestamp)) consumeEffortLine(line, "codex", accumulator, state);
     return { accumulator, state };
   };
 
   test("a fork subtracts the usage its parent recorded and keeps its own", () => {
-    const { accumulator, state } = runFork({ prefix: [parentUsage, parentUsage], burstStart: null });
+    const { accumulator, state } = runFork({ skip: 2, copied: null, open: false });
     expect(accumulator.observations).toBe(1);
     expect(accumulator.observedUsageTokens).toBe(1060);
     expect(rowFor(accumulator, "low")[0].totalTokens).toBe(1060);
@@ -282,20 +281,66 @@ describe("Codex attribution contract", () => {
   });
 
   test("a parent prefix shorter than the copied history stops masking at its end", () => {
-    const { accumulator } = runFork({ prefix: [parentUsage], burstStart: null });
+    const { accumulator } = runFork({ skip: 1, copied: null, open: false });
     expect(accumulator.observedUsageTokens).toBe(2120);
   });
 
-  test("a fork without its parent log skips the rewritten burst, then counts after the pause", () => {
-    const { accumulator, state } = runFork({ prefix: [], burstStart: Date.parse("2026-07-01T15:01:00.000Z") });
+  test("usage that ownership markers prove copied is skipped without a parent log", () => {
+    const { accumulator, state } = runFork({ skip: 0, copied: { start: 0, end: 2 }, open: false });
     expect(accumulator.observedUsageTokens).toBe(1060);
     expect(rowFor(accumulator, "low")[0].totalTokens).toBe(1060);
     expect(state.codexReplay).toBeNull();
   });
 
-  test("a fork whose first records pause between them copied nothing", () => {
-    const { accumulator } = runFork({ prefix: [], burstStart: null });
+  test("a copied range skips only the usage inside it", () => {
+    const { accumulator } = runFork({ skip: 0, copied: { start: 1, end: 2 }, open: false });
+    expect(accumulator.observedUsageTokens).toBe(2120);
+    expect(rowFor(accumulator, "high")).toEqual([]);
+    expect(rowFor(accumulator, "")[0].totalTokens).toBe(1060);
+  });
+
+  test("a fork that copied nothing counts every record, however close together they were written", () => {
+    const { accumulator, state } = runFork({ skip: 0, copied: null, open: false }, "2026-07-01T15:01:00.020Z");
     expect(accumulator.observedUsageTokens).toBe(3180);
+    expect(state.codexReplay).toBeNull();
+  });
+
+  test("an empty plan never arms the replay", () => {
+    const state = emptyState();
+    startCodexReplay(state, { skip: 0, copied: null, open: false });
+    expect(state.codexReplay).toBeNull();
+    startCodexReplay(state, { skip: 0, copied: { start: 2, end: 3 }, open: false });
+    expect(state.codexReplay).toEqual({ index: 0, skip: 0, copied: { start: 2, end: 3 } });
+    // An open plan stays armed even with nothing to skip yet, so a grown rollout is planned again.
+    const open = emptyState();
+    startCodexReplay(open, { skip: 0, copied: null, open: true });
+    expect(open.codexReplay).toEqual({ index: 0, skip: 0, copied: null });
+  });
+
+  test("quota readings follow the usage around a copied range, not the plan's span", () => {
+    const quota = (percent: number, last: Record<string, number> | null, second: number) => JSON.stringify({
+      timestamp: `2026-07-01T15:01:${String(second).padStart(2, "0")}.000Z`,
+      type: "event_msg",
+      payload: {
+        type: "token_count",
+        info: last === null ? null : { last_token_usage: last },
+        rate_limits: { primary: { used_percent: percent, window_minutes: 300, resets_at: 1_787_940_980 } },
+      },
+    });
+    const used = { input_tokens: 1000, cached_input_tokens: 0, output_tokens: 10, reasoning_output_tokens: 0, total_tokens: 1010 };
+    const accumulator = createAccumulator();
+    const state = emptyState();
+    startCodexReplay(state, { skip: 0, copied: { start: 1, end: 2 }, open: false });
+    for (const line of [
+      quota(11, used, 1), // ordinal 0: counted, so its reading counts
+      quota(12, null, 2), // follows counted usage
+      quota(13, used, 3), // ordinal 1: copied
+      quota(14, null, 4), // follows copied usage
+      quota(15, used, 5), // ordinal 2: counted
+    ]) consumeEffortLine(line, "codex", accumulator, state);
+    expect(accumulator.quotaObservations.map((row) => row.usedPercent)).toEqual([11, 12, 15]);
+    expect(accumulator.observedUsageTokens).toBe(2020);
+    expect(state.codexReplay).toBeNull();
   });
 
   test("embedded history in a rollout that is not a fork is counted, as ccusage counts it, but never attributed", () => {
@@ -459,7 +504,7 @@ describe("Codex compaction usage", () => {
   test("a fork skips compactions its parent made before the fork, and counts its own", () => {
     const accumulator = createAccumulator();
     const state = emptyState();
-    startCodexReplay(state, { prefix: [], burstStart: null, compactions: new Set(["resp_parent"]) });
+    startCodexReplay(state, { skip: 0, copied: null, open: false, compactions: new Set(["resp_parent"]) });
     for (const line of [
       codexTurnContext({ effort: "high" }),
       codexUsageRecord({ responseId: "resp_parent" }),

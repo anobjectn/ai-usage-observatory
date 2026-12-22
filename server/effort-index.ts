@@ -7,9 +7,11 @@ import {
   finishOversizedLine,
   recordOversizedLine,
   startCodexReplay,
+  codexReplayAgrees,
   createAccumulator,
   emptyState,
   type Agent,
+  type CodexReplayPlan,
   type EffortAccumulator,
   type EffortParserState,
 } from "./effort-parse";
@@ -69,7 +71,7 @@ async function hashBoundary(sourceFile: string, offset: number) {
 
 type Work =
   | { kind: "skip" }
-  | { kind: "rebuild"; reason: string }
+  | { kind: "rebuild"; reason: string; plan?: CodexReplayPlan | null }
   | { kind: "append" };
 
 function classify(source: SessionSource, state: EffortSessionState | undefined): Work {
@@ -165,11 +167,24 @@ export async function indexOneSession(source: SessionSource, entry: Work, option
     codexReplaying: prior?.codexReplaying ?? false,
     ...decodeCodexUsageState(prior?.codexUsageState ?? null),
   };
-  // A rebuild starts every Codex rollout as a possible fork; only a fork gets a plan. A resumed
-  // fork needs its parent prefix again only while it is still matching against it; the parent's
-  // copied compactions persist with the usage state.
-  if (agent === "codex" && entry.kind === "rebuild") startCodexReplay(state, await planCodexReplay(source.sourceFile));
-  else if (agent === "codex" && state.codexReplay?.phase === "matching") state.codexReplayPlan = await planCodexReplay(source.sourceFile);
+  // A rebuild, or an append that has committed no bytes yet, starts every Codex rollout as a
+  // possible fork; only a fork gets a plan. A resumed fork needs its plan again only while its
+  // replay is armed; the parent's copied compactions persist with the usage state.
+  const fromStart = entry.kind === "rebuild" || (prior?.lastOffset ?? 0) === 0;
+  if (agent === "codex" && fromStart) {
+    const plan = entry.kind === "rebuild" && entry.plan !== undefined ? entry.plan : await planCodexReplay(source.sourceFile);
+    startCodexReplay(state, plan);
+  }
+  else if (agent === "codex" && state.codexReplay !== null) {
+    const plan = await planCodexReplay(source.sourceFile);
+    if (generation !== effortGeneration()) return { done: true, offset: 0 };
+    // A grown rollout can settle its copied history differently from the plan its counted usage
+    // followed. Counted usage cannot be taken back, so the session is parsed again from the start.
+    if (!plan || !codexReplayAgrees(state.codexReplay, plan)) {
+      return indexOneSession(source, { kind: "rebuild", reason: "fork-replan", plan }, options);
+    }
+    state.codexReplayPlan = plan;
+  }
 
   let cursor = entry.kind === "append" ? prior?.lastOffset ?? 0 : 0;
   let carry: Uint8Array<ArrayBufferLike> = new Uint8Array(0);

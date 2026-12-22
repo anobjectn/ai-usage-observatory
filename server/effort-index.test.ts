@@ -16,6 +16,7 @@ import * as store from "./effort-store";
 import * as index from "./effort-index";
 import { MAX_LINE_BYTES, PARSER_VERSION } from "./effort-parse";
 import * as fixtures from "./effort-fixtures";
+import { longestParentSuffixPrefix, resolveCodexReplay, rolloutIdentity } from "./codex-replay";
 import type { SessionSource as Source } from "./path-indexer";
 
 const { SENSITIVE_SENTINEL } = fixtures;
@@ -201,6 +202,433 @@ describe("incremental indexing", () => {
     const state = store.getEffortState(child.sessionId)!;
     expect(state.observedUsageTokens).toBe(3100);
     expect(derived(child.sessionId)).toEqual([expect.objectContaining({ effort: "low", total_tokens: 3100 })]);
+  });
+
+  describe("fork ownership, as ccusage 20.1 decides it", () => {
+    const usage = (input: number) => ({ input_tokens: input, cached_input_tokens: 0, output_tokens: 100, reasoning_output_tokens: 0, total_tokens: input + 100 });
+    const at = (second: number, ms = 0) => `2026-07-01T15:00:${String(second).padStart(2, "0")}.${String(ms).padStart(3, "0")}Z`;
+    const meta = (payload: Record<string, unknown>, timestamp: string) => JSON.stringify({ timestamp, type: "session_meta", payload });
+    const settings = (thread: string | null, timestamp: string) => JSON.stringify({
+      timestamp, type: "event_msg", payload: { type: "thread_settings_applied", ...(thread === null ? {} : { thread_id: thread }), thread_settings: { service_tier: "default" } },
+    });
+    const count = (input: number, second: number, ms = 0) => fixtures.codexTokenCount({ last: usage(input), timestamp: at(second, ms) });
+    const tokens = async (source: Source) => {
+      await index.indexOneSession(source, { kind: "rebuild", reason: "new" }, { budgetMs: 60_000 });
+      return store.getEffortState(source.sessionId)!.observedUsageTokens;
+    };
+    const parentOf = (id: string, inputs: number[]) => writeSource("codex", fixtures.transcript([
+      meta({ id }, at(0)),
+      fixtures.codexTurnContext({ effort: "high" }),
+      ...inputs.map((input, turn) => count(input, turn + 1)),
+    ]), { sessionId: id });
+
+    test("a fork that copied nothing counts records written within milliseconds of each other", async () => {
+      // The August case: 20.0 skipped a back-to-back opening as a rewritten burst; 20.1 never consults timing.
+      await tokens(await parentOf("parent-timing", [1000, 2000]));
+      const child = await writeSource("codex", fixtures.transcript([
+        meta({ id: "child-timing", forked_from_id: "parent-timing" }, at(30)),
+        fixtures.codexTurnContext({ effort: "low" }),
+        count(5000, 30, 1),
+        count(6000, 30, 1),
+        count(7000, 31),
+      ]), { sessionId: "child-timing" });
+      expect(await tokens(child)).toBe(18_300);
+    });
+
+    test("history copied after the parent compacted matches as a suffix of the parent", async () => {
+      await tokens(await parentOf("parent-suffix", [1000, 2000, 3000]));
+      const child = await writeSource("codex", fixtures.transcript([
+        meta({ id: "child-suffix", forked_from_id: "parent-suffix" }, at(30)),
+        fixtures.codexTurnContext({ effort: "low" }),
+        // Seconds apart, so only the suffix match, not the retired timing rule, can skip them.
+        count(2000, 30),
+        count(3000, 35),
+        count(4000, 40),
+      ]), { sessionId: "child-suffix" });
+      expect(await tokens(child)).toBe(4100);
+    });
+
+    test("ownership markers prove copied usage when the parent log is missing", async () => {
+      const child = await writeSource("codex", fixtures.transcript([
+        meta({ id: "child-marked", forked_from_id: "parent-missing" }, at(30)),
+        count(1000, 1),
+        settings("parent-missing", at(2)),
+        count(2000, 3),
+        count(3000, 4),
+        settings("child-marked", at(31)),
+        fixtures.codexTurnContext({ effort: "low" }),
+        count(4000, 32),
+      ]), { sessionId: "child-marked" });
+      // Usage before the first foreign marker is not proven copied, so it still counts.
+      expect(await tokens(child)).toBe(1100 + 4100);
+      expect(derived(child.sessionId)).toEqual([
+        expect.objectContaining({ effort: "", total_tokens: 1100 }),
+        expect.objectContaining({ effort: "low", total_tokens: 4100 }),
+      ]);
+    });
+
+    test("a settings line without a thread ID proves nothing", async () => {
+      const child = await writeSource("codex", fixtures.transcript([
+        meta({ id: "child-unmarked", forked_from_id: "parent-unmarked" }, at(30)),
+        settings(null, at(1)),
+        count(1000, 2),
+        settings("child-unmarked", at(31)),
+        count(2000, 32),
+      ]), { sessionId: "child-unmarked" });
+      expect(await tokens(child)).toBe(3200);
+    });
+
+    test("a rollout rebuilt from a history base is not a fork", async () => {
+      await tokens(await parentOf("parent-base", [1000]));
+      const child = await writeSource("codex", fixtures.transcript([
+        meta({ id: "child-base", forked_from_id: "parent-base", history_base: { rollout_path: "elsewhere" } }, at(30)),
+        count(1000, 30),
+        count(2000, 31),
+      ]), { sessionId: "child-base" });
+      expect(await tokens(child)).toBe(3200);
+    });
+
+    test("a history base that is not an object leaves the rollout a fork, as ccusage reads it", async () => {
+      await tokens(await parentOf("parent-lossy", [1000]));
+      const child = await writeSource("codex", fixtures.transcript([
+        meta({ id: "child-lossy", forked_from_id: "parent-lossy", history_base: "parent-lossy" }, at(30)),
+        count(1000, 30),
+        count(2000, 31),
+      ]), { sessionId: "child-lossy" });
+      expect(await tokens(child)).toBe(2100);
+    });
+
+    test("an own usage record ends the copied window, so later matching usage is the fork's own", async () => {
+      await tokens(await parentOf("parent-record", [1000, 2000]));
+      const child = await writeSource("codex", fixtures.transcript([
+        meta({ id: "child-record", forked_from_id: "parent-record" }, at(30)),
+        count(1000, 30),
+        fixtures.codexUsageRecord({ responseId: "resp_own", timestamp: at(31), threadId: "child-record" }),
+        count(2000, 32),
+      ]), { sessionId: "child-record" });
+      expect(await tokens(child)).toBe(2100);
+    });
+
+    test("a spawned subagent's usage record without a thread ends the copied window", async () => {
+      await tokens(await parentOf("parent-spawn", [1000, 2000]));
+      const child = await writeSource("codex", fixtures.transcript([
+        meta({ id: "child-spawn", source: { subagent: { thread_spawn: { parent_thread_id: "parent-spawn", depth: 1 } } } }, at(30)),
+        count(1000, 30),
+        fixtures.codexUsageRecord({ responseId: "resp_spawn", timestamp: at(31), threadId: null }),
+        count(2000, 32),
+      ]), { sessionId: "child-spawn" });
+      expect(await tokens(child)).toBe(2100);
+    });
+
+    test("a further rollout of the same thread is not a fork", async () => {
+      const thread = "019a0000-0000-7000-8000-00000000000b";
+      const rollout = "019a0000-0000-7000-8000-00000000000c";
+      await tokens(await parentOf("parent-same-thread", [1000]));
+      const child = await writeSource("codex", fixtures.transcript([
+        meta({ id: thread, forked_from_id: "parent-same-thread" }, at(30)),
+        count(1000, 30),
+      ]), { sessionId: `rollout-2026-07-01T15-00-30-${thread}_${rollout}` });
+      expect(await tokens(child)).toBe(1100);
+    });
+
+    /** Indexes `head`, appends `tail`, indexes the append, and returns that total with the total
+     * a clean rebuild of the final file gives. */
+    const grow = async (sessionId: string, head: string[], tail: string[]) => {
+      let child = await writeSource("codex", fixtures.transcript(head), { sessionId });
+      await tokens(child);
+      await appendFile(child.sourceFile, fixtures.transcript(tail));
+      child = await restat(child);
+      await index.indexOneSession(child, { kind: "append" }, { budgetMs: 60_000 });
+      const appended = { tokens: store.getEffortState(sessionId)!.observedUsageTokens, rows: derived(sessionId) };
+      await index.indexOneSession(child, { kind: "rebuild", reason: "parser-version" }, { budgetMs: 60_000 });
+      return { appended, rebuilt: { tokens: store.getEffortState(sessionId)!.observedUsageTokens, rows: derived(sessionId) } };
+    };
+
+    test("a fork that grows its copied prefix after being indexed skips the rest of it", async () => {
+      await tokens(await parentOf("parent-grow", [1000, 2000]));
+      const { appended, rebuilt } = await grow("child-grow",
+        [meta({ id: "child-grow", forked_from_id: "parent-grow" }, at(30)), count(1000, 30)],
+        [count(2000, 32), count(3000, 40)]);
+      expect(appended).toEqual(rebuilt);
+      expect(rebuilt.tokens).toBe(3100);
+    });
+
+    test("an own marker written after indexing takes back usage that a foreign marker proved copied", async () => {
+      const { appended, rebuilt } = await grow("child-live",
+        [meta({ id: "child-live", forked_from_id: "parent-gone" }, at(30)), count(1000, 1), settings("parent-gone", at(2)), count(2000, 3)],
+        [settings("child-live", at(31)), count(4000, 32)]);
+      expect(appended).toEqual(rebuilt);
+      expect(rebuilt.tokens).toBe(1100 + 4100);
+    });
+
+    test("a copied range indexed across resumed spans matches a single pass", async () => {
+      const body = fixtures.transcript([
+        meta({ id: "child-spans", forked_from_id: "parent-absent" }, at(30)),
+        count(1000, 1),
+        settings("parent-absent", at(2)),
+        ...[2000, 3000, 4000].map((input, step) => count(input, 3 + step)),
+        settings("child-spans", at(31)),
+        fixtures.codexTurnContext({ effort: "low" }),
+        count(5000, 32),
+      ]);
+      const whole = await writeSource("codex", body, { sessionId: "child-spans" });
+      const single = await tokens(whole);
+      let result = await index.indexOneSession(whole, { kind: "rebuild", reason: "new" }, { budgetMs: 0, chunkBytes: 1024 });
+      for (let pass = 0; !result.done && pass < 200; pass++) {
+        result = await index.indexOneSession(whole, { kind: "append" }, { budgetMs: 0, chunkBytes: 1024 });
+      }
+      expect(result.done).toBe(true);
+      expect(store.getEffortState(whole.sessionId)!.observedUsageTokens).toBe(single);
+      expect(single).toBe(1100 + 5100);
+    });
+
+    const snapshot = (percent: number, second: number, input: number | null = null) => JSON.stringify({
+      timestamp: at(second),
+      type: "event_msg",
+      payload: {
+        type: "token_count",
+        info: input === null ? null : { last_token_usage: usage(input) },
+        rate_limits: { primary: { used_percent: percent, window_minutes: 300, resets_at: 1_787_940_980 } },
+      },
+    });
+    const everything = (sessionId: string) => ({
+      tokens: store.getEffortState(sessionId)!.observedUsageTokens,
+      rows: derived(sessionId),
+      quota: db.query("SELECT observed_at, used_percent FROM session_quota_observations WHERE session_id = ? ORDER BY observed_at, used_percent").all(sessionId),
+      activity: db.query("SELECT occurred_at FROM session_activity_events WHERE session_id = ? ORDER BY occurred_at").all(sessionId),
+    });
+
+    test.each([
+      // With the parent log, the opening 1,000 also matches the parent's usage, so it is copied too.
+      ["with its parent log", "parent-split", [1000, 2000], 4100, [13, 14]],
+      // The opening 1,000 matches nothing, but the parent is longer, so the plan stays open.
+      ["with a parent log it does not repeat", "parent-split-other", [5000, 6000], 1100 + 4100, [10, 13, 14]],
+      ["without its parent log", "parent-split-gone", null, 1100 + 4100, [10, 13, 14]],
+    ])("a fork appended at any line ends as a rebuild of it does, %s", async (_label, parentId, parentUsage, total, readings) => {
+      if (parentUsage) await tokens(await parentOf(parentId as string, parentUsage as number[]));
+      const lines = [
+        meta({ id: "child-split", forked_from_id: parentId }, at(30)),
+        snapshot(10, 1),
+        count(1000, 1),
+        settings(parentId as string, at(2)),
+        snapshot(11, 2, 2000),
+        snapshot(12, 3),
+        settings("child-split", at(31)),
+        fixtures.codexTurnContext({ effort: "low" }),
+        snapshot(13, 32, 4000),
+        snapshot(14, 33),
+      ];
+      const expected = await (async () => {
+        const source = await writeSource("codex", fixtures.transcript(lines), { sessionId: "child-split" });
+        await tokens(source);
+        return everything(source.sessionId);
+      })();
+      // Cut at every line end, before anything was written, and inside the rollout header.
+      const text = fixtures.transcript(lines);
+      const cuts = [0, 40, ...lines.slice(0, -1).map((_, line) => fixtures.transcript(lines.slice(0, line + 1)).length)];
+      for (const split of cuts) {
+        db.query("DELETE FROM session_effort_state WHERE session_id = 'child-split'").run();
+        let source = await writeSource("codex", text.slice(0, split), { sessionId: "child-split" });
+        await tokens(source);
+        await appendFile(source.sourceFile, text.slice(split));
+        source = await restat(source);
+        await index.indexOneSession(source, { kind: "append" }, { budgetMs: 60_000 });
+        expect({ split, ...everything(source.sessionId) }).toEqual({ split, ...expected });
+      }
+      // Copied usage is skipped, and so are the readings that came with it.
+      expect(expected.tokens).toBe(total as number);
+      expect(expected.quota.map((row) => (row as { used_percent: number }).used_percent)).toEqual(readings as number[]);
+    });
+
+    test("an ownership marker whose type is spelled with a JSON escape still counts", async () => {
+      const escapedSettings = (thread: string, timestamp: string) =>
+        `{"timestamp":"${timestamp}","type":"event_msg","payload":{"type":"thread_settings_\\u0061pplied","thread_id":"${thread}"}}`;
+      const child = await writeSource("codex", fixtures.transcript([
+        meta({ id: "child-escaped", forked_from_id: "parent-escaped" }, at(30)),
+        escapedSettings("parent-escaped", at(1)),
+        count(2000, 2),
+        escapedSettings("child-escaped", at(31)),
+        count(4000, 32),
+      ]), { sessionId: "child-escaped" });
+      expect(await tokens(child)).toBe(4100);
+    });
+
+    test("an ownership marker whose type and thread key are both spelled with JSON escapes still counts", async () => {
+      const escapedKey = (thread: string, timestamp: string) =>
+        `{"timestamp":"${timestamp}","type":"event_msg","payload":{"type":"thread_settings_\\u0061pplied","thread_\\u0069d":"${thread}"}}`;
+      const child = await writeSource("codex", fixtures.transcript([
+        meta({ id: "child-escaped-key", forked_from_id: "parent-escaped-key" }, at(30)),
+        escapedKey("parent-escaped-key", at(1)),
+        count(2000, 2),
+        escapedKey("child-escaped-key", at(31)),
+        count(4000, 32),
+      ]), { sessionId: "child-escaped-key" });
+      expect(await tokens(child)).toBe(4100);
+    });
+
+    test("a usage line that also names a compaction response stays in the parent's usage", async () => {
+      const compactedCount = (input: number, second: number) => {
+        const row = JSON.parse(count(input, second));
+        row.payload.compaction_response_id = null;
+        return JSON.stringify(row);
+      };
+      await tokens(await writeSource("codex", fixtures.transcript([
+        meta({ id: "parent-compaction-field" }, at(0)),
+        count(1000, 1),
+        count(2000, 2),
+        compactedCount(3000, 3),
+      ]), { sessionId: "parent-compaction-field" }));
+      const child = await writeSource("codex", fixtures.transcript([
+        meta({ id: "child-compaction-field", forked_from_id: "parent-compaction-field" }, at(30)),
+        count(2000, 31),
+        count(4000, 42),
+      ]), { sessionId: "child-compaction-field" });
+      // [2000] is not a suffix of the parent's [1000, 2000, 3000].
+      expect(await tokens(child)).toBe(2100 + 4100);
+    });
+
+    test("a fork instant written as epoch seconds still bounds the parent's pre-fork usage", async () => {
+      await tokens(await writeSource("codex", fixtures.transcript([
+        meta({ id: "parent-epoch" }, at(0)),
+        count(1000, 1),
+        count(2000, 2),
+        count(3000, 35),
+      ]), { sessionId: "parent-epoch" }));
+      const child = await writeSource("codex", fixtures.transcript([
+        JSON.stringify({ timestamp: Date.parse(at(30)) / 1000, type: "session_meta", payload: { id: "child-epoch", forked_from_id: "parent-epoch" } }),
+        count(3000, 36),
+        count(4000, 42),
+      ]), { sessionId: "child-epoch" });
+      // The parent's 3,000 came after the fork, so it is not history the child copied.
+      expect(await tokens(child)).toBe(3100 + 4100);
+    });
+
+    test("a usage record whose payload type says token_count is read as a usage record", async () => {
+      const child = await writeSource("codex", fixtures.transcript([
+        meta({ id: "child-record-type", forked_from_id: "parent-record-type" }, at(30)),
+        JSON.stringify({ timestamp: at(4), type: "token_usage_record", payload: { thread_id: "parent-record-type", type: "token_count", info: { last_token_usage: { input_tokens: 1100, output_tokens: 100, total_tokens: 1200 } } } }),
+        count(2200, 5),
+        settings("child-record-type", at(31)),
+        count(4400, 38),
+      ]), { sessionId: "child-record-type" });
+      expect(await tokens(child)).toBe(4500);
+    });
+
+    test("a line with a non-string type does not stop a fork from indexing", async () => {
+      const child = await writeSource("codex", fixtures.transcript([
+        meta({ id: "child-odd-type", forked_from_id: "parent-odd-type" }, at(30)),
+        JSON.stringify({ timestamp: at(31), type: "response_item", payload: { type: { toString: "token_count" } } }),
+        count(6000, 32),
+      ]), { sessionId: "child-odd-type" });
+      expect(await tokens(child)).toBe(6100);
+    });
+
+    test("a parent snapshot that adds no usage does not end the parent's pre-fork stream", async () => {
+      const snapshotAt = (input: number, cumulative: number, outputs: number, second: number) => fixtures.codexTokenCount({
+        last: usage(input),
+        total: { input_tokens: cumulative, cached_input_tokens: 0, output_tokens: outputs, reasoning_output_tokens: 0, total_tokens: cumulative + outputs },
+        timestamp: at(second),
+      });
+      await tokens(await writeSource("codex", fixtures.transcript([
+        meta({ id: "parent-repeat" }, at(0)),
+        snapshotAt(1000, 1000, 100, 1),
+        snapshotAt(2000, 3000, 200, 2),
+        // Repeats the totals after the fork instant, then a pre-fork event follows out of order.
+        snapshotAt(2000, 3000, 200, 35),
+        snapshotAt(3000, 6000, 300, 3),
+      ]), { sessionId: "parent-repeat" }));
+      const child = await writeSource("codex", fixtures.transcript([
+        meta({ id: "child-repeat", forked_from_id: "parent-repeat" }, at(30)),
+        snapshotAt(2000, 2000, 100, 36),
+        snapshotAt(4000, 6000, 200, 42),
+      ]), { sessionId: "child-repeat" });
+      // The parent's stream is [1000, 2000, 3000], so [2000] is not a suffix of it.
+      expect(await tokens(child)).toBe(2100 + 4100);
+    });
+
+    test("a fork instant that is not a whole number of epoch seconds is no instant", async () => {
+      await tokens(await writeSource("codex", fixtures.transcript([
+        meta({ id: "parent-fraction" }, at(0)),
+        count(3000, 35),
+      ]), { sessionId: "parent-fraction" }));
+      const child = await writeSource("codex", fixtures.transcript([
+        JSON.stringify({ timestamp: Date.parse(at(30)) / 1000 + 0.5, type: "session_meta", payload: { id: "child-fraction", forked_from_id: "parent-fraction" } }),
+        count(3000, 36),
+        count(4000, 42),
+      ]), { sessionId: "child-fraction" });
+      // Without an instant the parent's whole stream counts as copied, as ccusage reads it.
+      expect(await tokens(child)).toBe(4100);
+    });
+
+    test.each([
+      ["a blank line", ""],
+      ["a turn context", fixtures.codexTurnContext({ effort: "low" })],
+    ])("a rollout whose first line is %s is not a fork, appended or rebuilt", async (_label, first) => {
+      const lines = [
+        first,
+        meta({ id: "child-late-meta", forked_from_id: "parent-late-meta" }, at(30)),
+        settings("parent-late-meta", at(31)),
+        count(2000, 32),
+        settings("child-late-meta", at(35)),
+        count(4000, 42),
+      ];
+      const rebuilt = await writeSource("codex", fixtures.transcript(lines), { sessionId: "child-late-meta" });
+      expect(await tokens(rebuilt)).toBe(2100 + 4100);
+      db.query("DELETE FROM session_effort_state WHERE session_id = 'child-late-meta'").run();
+      let source = await writeSource("codex", fixtures.transcript(lines.slice(0, 1)), { sessionId: "child-late-meta" });
+      await tokens(source);
+      await appendFile(source.sourceFile, fixtures.transcript(lines.slice(1)));
+      source = await restat(source);
+      await index.indexOneSession(source, { kind: "append" }, { budgetMs: 60_000 });
+      expect(store.getEffortState(source.sessionId)!.observedUsageTokens).toBe(2100 + 4100);
+    });
+
+    test("a line whose outer and payload types conflict is numbered as the parser reads it", async () => {
+      const child = await writeSource("codex", fixtures.transcript([
+        meta({ id: "child-conflict", forked_from_id: "parent-conflict" }, at(30)),
+        JSON.stringify({ timestamp: at(1), type: "turn_context", payload: { type: "token_count", info: { last_token_usage: usage(1000) } } }),
+        settings("parent-conflict", at(2)),
+        count(2000, 3),
+        settings("child-conflict", at(31)),
+        count(4000, 32),
+      ]), { sessionId: "child-conflict" });
+      expect(await tokens(child)).toBe(4100);
+    });
+  });
+
+  test("rollout names yield their thread and rollout IDs", () => {
+    const thread = "019a0000-0000-7000-8000-000000000001";
+    const rollout = "019a0000-0000-7000-8000-000000000002";
+    expect(rolloutIdentity(`/x/rollout-2026-08-01T12-00-00-${thread}.jsonl`)).toEqual({ thread, rollout: thread });
+    expect(rolloutIdentity(`/x/rollout-2026-08-01T12-00-00-${thread}_${rollout}.jsonl.zst`)).toEqual({ thread, rollout });
+    expect(rolloutIdentity("/x/rollout-2026-08-01-not-a-thread.jsonl")).toBeNull();
+  });
+
+  test("the copied run is the longest prefix or contiguous parent suffix, never a later match", () => {
+    const u = (input: number) => ({ inputTokens: input, cachedInputTokens: 0, cacheCreationTokens: 0, outputTokens: 1, reasoningOutputTokens: 0, totalTokens: input + 1 });
+    const window = (inputs: number[], marks: { own?: number; foreign?: number; settled?: boolean } = {}) => ({
+      leading: inputs.map(u), own: marks.own ?? null, foreign: marks.foreign ?? null, end: inputs.length,
+      settled: marks.settled ?? marks.own !== undefined,
+    });
+    const parent = [1, 2, 3, 2, 3].map(u);
+    const settled = { settled: true };
+    expect(resolveCodexReplay(parent, window([1, 2, 9], settled))).toEqual({ skip: 2, copied: null, open: false });
+    expect(resolveCodexReplay(parent, window([2, 3, 9], settled))).toEqual({ skip: 2, copied: null, open: false });
+    expect(resolveCodexReplay(parent, window([3, 9], settled))).toEqual({ skip: 1, copied: null, open: false });
+    // A run that appears inside the parent but does not reach its end is not a copied suffix.
+    expect(resolveCodexReplay([1, 2, 3, 4].map(u), window([2, 3, 9], settled))).toEqual({ skip: 0, copied: null, open: false });
+    // The longest copied suffix wins when a shorter one also fits.
+    expect(resolveCodexReplay(parent, window([2, 3, 2, 3, 9], settled))).toEqual({ skip: 4, copied: null, open: false });
+    // Usage at or after the fork's own boundary is never matched.
+    expect(resolveCodexReplay(parent, window([1, 2, 3], { own: 1 }))).toEqual({ skip: 1, copied: null, open: false });
+    expect(resolveCodexReplay([], window([7, 8, 9], { foreign: 1, own: 3 }))).toEqual({ skip: 0, copied: { start: 1, end: 3 }, open: false });
+    // Until a line settles where the fork's own usage starts, later lines can still lengthen the
+    // match or prove a range copied, with or without a parent log.
+    expect(resolveCodexReplay(parent, window([1, 2]))).toEqual({ skip: 2, copied: null, open: true });
+    expect(resolveCodexReplay(parent, window([9]))).toEqual({ skip: 0, copied: null, open: true });
+    expect(resolveCodexReplay([], window([7, 8], { foreign: 1 }))).toEqual({ skip: 0, copied: null, open: true });
+    expect(resolveCodexReplay([], window([7, 8]))).toEqual({ skip: 0, copied: null, open: true });
+    expect(longestParentSuffixPrefix([], [u(1)])).toBe(0);
   });
 
   test("an append does work proportional to the appended bytes and never re-counts", async () => {

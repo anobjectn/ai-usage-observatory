@@ -105,12 +105,15 @@ export function codexUsageRecord(options: {
   usage?: Record<string, number>;
   thread?: Record<string, number>;
   timestamp?: string;
+  /** The owning thread; null leaves `thread_id` out, as older writers did. */
+  threadId?: string | null;
 }) {
   const usage = options.usage ?? { input_tokens: 2000, cached_input_tokens: 500, cache_write_input_tokens: 0, output_tokens: 300, reasoning_output_tokens: 100, total_tokens: 2300 };
+  const threadId = options.threadId === undefined ? "fixture-thread" : options.threadId;
   return JSON.stringify({
     timestamp: options.timestamp ?? "2026-07-01T15:00:00.000Z",
     type: "token_usage_record",
-    payload: { thread_id: "fixture-thread", turn_id: "fixture-turn", response_id: options.responseId, usage, turn_token_usage: usage, thread_token_usage: options.thread ?? usage },
+    payload: { ...(threadId === null ? {} : { thread_id: threadId }), turn_id: "fixture-turn", response_id: options.responseId, usage, turn_token_usage: usage, thread_token_usage: options.thread ?? usage },
   });
 }
 

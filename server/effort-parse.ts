@@ -3,7 +3,7 @@ import { dateKeyInTimeZone } from "../src/reporting-time";
 
 /** Bumping this rebuilds every session from byte zero. The constant lives in code, never in the
  * database, so a checkout can never disagree with the rows it is reading. */
-export const PARSER_VERSION = 11;
+export const PARSER_VERSION = 12;
 
 /** A single line is buffered only up to this size. Crossing it records a gap and a skipped-byte
  * count; no transcript fragment is ever persisted. */
@@ -86,16 +86,35 @@ export type CodexRawUsage = {
   totalTokens: number;
 };
 
-/** `prefix` is the usage the parent recorded up to the fork instant; empty when the parent log
- * is unavailable. `burstStart` is the timestamp of the rollout's first usage record when its
- * first two records were written within a second of each other, the mark of a rewritten replay. */
-export type CodexReplayPlan = { prefix: CodexRawUsage[]; burstStart: number | null; compactions?: Set<string> };
+/** Which of a fork's usage events are history it copied, by their ordinal among the rollout's
+ * usage events (every `token_count` that adds usage, in file order). The planner reads the whole
+ * rollout first, because ccusage decides from lines that can follow the copied ones.
+ * `skip`: the leading events that repeat the parent's pre-fork usage, as a prefix or as a
+ * contiguous suffix. `copied`: the events between the first line naming another thread and the
+ * first naming this one, which ownership markers prove copied. `open`: no line has yet settled
+ * where the fork's own usage starts (its own marker, or for a spawned subagent a usage record
+ * without a thread), so lines it has not written yet can still lengthen the match or prove a
+ * range copied, and the plan is checked again when the rollout grows. */
+export type CodexReplayPlan = { skip: number; copied: { start: number; end: number } | null; open: boolean; compactions?: Set<string> };
 
-export type CodexReplayProgress = { phase: "matching"; index: number } | { phase: "burst"; last: number };
+/** `index` is the ordinal of the next usage event. `skip` and `copied` are the plan the events
+ * before it followed, so a plan rebuilt from a grown rollout can be checked against them. */
+export type CodexReplayProgress = { index: number } & Pick<CodexReplayPlan, "skip" | "copied">;
 
-/** Longest pause inside a rewritten replay burst. Mirrors ccusage: bursts span tens of
- * milliseconds, while a fork's own first turn follows a pause of several seconds. */
-export const CODEX_REPLAY_BURST_PAUSE_MS = 1_000;
+/** The ordinal after the last event the plan can skip. */
+export const codexReplayEnd = (plan: CodexReplayPlan) => Math.max(plan.skip, plan.copied?.end ?? 0);
+
+export const codexReplaySkips = (plan: Pick<CodexReplayPlan, "skip" | "copied">, ordinal: number) =>
+  ordinal < plan.skip || (plan.copied !== null && ordinal >= plan.copied.start && ordinal < plan.copied.end);
+
+/** True when `plan` treats every usage event already read exactly as `progress` did, and the
+ * first event too, which decides the snapshots that come before any usage. */
+export function codexReplayAgrees(progress: CodexReplayProgress, plan: CodexReplayPlan) {
+  for (let ordinal = 0; ordinal < Math.max(progress.index, 1); ordinal++) {
+    if (codexReplaySkips(progress, ordinal) !== codexReplaySkips(plan, ordinal)) return false;
+  }
+  return true;
+}
 
 export type EffortAccumulator = {
   rows: Map<string, EffortUsageRow>;
@@ -141,7 +160,7 @@ export const emptyCodexCompaction = (): CodexCompactionState => ({
 export function startCodexReplay(state: EffortParserState, plan: CodexReplayPlan | null) {
   state.codexReplayPlan = plan;
   if (!plan) return;
-  state.codexReplay = { phase: "matching", index: 0 };
+  if (codexReplayEnd(plan) > 0 || plan.open) state.codexReplay = { index: 0, skip: plan.skip, copied: plan.copied };
   if (plan.compactions?.size) state.codexCompaction = { ...emptyCodexCompaction(), parent: new Set(plan.compactions) };
 }
 
@@ -380,31 +399,29 @@ export function codexUsageDelta(info: Record<string, unknown>, state: Pick<Effor
   return usage;
 }
 
-/** True while `usage` is still history a fork copied from its parent. Mirrors ccusage: subtract
- * the exact parent prefix when it lines up; when nothing lines up, skip the burst Codex rewrote
- * to the fork instant, following the run for as long as records stay within a second of each
- * other and move forward. */
-export function codexUsageIsReplayed(usage: CodexRawUsage, timestamp: number | null, state: Pick<EffortParserState, "codexReplay" | "codexReplayPlan">) {
-  for (;;) {
-    const replay = state.codexReplay;
-    if (replay === null) return false;
-    if (replay.phase === "matching") {
-      const expected = state.codexReplayPlan?.prefix[replay.index];
-      if (expected && sameUsage(expected, usage)) {
-        state.codexReplay = { phase: "matching", index: replay.index + 1 };
-        return true;
-      }
-      const burstStart = replay.index === 0 ? state.codexReplayPlan?.burstStart ?? null : null;
-      state.codexReplay = burstStart === null ? null : { phase: "burst", last: burstStart };
-      continue;
-    }
-    const step = timestamp === null ? -1 : timestamp - replay.last;
-    if (timestamp !== null && step >= 0 && step <= CODEX_REPLAY_BURST_PAUSE_MS) {
-      state.codexReplay = { phase: "burst", last: timestamp };
-      return true;
-    }
+/** True when the next usage event is history a fork copied from its parent, by the plan the
+ * indexer built from the whole rollout. Mirrors ccusage 20.1: timestamps are never consulted.
+ * The replay stays armed until the first usage event past a settled plan, so a zero-delta
+ * snapshot that trails the copied history is still treated as copied. */
+export function codexUsageIsReplayed(state: Pick<EffortParserState, "codexReplay" | "codexReplayPlan">) {
+  const replay = state.codexReplay;
+  if (replay === null) return false;
+  const plan = state.codexReplayPlan;
+  if (plan === null || (replay.index >= codexReplayEnd(plan) && !plan.open)) {
     state.codexReplay = null;
+    return false;
   }
+  const replayed = codexReplaySkips(plan, replay.index);
+  state.codexReplay = { index: replay.index + 1, skip: plan.skip, copied: plan.copied };
+  return replayed;
+}
+
+/** True while the lines being read sit in copied history: after a usage event the plan skipped
+ * and before the next one, or before a first usage event the plan skips. */
+function codexInCopiedHistory(state: Pick<EffortParserState, "codexReplay" | "codexReplayPlan">) {
+  const { codexReplay: replay, codexReplayPlan: plan } = state;
+  if (replay === null || plan === null) return false;
+  return codexReplaySkips(plan, Math.max(0, replay.index - 1));
 }
 
 function codexQuotaObservations(row: Record<string, unknown>, payload: Record<string, unknown>, accumulator: EffortAccumulator) {
@@ -450,11 +467,10 @@ function codexTokenCount(row: Record<string, unknown>, payload: Record<string, u
   const usage = info ? codexUsageDelta(info, state) : null;
   if (usage !== null && advanced) settleCoveredCompaction(usage, total, state);
   const stamp = typeof row.timestamp === "string" ? row.timestamp : typeof payload.timestamp === "string" ? payload.timestamp : "";
-  const stampMs = stamp === "" ? Number.NaN : Date.parse(stamp);
-  const replayed = usage !== null && codexUsageIsReplayed(usage, Number.isNaN(stampMs) ? null : stampMs, state);
+  const replayed = usage !== null && codexUsageIsReplayed(state);
   // Copied history carries rewritten timestamps: neither its activity nor its quota readings
-  // describe this rollout.
-  if (!replayed && !state.codexReplaying && state.codexReplay === null) codexQuotaObservations(row, payload, accumulator);
+  // describe this rollout. A snapshot that adds no usage belongs to the usage before it.
+  if (!replayed && !state.codexReplaying && (usage !== null || !codexInCopiedHistory(state))) codexQuotaObservations(row, payload, accumulator);
   if (usage === null || replayed) return;
 
   const reasoningSource = record(info?.last_token_usage) ? info.last_token_usage : record(info?.total_token_usage) ? info.total_token_usage : null;
@@ -600,6 +616,26 @@ function codexSessionMeta(payload: Record<string, unknown>, state: EffortParserS
   if (wasReplaying || state.codexReplaying) clearCodexAttribution(state);
 }
 
+/** Which handler a decoded Codex line reaches, in the parser's order of precedence. The fork
+ * planner classifies usage events and ownership markers with this too, so both read every line
+ * the same way. As in ccusage, an outer `compacted` or `token_usage_record` type wins over the
+ * payload's type. A type that is not a string matches nothing. ccusage parity is promised for the
+ * line shapes Codex writes; any other shape is classified once here for parser and planner alike,
+ * so it never throws and an appended log still ends as its rebuild does. */
+export function codexLineKind(row: Record<string, unknown>) {
+  const payload = record(row.payload) ? row.payload : row;
+  const outer = typeof row.type === "string" ? row.type : null;
+  const type = payload.type === undefined || payload.type === null ? outer : typeof payload.type === "string" ? payload.type : null;
+  if (outer === "session_meta") return "session_meta";
+  if (outer === "token_usage_record") return "usage_record";
+  if (outer === "compacted") return "compacted";
+  if (type === "thread_rolled_back") return "rollback";
+  if (outer === "turn_context" || type === "turn_context") return "turn_context";
+  if (type === "token_count") return "token_count";
+  if (outer === "event_msg" && type === "thread_settings_applied") return "thread_settings";
+  return null;
+}
+
 /** Parses one already-decoded transcript line. Returns false when the line was irrelevant.
  * Throws only for an unsupported shape; the caller turns that into a parser gap. */
 export function parseEffortLine(line: string, agent: Agent, accumulator: EffortAccumulator, state: EffortParserState) {
@@ -608,12 +644,12 @@ export function parseEffortLine(line: string, agent: Agent, accumulator: EffortA
   if (agent === "claude") return claudeLine(row, accumulator, state);
 
   const payload = record(row.payload) ? row.payload : row;
-  const type = String(payload.type ?? row.type ?? "");
-  if (row.type === "session_meta") {
+  const kind = codexLineKind(row);
+  if (kind === "session_meta") {
     codexSessionMeta(payload, state);
     return true;
   }
-  if (type === "thread_rolled_back") {
+  if (kind === "rollback") {
     // A forked rollout may not repeat its own session_meta after the embedded parent history.
     // The rollback marker is the boundary after which events belong to the child rollout again.
     if (state.codexReplaying) {
@@ -622,19 +658,19 @@ export function parseEffortLine(line: string, agent: Agent, accumulator: EffortA
     }
     return true;
   }
-  if (row.type === "turn_context" || type === "turn_context") {
-    codexTurnContext(row, record(row.payload) ? row.payload : payload, accumulator, state);
+  if (kind === "turn_context") {
+    codexTurnContext(row, payload, accumulator, state);
     return true;
   }
-  if (type === "token_count") {
+  if (kind === "token_count") {
     codexTokenCount(row, payload, accumulator, state);
     return true;
   }
-  if (row.type === "token_usage_record") {
+  if (kind === "usage_record") {
     codexUsageRecord(row, payload, accumulator, state);
     return true;
   }
-  if (row.type === "compacted") {
+  if (kind === "compacted") {
     const responseId = typeof payload.compaction_response_id === "string" ? payload.compaction_response_id.trim() : "";
     if (responseId !== "") codexCompacted(responseId, accumulator, state);
     return true;
