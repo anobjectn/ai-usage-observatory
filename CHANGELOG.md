@@ -5,6 +5,23 @@ All notable changes to AI Usage Observatory are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.46.0] - 2026-12-22
+
+### Added
+
+- Keep the app running after you close the terminal or coding agent that started it. `bun run service start` runs it in the background on macOS, or on Linux with systemd. `bun run start` works as before. See [Keep the app running in the background](docs/RUNNING.md).
+- Start the app at login, or restart it after a crash. Both are off until you turn them on under **Background service** in the sidebar or with the command. Crash restarts stop after 5 in 10 minutes.
+- See which subscription tier was active when you reached a limit, on activity charts, in Quick Quota Overview, in Provider capacity, and in the session list. Reaches without a recorded tier are not guessed.
+- Select a day or hour in an activity chart to scroll its quota event cards into view and outline them.
+
+### Changed
+
+- Upgrade `ccusage` to 20.1.4. It includes offline prices for newer models, such as Gemini 4 Neon, GPT-6.2 Astra, GPT-6.2 Sol, and GPT-6.3 Astra. The app turns off the daily telemetry that this `ccusage` version enables by default.
+
+### Fixed
+
+- Separate usage that a forked Codex session copied from its parent more accurately. Totals for forked sessions can change.
+
 ## [1.45.0] - 2026-12-13
 
 ### Added
@@ -1392,6 +1409,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - Correct path- and date-filtered totals, session extraction, navigation and
   modal behavior, project controls, and accessibility focus states.
 
+[1.46.0]: https://github.com/anobjectn/ai-usage-observatory/compare/v1.45.0...v1.46.0
 [1.45.0]: https://github.com/anobjectn/ai-usage-observatory/compare/v1.44.0...v1.45.0
 [1.44.0]: https://github.com/anobjectn/ai-usage-observatory/compare/v1.43.0...v1.44.0
 [1.43.0]: https://github.com/anobjectn/ai-usage-observatory/compare/v1.42.0...v1.43.0
