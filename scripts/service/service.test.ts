@@ -91,6 +91,35 @@ test("launchd writes to the login directory only with atLogin, and switching rem
   expect(existsSync(loginPath())).toBe(false);
 });
 
+test("start at login changes without touching the running service", () => {
+  const { commands, run } = fakeRunner();
+  const launchd = launchdManager(context(run));
+  launchd.start(definition(), false);
+  const plist = readFileSync(localPath(), "utf8");
+  commands.length = 0;
+  launchd.setAtLogin(true);
+  expect([existsSync(localPath()), readFileSync(loginPath(), "utf8")]).toEqual([false, plist]);
+  launchd.setAtLogin(false);
+  expect([readFileSync(localPath(), "utf8"), existsSync(loginPath())]).toEqual([plist, false]);
+  expect(commands).toEqual([]);
+  rmSync(localPath());
+  expect(() => launchd.setAtLogin(true)).toThrow("bun run service restart");
+  expect(existsSync(loginPath())).toBe(false);
+
+  const systemd = systemdManager(context(run));
+  systemd.setAtLogin(true);
+  systemd.setAtLogin(false);
+  expect(commands).toEqual(["systemctl --user enable test.observatory.service", "systemctl --user disable test.observatory.service"]);
+});
+
+test("only systemd changes the restart rule of a running service", () => {
+  const { commands, run } = fakeRunner();
+  expect(launchdManager(context(run)).setRestartOnCrash).toBeUndefined();
+  systemdManager(context(run)).setRestartOnCrash!(definition({ restartOnCrash: true }));
+  expect(readFileSync(unitPath(), "utf8")).toContain("\nRestart=on-failure\n");
+  expect(commands).toEqual(["systemctl --user daemon-reload"]);
+});
+
 test("launchd state reports the process, a throttled restart, and an unloaded service", () => {
   const print = (body: string) => launchdManager(context(fakeRunner({ print: { stdout: `gui/501/x = {\n\tworking directory = ${root}\n${body}}\n` } }).run)).state();
   expect(print("\tstate = running\n\tpid = 42\n")).toEqual({ loaded: true, pid: 42, waiting: false, atLogin: false, otherRoot: null });

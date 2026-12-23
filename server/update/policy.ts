@@ -12,17 +12,24 @@ const reject = (status: number, error: string, message: string) => ({ ok: false 
 
 export const remoteUpdatesAllowed = (env: Record<string, string | undefined> = process.env) => env.USAGE_OBSERVATORY_REMOTE_UPDATES === "1";
 
-export async function readUpdatePost(request: Request, action: UpdateAction, port: number, allowedHosts = parseAllowedHosts()) {
-  if (!requestUpdateOriginAllowed(request.headers, port, allowedHosts)) return reject(403, "forbidden-origin", "Update requests must come from the app's own origin");
-  if (request.headers.get("x-observatory-action") !== "update") return reject(403, "missing-action-header", "Update requests need the X-Observatory-Action header");
+/** The checks that every POST with an effect outside the database must pass before its body counts. */
+export async function readControlPost(request: Request, header: string, port: number, allowedHosts = parseAllowedHosts()) {
+  if (!requestUpdateOriginAllowed(request.headers, port, allowedHosts)) return reject(403, "forbidden-origin", "This request must come from the app's own origin");
+  if (request.headers.get("x-observatory-action") !== header) return reject(403, "missing-action-header", `This request needs the X-Observatory-Action: ${header} header`);
   if (request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() !== "application/json") return reject(415, "content-type", "Content-Type must be application/json");
   let body: unknown;
   try { body = await request.json(); }
   catch { return reject(400, "invalid-body", "Expected a JSON request body"); }
   if (!body || typeof body !== "object" || Array.isArray(body)) return reject(400, "invalid-body", "Expected a JSON object");
-  const keys = Object.keys(body);
+  return { ok: true as const, body: body as Record<string, unknown> };
+}
+
+export async function readUpdatePost(request: Request, action: UpdateAction, port: number, allowedHosts = parseAllowedHosts()) {
+  const input = await readControlPost(request, "update", port, allowedHosts);
+  if (!input.ok) return input;
+  const keys = Object.keys(input.body);
   const field = action === "apply" ? "checkId" : action === "retry" ? "jobId" : null;
-  const value = field ? (body as Record<string, unknown>)[field] : undefined;
+  const value = field ? input.body[field] : undefined;
   if (field === null ? keys.length !== 0 : keys.length !== 1 || typeof value !== "string" || !uuidPattern.test(value)) {
     return reject(400, "invalid-body", field ? `Expected { ${field}: <uuid> }` : "Expected {}");
   }

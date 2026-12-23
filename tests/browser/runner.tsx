@@ -14,7 +14,7 @@ import { geminiGuides, practiceGuides } from "../fixtures/practice-guides";
 import { antigravityDailyRows, antigravityQuotaFixture, antigravityQuotaHistory, antigravitySessionFixture, dashboardFixture, quickQuotaFixture } from "../fixtures/dashboard";
 import { EffortByDay, ProviderTimeline } from "../../src/components/activity-charts";
 import { ChartPinProvider } from "../../src/components/chart-pins";
-import type { DashboardData, Session, UpdateCheck, UpdateJob, UpdateStatus } from "../../src/types";
+import type { BackgroundServiceStatus, DashboardData, Session, UpdateCheck, UpdateJob, UpdateStatus } from "../../src/types";
 import "../../src/styles/index.css";
 
 // Never run mutation scenarios against the user's normal app server.
@@ -2198,6 +2198,94 @@ await test("update: the open panel dims the app except the update control and th
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     await waitFor(() => !document.querySelector(".app-shell.update-focus"), "Escape did not remove the overlay");
   } finally { appRoot.unmount(); }
+});
+
+const activeService: BackgroundServiceStatus = {
+  state: "active", message: null, pid: 1, atLogin: false, restartOnCrash: false, canChange: true, crashOptionRestarts: true, restarting: false, restartError: null,
+};
+/** Opens the dialog from the sidebar of the real app. `reply` answers `/api/service`. */
+async function withServiceDialog(reply: (method: string, body: unknown) => Response, run: (posts: unknown[]) => Promise<void>) {
+  const originalFetch = window.fetch;
+  const posts: unknown[] = [];
+  window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input) !== "/api/service") return originalFetch(input, init);
+    const body = init?.body ? JSON.parse(String(init.body)) : null;
+    if (init?.method === "POST") posts.push(body);
+    return reply(init?.method ?? "GET", body);
+  }) as typeof fetch;
+  const appRoot = createRoot(rootElement);
+  try {
+    appRoot.render(<App />);
+    await waitFor(() => Boolean(document.querySelector('aside button[aria-label="Background service"]')), "Sidebar button missing");
+    click('aside button[aria-label="Background service"]');
+    await waitFor(() => Boolean(document.querySelector(".service-modal")), "Dialog did not open");
+    await run(posts);
+  } finally {
+    appRoot.unmount();
+    window.fetch = originalFetch;
+  }
+}
+const serviceText = () => document.querySelector(".service-modal")?.textContent ?? "";
+const serviceSwitch = (name: string) => [...document.querySelectorAll<HTMLButtonElement>(".service-modal [role=switch]")]
+  .find((node) => document.getElementById(node.getAttribute("aria-labelledby")!)?.textContent === name);
+const switchedOn = (name: string) => serviceSwitch(name)?.getAttribute("aria-checked") === "true";
+
+await test("background service: a switch saves at once, and a restart is followed until the app is back", async () => {
+  let current = activeService;
+  let reads = 0;
+  await withServiceDialog((method, body) => {
+    if (method === "POST") {
+      const change = body as Partial<BackgroundServiceStatus>;
+      if ("restartOnCrash" in change) {
+        reads = 0;
+        const answer = Response.json({ ...current, restarting: true }, { status: 202 });
+        current = { ...current, ...change, pid: 2 };
+        return answer;
+      }
+      current = { ...current, ...change };
+    } else if (current.pid === 2 && ++reads === 1) throw new TypeError("Failed to fetch");
+    return Response.json(current);
+  }, async (posts) => {
+    await waitFor(() => Boolean(serviceSwitch("Start at login")), "Switches missing");
+    assert(!switchedOn("Start at login") && !switchedOn("Restart after a crash"), "An option looked on before it was");
+    serviceSwitch("Start at login")!.focus();
+    serviceSwitch("Start at login")!.click();
+    await waitFor(() => switchedOn("Start at login"), "Start at login did not turn on");
+    assert(document.activeElement === serviceSwitch("Start at login"), "The switch lost the focus");
+    serviceSwitch("Restart after a crash")!.click();
+    await waitFor(() => serviceText().includes("Restarting the app"), "The restart was not shown");
+    serviceSwitch("Start at login")!.click();
+    await waitFor(() => switchedOn("Restart after a crash"), "The option was not on after the restart");
+    assert(!serviceText().includes("Restarting the app") && !document.querySelector(".service-modal [role=alert]"), "The restart did not end cleanly");
+    assert(JSON.stringify(posts) === '[{"atLogin":true},{"restartOnCrash":true}]', `Unexpected requests: ${JSON.stringify(posts)}`);
+    document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await waitFor(() => !document.querySelector(".service-modal"), "Escape did not close the dialog");
+  });
+});
+
+await test("background service: a refused change shows its reason and leaves the switch alone", async () => {
+  await withServiceDialog((method) => method === "POST" ? Response.json({ error: "job-active", message: "An update is running." }, { status: 409 }) : Response.json(activeService), async () => {
+    await waitFor(() => Boolean(serviceSwitch("Start at login")), "Switches missing");
+    serviceSwitch("Start at login")!.click();
+    await waitFor(() => serviceText().includes("An update is running."), "The reason was not shown");
+    assert(!switchedOn("Start at login"), "A refused change looked applied");
+  });
+});
+
+await test("background service: an app that cannot change it says why, without usable switches", async () => {
+  for (const [status, text] of [
+    [{ ...activeService, state: "inactive" as const }, "bun run service start"],
+    [{ ...activeService, state: "inactive" as const, message: "belongs to another checkout: /other" }, "/other"],
+    [{ ...activeService, state: "unsupported" as const }, "needs macOS"],
+    [{ ...activeService, state: "failed" as const, message: "launchctl failed" }, "launchctl failed"],
+    [{ ...activeService, canChange: false }, "only from the computer"],
+  ] as const) {
+    await withServiceDialog(() => Response.json(status), async (posts) => {
+      await waitFor(() => serviceText().includes(text), `Missing explanation: ${text}`);
+      serviceSwitch("Start at login")?.click();
+      assert(posts.length === 0, "A read-only dialog sent a change");
+    });
+  }
 });
 
 await test("update: recovery is visible when the dashboard request fails", async () => {

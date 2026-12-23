@@ -35,6 +35,10 @@ Both are off unless you turn them on with `start` or `restart`. The app remember
 bun run service restart --at-login --restart-on-crash
 ```
 
+You can also switch both in the app: select **Background service** in the sidebar. This works only
+in a browser on the same computer, and only once the app runs as the service. **Start at login**
+changes at once. On macOS, a change to **Restart after a crash** restarts the app.
+
 Without these options, the app stays down after a crash, logout or reboot until you start it.
 `stop` applies until your next login when `--at-login` is on. Use `remove` to end it for good.
 
@@ -63,6 +67,7 @@ Without these options, the app stays down after a crash, logout or reboot until 
 | `was not written by` | A service file with the same name exists that this command did not create. Move it away if you do not need it. |
 | `restarts cannot be counted` in the log | Check that the disk is not full and that you can write to `.usage-observatory/`. |
 | `Operation not permitted` in the log (macOS) | macOS may block background apps from Desktop, Documents and Downloads. Move the checkout elsewhere. |
+| `The app did not come back` in the app | A restart from the app's settings failed. Run `bun run service status`, and see `.usage-observatory/service-restart.log`. |
 | `Recovered stale launcher lock` in the log | Nothing. The last run was cut off, and the launcher cleaned up after it. |
 
 Files: `.usage-observatory/service.log` and `service.json` hold the log and your options. A log over

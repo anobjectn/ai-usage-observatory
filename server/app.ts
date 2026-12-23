@@ -16,6 +16,7 @@ import { createRule, dbPath, deleteRule, getAnnotationVersion, getSettings, list
 import { serverPort } from "./server-port";
 import { secureHandler } from "./security-headers";
 import { benchmarkStatus } from "./benchmark-status";
+import { createServiceRoutes } from "./service-routes";
 import { createUpdateRoutes } from "./update/routes";
 
 import { annotationBody, effortSettingsBody, externalOpenBody, objectBody, pageNumber, quotaContextsBody, readBody, RequestInputError, ruleBody, settingsBody, snoozeBody, verdictBody } from "./request-body";
@@ -272,13 +273,14 @@ async function api(request: Request, url: URL, services: Services) {
 type UpdateRoutes = ReturnType<typeof createUpdateRoutes>;
 const defaultUpdateRoutes = () => createUpdateRoutes({ port: serverPort, dbPath, schemaAhead: () => migrationState.schemaAhead });
 
-export function createRequestHandler(services: Services = { getSnapshot, refresh, refreshQuotas }, updateRoutes: UpdateRoutes = defaultUpdateRoutes()) {
+export function createRequestHandler(services: Services = { getSnapshot, refresh, refreshQuotas }, updateRoutes: UpdateRoutes = defaultUpdateRoutes(), serviceRoutes = createServiceRoutes({ port: serverPort })) {
   return secureHandler(async (request: Request): Promise<Response> => {
     const url = new URL(request.url);
     try {
       if (!requestHostAllowed(request.headers.get("host"))) return errorResponse("Forbidden host", 403);
       // Update routes apply their own, stricter origin rule and never wait for a snapshot.
       if (url.pathname.startsWith("/api/update/")) return await updateRoutes(request, url);
+      if (url.pathname === "/api/service") return await serviceRoutes(request);
       if (url.pathname.startsWith("/api/")) {
         if (!["GET", "HEAD", "OPTIONS"].includes(request.method) && !requestOriginAllowed(request.headers)) {
           return errorResponse("Write requests must come from an allowed app origin", 403);

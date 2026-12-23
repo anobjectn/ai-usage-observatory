@@ -61,7 +61,7 @@ To run the server without the launcher, use `bun run start:server`.
 
 To keep the app running after you close the terminal or coding agent that started it, use
 `bun run service start` (macOS, or Linux with systemd). Starting at login and restarting after a
-crash are optional. See [Keep the app running in the background](docs/RUNNING.md).
+crash are optional; switch them on under **Background service** in the sidebar. See [Keep the app running in the background](docs/RUNNING.md).
 
 For frontend development with Vite, run `bun run dev` and open `http://127.0.0.1:5173`.
 
@@ -213,7 +213,8 @@ Do not use Tailscale Funnel. Observatory responses can include private session
 details. Browser actions that open local files accept an approved remote browser
 origin, but originless requests for those actions remain restricted to localhost.
 In-app updates from a remote browser can check only, unless
-`USAGE_OBSERVATORY_REMOTE_UPDATES=1` is set (see "Update from the app").
+`USAGE_OBSERVATORY_REMOTE_UPDATES=1` is set (see "Update from the app"). The
+background service settings can never be changed remotely.
 
 </details>
 

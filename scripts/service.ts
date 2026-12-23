@@ -1,13 +1,13 @@
 /** `bun run service`: runs the launcher under launchd or systemd, outside the terminal or coding
  * agent that asked for it. Opt-in; `bun run start` does not use any of this.
  * App code loads only where it is needed, so that `logs`, `stop` and `remove` work when it is broken. */
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { existsSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { clearStarts, gaveUpAt, maxRestarts } from "./service/crash-limit";
 import { servicePath, unsafePath, type ServiceOptions } from "./service/definition";
-import { launchdManager, ServiceError, systemdManager, type CommandRunner, type ServiceManager, type ServiceState } from "./service/manager";
+import { ServiceError, type ServiceManager, type ServiceState } from "./service/manager";
+import { logPath, optionsPath, root, run, savedOptions, saveOptions, selectManager, stableBun, stateDir } from "./service/setup";
 
 const usage = `Usage: bun run service <command> [options]
 
@@ -34,28 +34,9 @@ const settingNames = [
   "OPENCODE_DATA_DIR", "PI_AGENT_DIR", "QWEN_DATA_DIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "ZCODE_HOME",
   "COPILOT_OTEL_FILE_EXPORTER_PATH", "DSH_HOME", "ORCA_USER_DATA_PATH", "T3CODE_HOME",
 ];
-const root = join(import.meta.dir, "..");
-const stateDir = join(root, ".usage-observatory");
-const optionsPath = join(stateDir, "service.json");
-const logPath = join(stateDir, "service.log");
 const startLimitMs = 60_000;
 const stopLimitMs = 30_000;
 const logLimitBytes = 5 * 1024 * 1024;
-
-const run: CommandRunner = (command) => {
-  const result = Bun.spawnSync(command, { stdout: "pipe", stderr: "pipe", env: { ...process.env, LC_ALL: "C" } });
-  return { code: result.exitCode, stdout: result.stdout.toString(), stderr: result.stderr.toString() };
-};
-
-function selectManager(): ServiceManager {
-  // The label override lets the end-to-end test run beside a real service.
-  const testLabel = process.env.USAGE_OBSERVATORY_TEST_SERVICE_LABEL;
-  if (testLabel !== undefined && !/^[\w.-]+$/.test(testLabel)) throw new ServiceError("USAGE_OBSERVATORY_TEST_SERVICE_LABEL is not a plain name.");
-  const context = { root, home: homedir(), uid: process.getuid?.() ?? 0, run };
-  if (process.platform === "darwin") return launchdManager({ ...context, label: testLabel ?? "local.ai-usage-observatory" });
-  if (process.platform === "linux" && Bun.which("systemctl")) return systemdManager({ ...context, label: testLabel ?? "ai-usage-observatory" });
-  throw new ServiceError("`bun run service` needs macOS, or Linux with systemd. Use `bun run start` instead.");
-}
 
 /** The settings as the service will see them: .env files, without this shell's variables. */
 function serviceSettings(): Record<string, string | undefined> {
@@ -71,12 +52,6 @@ function servicePort(settings: Record<string, string | undefined>) {
   const port = Number(settings.PORT ?? 4318);
   if (!Number.isInteger(port) || port < 1 || port > 65_535) throw new ServiceError(`PORT=${settings.PORT} in the .env files is not a fixed port number.`);
   return port;
-}
-
-/** Prefers the stable `bun` on PATH: the resolved binary can be a versioned path that an upgrade deletes. */
-function stableBun(path: string) {
-  const found = Bun.which("bun", { PATH: path });
-  return found && realpathSync(found) === realpathSync(process.execPath) ? found : process.execPath;
 }
 
 async function until(done: () => boolean | Promise<boolean>, limitMs: number) {
@@ -121,12 +96,6 @@ function gaveUp() {
   catch (error) { console.warn(`The restart record cannot be read: ${error instanceof Error ? error.message : error}`); return null; }
 }
 const logTail = (lines: number) => existsSync(logPath) ? readFileSync(logPath, "utf8").trimEnd().split("\n").slice(-lines).join("\n") : "";
-/** Only a literal `true` turns an option on, so a damaged file cannot. */
-function savedOptions(): ServiceOptions {
-  let saved: Partial<ServiceOptions> | null = null;
-  try { saved = JSON.parse(readFileSync(optionsPath, "utf8")) as Partial<ServiceOptions> | null; } catch { /* None yet, or damaged. */ }
-  return { atLogin: saved?.atLogin === true, restartOnCrash: saved?.restartOnCrash === true };
-}
 const noAnswer = (port: number) => `the app is not answering at http://127.0.0.1:${port}. If you changed PORT, run \`bun run service restart\`.`;
 const describeOptions = (options: ServiceOptions) => `Start at login: ${options.atLogin ? "on" : "off"}. Restart after a crash: ${options.restartOnCrash ? "on" : "off"}.`;
 
@@ -191,8 +160,7 @@ async function start(manager: ServiceManager, { port, path, bun }: ReturnType<ty
   }
   resetRestarts();
   if (existsSync(logPath) && statSync(logPath).size > logLimitBytes) renameSync(logPath, `${logPath}.old`);
-  mkdirSync(stateDir, { recursive: true });
-  writeFileSync(optionsPath, JSON.stringify(options));
+  saveOptions(options);
   manager.start({ root, bun, path, logPath, restartOnCrash: options.restartOnCrash }, options.atLogin);
 
   let missing = 0;
@@ -231,6 +199,7 @@ async function main() {
     return;
   }
   const manager = selectManager();
+  if (!manager) throw new ServiceError("`bun run service` needs macOS, or Linux with systemd. Use `bun run start` instead.");
   if (command === "start") return start(manager, prepare());
   if (command === "restart") {
     const prepared = prepare();

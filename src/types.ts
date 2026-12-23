@@ -767,3 +767,23 @@ export type UpdateStatus = {
   /** True while the maintenance server answers in place of the app server. */
   maintenance?: boolean;
 };
+
+export type BackgroundServiceOption = "atLogin" | "restartOnCrash";
+/** `GET /api/service`: how the process that answers was started, and its startup options. */
+export type BackgroundServiceStatus = {
+  /** `active` only when the answering app itself runs as the background service. */
+  state: "active" | "inactive" | "unsupported" | "failed";
+  /** Why the state is `failed`, or what else is worth knowing about `inactive`. */
+  message: string | null;
+  /** The process under the service manager. A new one means that the app restarted. */
+  pid: number | null;
+  atLogin: boolean;
+  restartOnCrash: boolean;
+  /** False for a browser on another computer. */
+  canChange: boolean;
+  /** Whether a change of `restartOnCrash` restarts the app. */
+  crashOptionRestarts: boolean;
+  restarting: boolean;
+  /** Why the last restart for a new option did not happen. */
+  restartError: string | null;
+};

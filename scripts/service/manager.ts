@@ -16,6 +16,11 @@ export type ServiceManager = {
   /** Writes the definition and starts it. The service must not be loaded. */
   start(definition: ServiceDefinition, atLogin: boolean): void;
   stop(): void;
+  /** Applies to the next login. A running service keeps running. */
+  setAtLogin(on: boolean): void;
+  /** Replaces the restart rule of a running service. launchd reads it only when it loads the
+   * service, so there it takes a stop and a start instead. */
+  setRestartOnCrash?(definition: ServiceDefinition): void;
   /** Deletes the definition of a stopped service. */
   remove(): void;
 };
@@ -78,6 +83,12 @@ export function launchdManager({ label, root, home, uid, run }: ManagerContext):
       must(run, ["launchctl", "bootstrap", domain, path]);
     },
     stop() { must(run, ["launchctl", "bootout", `${domain}/${label}`], launchdInProgress); },
+    setAtLogin(on) {
+      const [from, to] = on ? [localPath, loginPath] : [loginPath, localPath];
+      if (!existsSync(from)) throw new ServiceError(`${from} is missing. Run \`bun run service restart\` to write it again.`);
+      write(to, readFileSync(from, "utf8"));
+      rmSync(from);
+    },
     remove() {
       rmSync(loginPath, { force: true });
       rmSync(localPath, { force: true });
@@ -111,6 +122,11 @@ export function systemdManager({ label, root, home, run }: ManagerContext): Serv
       must(run, systemctl("start", unit));
     },
     stop() { must(run, systemctl("stop", unit)); },
+    setAtLogin(on) { must(run, systemctl(on ? "enable" : "disable", unit)); },
+    setRestartOnCrash(definition) {
+      write(unitPath, systemdUnit(definition));
+      must(run, systemctl("daemon-reload"));
+    },
     remove() {
       if (!existsSync(unitPath)) return;
       must(run, systemctl("disable", unit));

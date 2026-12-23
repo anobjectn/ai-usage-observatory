@@ -67,7 +67,13 @@ launcher disappears. `bun run dev` and `bun run start:server` run no launcher.
 unit run `scripts/service-entry.ts`, which imports the same launcher. launchd has no restart limit,
 so with `--restart-on-crash` the entry counts its own starts (`scripts/service/crash-limit.ts`) and
 exits successfully once the limit is reached; both managers restart only after a failure.
-`USAGE_OBSERVATORY_E2E=1 bun test scripts/service/service.e2e.test.ts` runs it against the real
+`GET /api/service` (`server/service-routes.ts`) reports the state and options, and `POST` changes
+one option. It accepts a change only when the server's launcher is the process that the service
+manager runs, no update job is active, and the origin is the app's own on this computer;
+`USAGE_OBSERVATORY_REMOTE_UPDATES` does not extend to it. It cannot start, stop or remove the
+service. Start at login only moves the launchd definition or enables the systemd unit. systemd also
+takes the crash option live; launchd reads it at load, so a detached `service.ts restart` applies it.
+`USAGE_OBSERVATORY_E2E=1 bun test scripts/service/service.e2e.test.ts` runs all of this against the real
 service manager under a separate name.
 
 `server/update/launcher-lock.ts` holds a nonblocking OS advisory lock on the permanent

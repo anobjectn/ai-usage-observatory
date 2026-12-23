@@ -9,6 +9,7 @@ import {
   Gauge,
   Menu,
   Orbit,
+  Power,
   Palette,
   RefreshCw,
   Settings2,
@@ -112,6 +113,7 @@ const Models = lazy(() => import("./views/models").then((module) => ({ default: 
 const Sources = lazy(() => import("./views/sources").then((module) => ({ default: module.Sources })));
 const AnnotationModal = lazy(() => import("./components/app-modals").then((module) => ({ default: module.AnnotationModal })));
 const RulesModal = lazy(() => import("./components/app-modals").then((module) => ({ default: module.RulesModal })));
+const BackgroundServiceModal = lazy(() => import("./components/background-service").then((module) => ({ default: module.BackgroundServiceModal })));
 const AnthropicWebImportModal = lazy(() => import("./components/app-modals").then((module) => ({ default: module.AnthropicWebImportModal })));
 const AppearanceModal = lazy(() => import("./components/app-modals").then((module) => ({ default: module.AppearanceModal })));
 const BenchmarkModal = lazy(() => import("./components/app-modals").then((module) => ({ default: module.BenchmarkModal })));
@@ -183,6 +185,7 @@ export function App() {
   const sidebarHoverTimeout = useRef<number | null>(null);
   const [session, setSession] = useState<Session | null>(null);
   const [rules, setRules] = useState(false);
+  const [backgroundService, setBackgroundService] = useState(false);
   const [appearance, setAppearance] = useState(false);
   const [webImport, setWebImport] = useState(false);
   const [benchmarkSite, setBenchmarkSite] = useState<BenchmarkSiteId | null>(null);
@@ -712,6 +715,14 @@ export function App() {
         >
           <Settings2 /> <b>Path rules</b> <span>{data.rules.length}</span>
         </button>
+        <button
+          className="settings-link"
+          onClick={() => setBackgroundService(true)}
+          aria-label="Background service"
+          data-tooltip="Background service"
+        >
+          <Power /> <b>Background service</b>
+        </button>
         <p className="privacy-note">No raw usage records leave this machine.</p>
       </aside>
       <main>
@@ -991,6 +1002,7 @@ export function App() {
           onSaved={() => load()}
         />
       )}
+      {backgroundService && <BackgroundServiceModal onClose={() => setBackgroundService(false)} />}
       {rules && (
         <RulesModal
           data={data}

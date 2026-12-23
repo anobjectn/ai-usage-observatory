@@ -125,7 +125,10 @@ const updateRoutes = createUpdateRoutes({
   inspect: async () => { throw new Error("Browser fixtures do not run Git checks"); },
 });
 const readQuotas = async () => snapshot.quotas as unknown as Awaited<ReturnType<typeof import("../server/quota").collectQuota>>;
-const handler = createRequestHandler({ getSnapshot: read, refresh: read, refreshQuotas: readQuotas }, updateRoutes);
+const { createServiceRoutes } = await import("../server/service-routes");
+// Never asks the real service manager of this computer.
+const serviceRoutes = createServiceRoutes({ port: 0, launcherPid: null, manager: () => null });
+const handler = createRequestHandler({ getSnapshot: read, refresh: read, refreshQuotas: readQuotas }, updateRoutes, serviceRoutes);
 type Result = { passed: string[]; failed: string[] };
 let finish!: (value: Result) => void;
 const completed = new Promise<Result>((resolve) => { finish = resolve; });

@@ -3,6 +3,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync,
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import type { BackgroundServiceOption, BackgroundServiceStatus } from "../../src/types";
 import { maxRestarts } from "./crash-limit";
 
 /** Real launchd or systemd, in a copy of this working tree with its own label, port, and home.
@@ -37,6 +38,11 @@ const pid = () => {
   return running;
 };
 const answers = () => fetch(`http://127.0.0.1:${port}/`, { signal: AbortSignal.timeout(2_000) }).then((response) => response.ok, () => false);
+const origin = () => `http://127.0.0.1:${port}`;
+const readSettings = () => fetch(`${origin()}/api/service`, { signal: AbortSignal.timeout(5_000) }).then((response) => response.json() as Promise<BackgroundServiceStatus>);
+const changeSetting = (body: Partial<Record<BackgroundServiceOption, boolean>>) => fetch(`${origin()}/api/service`, {
+  method: "POST", headers: { origin: origin(), "content-type": "application/json", "x-observatory-action": "service" }, body: JSON.stringify(body),
+});
 async function until(done: () => boolean | Promise<boolean>, limitMs = 40_000) {
   const deadline = Date.now() + limitMs;
   while (Date.now() < deadline) {
@@ -67,6 +73,8 @@ beforeAll(async () => {
   mkdirSync(empty);
   writeFileSync(join(work, ".env.local"), [
     `PORT=${port}`, "QUOTA_SERVICE_ENABLED=0", "USAGE_OBSERVATORY_OFFLINE_PRICING=1",
+    // The service itself starts without this test's variables, and its settings route needs them.
+    `USAGE_OBSERVATORY_TEST_SERVICE_LABEL=${label}`, `USAGE_OBSERVATORY_TEST_SERVICE_HOME="${homeDirectory()}"`,
     `CLAUDE_CONFIG_DIR="${empty}"`, `CODEX_HOME="${empty}"`, `ANTIGRAVITY_DATA_DIRS="${empty}"`, `WARP_DB_PATH="${empty}/none"`,
   ].join("\n"));
 });
@@ -111,6 +119,26 @@ test.if(enabled)("start, options, crash restart, crash limit, and remove against
   await Bun.sleep(12_000);
   expect(await answers()).toBe(false);
   expect(service("restart", "--no-at-login", "--no-restart-on-crash").output).toContain("Start at login: off. Restart after a crash: off.");
+
+  // The app changes its own options. Only launchd needs a restart for the crash option.
+  const before = pid();
+  expect(await readSettings()).toMatchObject({ state: "active", pid: before, atLogin: false, restartOnCrash: false, crashOptionRestarts: darwin });
+  expect((await changeSetting({ atLogin: true })).status).toBe(200);
+  expect(pid()).toBe(before);
+  expect(service("status").output).toContain("Start at login: on. Restart after a crash: off.");
+  expect((await changeSetting({ restartOnCrash: true })).status).toBe(darwin ? 202 : 200);
+  expect(await until(async () => {
+    const now = await readSettings().catch(() => null);
+    return now !== null && !now.restarting && now.restartOnCrash && (now.pid !== before) === darwin;
+  })).toBe(true);
+  expect(service("status").output).toContain("Start at login: on. Restart after a crash: on.");
+  const changed = pid();
+  process.kill(changed, "SIGKILL");
+  expect(await until(async () => { const next = runningPid(); return next !== null && next !== changed && await answers(); })).toBe(true);
+  expect(JSON.parse(readFileSync(record, "utf8")).restarts).toHaveLength(1);
+  expect((await changeSetting({ atLogin: false })).status).toBe(200);
+  if (darwin) expect(existsSync(join(homeDirectory(), "Library", "LaunchAgents", `${label}.plist`))).toBe(false);
+  expect(service("status").output).toContain("Start at login: off. Restart after a crash: on.");
 
   // A start that fails does not leave the service retrying in the background.
   const launcher = join(work, "scripts", "launcher.ts");
