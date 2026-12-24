@@ -30,6 +30,7 @@ The review bundle must contain:
 - the included commit range and categorized change summary;
 - the exact proposed changelog section;
 - the exact proposed README project-at-a-glance badge group;
+- the exact proposed README **Recent changes** list;
 - the exact proposed GitHub Release notes;
 - breaking changes, migrations, and upgrade notes, explicitly saying when there
   are none;
@@ -42,6 +43,11 @@ badge group. During preparation, set the Version badge to the approved target,
 verify every other badge against its local source of truth, and include both
 exact changes in the review bundle. Do not omit either file, even when the
 non-version badges remain accurate; apply them only after approval.
+
+Also update **Recent changes** at the top of the README. Put the new version
+first with its one to three biggest changes, link it to its GitHub Release, and
+keep only the latest three versions so the list stays shorter than the text
+beside it.
 
 ### Embed check
 
@@ -168,9 +174,10 @@ pushing, or publishing.
 ## 3. Prepare and verify
 
 Change the `version` field in `package.json` to the approved target, finalize
-the approved `CHANGELOG.md` entry, and update the README Version badge to the
-same target while verifying the remaining badges. `bun.lock` does not currently
-store the root package version, so do not modify it solely for a release.
+the approved `CHANGELOG.md` entry and README **Recent changes** list, and update
+the README Version badge to the same target while verifying the remaining badges.
+`bun.lock` does not currently store the root package version, so do not modify
+it solely for a release.
 
 Run the complete verification suite. The embed check was settled during
 preparation; running it again confirms nothing changed. A non-`OK` resource the
@@ -188,7 +195,7 @@ If any command fails, stop and report the failure. Do not tag or publish a
 partially verified release.
 
 Review the final release diff and confirm it contains only the intended version,
-changelog, and any approved README badge changes:
+changelog, and any approved README badge and Recent changes edits:
 
 ```bash
 git diff -- package.json CHANGELOG.md README.md

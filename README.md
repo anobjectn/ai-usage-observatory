@@ -5,38 +5,61 @@
 ![Language](https://img.shields.io/badge/language-TypeScript-3178C6?logo=typescript&logoColor=white)
 ![Privacy](https://img.shields.io/badge/privacy-local--first%20%26%20no%20telemetry-0f766e)
 
-A local-first, read-only usage and quota tracker for Anthropic’s Claude Code, OpenAI’s Codex, and Google Antigravity, with optional Warp support.
+<table>
+<tr>
+<td width="540" valign="top">
 
-Provider dashboards show how much capacity remains. The Observatory ties that usage to the work behind it: projects, sessions, models, token composition, reasoning effort, and change over time. It runs on your machine against data already stored there. No cloud account or telemetry service is required.
+### About
 
-The optional [`quota-service`](https://github.com/anobjectn/quota-service) is a separate local service that asks each provider how much of your allowance is left. With it, the Observatory adds live headroom, reset times, credits, and quota history for Claude, Codex, Antigravity, and Warp. Without it, every usage, cost, and session view still works.
+Track usage and quotas for Claude Code, Codex, and Google Antigravity, with optional Warp support. Provider dashboards show how much capacity remains. The Observatory also shows which work used it.
 
-**New in 1.44.0** · Pin [Quick Quota Overview](#quick-quota-overview) above your work in supported browsers. The new **Dense** layout fits more providers in a smaller window.
+It reads data already on your machine and never changes it. No cloud account or telemetry.
 
-| Question | Where the answer comes from |
-| --- | --- |
-| How is my usage changing? | Daily, weekly, monthly, per-session, and five-hour activity over comparable date ranges. |
-| Which work drives it? | Claude Code, Codex, and Antigravity usage attributed to projects, sessions, and models. |
-| How are my model and effort choices shifting? | Token mix, API-equivalent cost, and provider-recorded effort beside the model that recorded it. |
-| How much capacity remains? | Provider allowance windows, resets, credits, and quota history, from the optional `quota-service`. |
-| What deserves a second look? | Outlier sessions, efficiency signals, transcript context, tool activity, and patch summaries. |
-| Which model for my next task? | Remaining quota, published cost/performance benchmarks, and how past sessions with each model went. |
+- **Trends:** usage by day, week, month, session, or five-hour block.
+- **Sources:** the projects, sessions, and models behind your usage.
+- **Model and effort:** token mix, API-equivalent cost, and recorded effort.
+- **Capacity:** allowances, resets, credits, and quota history.\*
+- **Review:** outlier sessions, transcripts, tool activity, and patch summaries.
+- **Next model:** remaining quota,\* published benchmarks, and your past results.
 
-Higher or lower usage is not treated as better. The Observatory gives you a consistent record: set a baseline, change how you work, and measure the result.
+\* Needs the optional [`quota-service`](https://github.com/anobjectn/quota-service), a separate local service that asks each provider how much of your allowance is left. Everything else works without it.
+
+Higher or lower usage is not scored as better or worse. Set a baseline, change how you work, and measure the result.
+
+</td>
+<td width="298" valign="top">
+
+### Recent changes
+
+**[1.46.0](https://github.com/anobjectn/ai-usage-observatory/releases/tag/v1.46.0)**
+
+- [Run the app in the background](docs/RUNNING.md), with optional start at login
+- See which subscription tier was active when you reached a limit
+- Select a day in a chart to reveal its quota events
+
+**[1.45.0](https://github.com/anobjectn/ai-usage-observatory/releases/tag/v1.45.0)**
+
+- Copy a ready-made agent prompt from an [Efficiency Signal](#from-a-recommendation-to-the-evidence) finding
+
+**[1.44.0](https://github.com/anobjectn/ai-usage-observatory/releases/tag/v1.44.0)**
+
+- Pin [Quick Quota Overview](#quick-quota-overview) above other apps
+
+**[Full changelog →](CHANGELOG.md)**
+
+</td>
+</tr>
+</table>
 
 ## Install and run locally
 
 Requires Git and Bun 1.3 or newer.
 
-**Operating systems:**
-
-- **macOS (primary, fully supported):** macOS 13 or newer (required by Bun 1.3+). Supports local usage analytics, `bun run start` supervision and in-app updates, Reveal in Finder / default text editor actions, the Warp local ledger, and the optional local `quota-service`.
-- **Linux (supported for core app and launcher):** Supports local usage analytics, `bun run start` supervision and in-app updates (glibc and musl `flock` lock recovery), and opening files in VS Code. macOS-only integrations (Finder/default editor actions, the default macOS Warp ledger path, and local macOS `quota-service`) degrade gracefully or can be pointed elsewhere via `WARP_DB_PATH` and `QUOTA_SERVICE_URL`.
-- **Windows (not natively supported):** Native Windows is not supported for `bun run start` or in-app updates, which rely on POSIX process groups and advisory locking. Use WSL2 for the full app, or `bun run start:server` for standalone usage without the launcher.
+- **macOS 13 or newer:** fully supported.
+- **Linux:** the core app, launcher, and in-app updates work. Files open in VS Code; Finder and default-editor actions are macOS-only. Set `WARP_DB_PATH` for Warp data and `QUOTA_SERVICE_URL` for a `quota-service`.
+- **Windows:** use WSL2. Natively, only `bun run start:server` works, without the launcher or in-app updates.
 
 ### First-time setup
-
-Clone the repository, install dependencies, and build the app once:
 
 ```bash
 git clone https://github.com/anobjectn/ai-usage-observatory.git
@@ -47,44 +70,38 @@ bun run build
 
 ### Start the app
 
-From the `ai-usage-observatory` directory, run:
-
 ```bash
 bun run start
 ```
 
-Open [http://127.0.0.1:4318](http://127.0.0.1:4318). Stop the app with Ctrl+C
-in the terminal. You do not need to reinstall or rebuild for each start.
+Open [http://127.0.0.1:4318](http://127.0.0.1:4318). Press Ctrl+C in the terminal to stop. You do
+not need to reinstall or rebuild for each start.
 
-`bun run start` runs a small launcher that supervises the server and supports in-app updates.
-To run the server without the launcher, use `bun run start:server`.
+To keep the app running after the terminal or coding agent closes, use `bun run service start`
+(macOS, or Linux with systemd). You can then turn on start at login and restart after a crash under
+**Background service** in the sidebar. See [Keep the app running in the background](docs/RUNNING.md).
 
-To keep the app running after you close the terminal or coding agent that started it, use
-`bun run service start` (macOS, or Linux with systemd). Starting at login and restarting after a
-crash are optional; switch them on under **Background service** in the sidebar. See [Keep the app running in the background](docs/RUNNING.md).
+Other ways to run it:
 
-For frontend development with Vite, run `bun run dev` and open `http://127.0.0.1:5173`.
+- `bun run start:server` runs the server without the launcher, so in-app updates are unavailable.
+- `bun run dev` runs the Vite development server at `http://127.0.0.1:5173`.
 
 All settings are optional. To change one, copy `.env.example` to `.env.local` (ignored by Git) and
 uncomment the lines you need.
 
 ### Check for and install updates
 
-**In the app:** select **Check for updates** at the bottom of the sidebar. If an
-update is available and the checkout is eligible, select **Update and restart**.
-The app checks automatically once a day as well. See the details below for
-requirements and recovery.
+**In the app:** select **Check for updates** at the bottom of the sidebar, then **Update and
+restart** if a new version is available. The app also checks once a day.
 
-**In a terminal:** from the repository directory, check the remote and compare
-your current branch with its upstream:
+**In a terminal:** see whether `main` is behind `origin/main`:
 
 ```bash
 git fetch origin
 git status -sb
 ```
 
-If `main` is behind `origin/main` and your working tree is clean, stop the app
-with Ctrl+C, then update, install dependencies, rebuild, and start it again:
+If it is behind and you have no local changes, stop the app, then run:
 
 ```bash
 git pull --ff-only origin main
@@ -93,11 +110,11 @@ bun run build
 bun run start
 ```
 
-Review `git status` before updating. The fast-forward-only pull will not merge
-divergent history; resolve local changes or branch differences before proceeding.
+The pull never merges divergent history. Resolve local changes or branch differences first. If the
+app runs in the background, use `bun run service stop` and `bun run service start` instead.
 
 <details>
-<summary>Update from the app</summary>
+<summary>Update from the app<br><br><img src="docs/screenshots/17.app-update.png" width="320" alt="The Update and restart button in the sidebar, with the new version and its commits listed above it"></summary>
 
 The update button sits at the bottom of the sidebar, above the status card. Its label names the
 next action. Point at it or focus it to see the running version, the position of `main` against
@@ -299,6 +316,10 @@ single-height capture and its wide default size so the providers fit in one row.
 Before a release, preserve the reviewed image with
 `bun run screenshot:archive -- vX.Y.Z`. The changelog must reference that
 archived copy rather than the rolling README image.
+
+The update screenshot (`17.app-update.png`) uses a sample update from 1.45.0 to
+1.46.0. To retake it, mock `/api/update/status` in the browser so no real update
+can start.
 
 For Projects captures, open `ai-usage-observatory` and scroll it into view so
 `myessentials-ui` and `PEF-Main-WP` remain outside the screenshot frame.
