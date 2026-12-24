@@ -464,6 +464,17 @@ describe("quota history summary", () => {
     expect(resolveQuotaPlan({ kind: "pool", extra: { planType: "max_5x" } }, assigned)).toEqual(assigned);
   });
 
+  test("a reading without a plan keeps the last reported one unless a newer assignment exists", () => {
+    const plan = { id: "ultra", label: "Google AI Ultra", source: "provider" as const, effectiveFrom: null };
+    const last = { plan, observedAt: 100 };
+    const assignedAt = (effectiveFrom: number) => ({ id: "pro", label: "Pro", source: "configured" as const, effectiveFrom });
+    const empty = { kind: "window", extra: {} };
+    expect(resolveQuotaPlan(empty, null, last)).toEqual({ ...plan, lastReportedAt: 100 });
+    expect(resolveQuotaPlan(empty, assignedAt(50), last)).toEqual({ ...plan, lastReportedAt: 100 });
+    expect(resolveQuotaPlan(empty, assignedAt(150), last)).toEqual(assignedAt(150));
+    expect(resolveQuotaPlan({ kind: "window", extra: { planType: "pro" } }, null, last)).toMatchObject({ id: "pro" });
+  });
+
   test("counts a reached window once per reset cycle despite timestamp jitter", () => {
     const snapshots = [
       { provider: "anthropic", capturedAt: 1, snapshotJson: JSON.stringify({kind:"window",fiveHour:{usedPercent:100,resetsAt:3_600_001},weekly:{usedPercent:20,resetsAt:604_800_000}}) },
@@ -727,6 +738,50 @@ describe("Antigravity quota", () => {
         .flatMap((row) => row.quota.kind === "windows" ? row.quota.windows.map((window) => window.id) : []);
       // The Argon window limits only Argon, so a Neon session keeps only the primary windows.
       expect(kept).toEqual(["fiveHour", "weekly", "fiveHour", "weekly"]);
+    });
+  });
+
+  test("a service that returns model windows itself needs no second read of the local database", async () => {
+    await withLocalHistory(async () => {
+      const identity = { "Gemini 4 Argon Weekly Limit": { model: "gemini-4-argon", family: "gemini" } };
+      stubFetch((url) => {
+        expect(new URL(url).searchParams.get("include")).toBe("modelWindows");
+        return { body: {
+          provider: "antigravity", earliestObservationAt: 150, historyVersion: 2, retentionDays: null, retentionMode: "forever", nextCursor: null,
+          included: ["modelWindows"],
+          observations: [{
+            schemaVersion: 1, provider: "antigravity", capturedAt: 150, observedAt: 150, timeSource: "provider", status: "ok", source: "antigravity_local",
+            plan: { id: "pro", label: "Google AI Pro", source: "provider", effectiveFrom: null }, modelWindowIdentity: identity,
+            quota: { kind: "windows", windows: [{ id: "model:Gemini 4 Argon Weekly Limit", usedPercent: 0, resetsAt: 90_000, cycleId: "reset:120000" }] },
+          }],
+        } };
+      });
+      const result = await collectRawQuotaHistory("antigravity", 0, 1_000);
+      expect(result.sourceState).toBe("connected");
+      // The local database also holds a reading at 300, which a second read would add.
+      expect(result.observations.map((row) => [row.observedAt, row.modelWindowIdentity])).toEqual([[150, identity]]);
+    });
+  });
+
+  test("history and the local fallback keep Antigravity's last reported plan", async () => {
+    const { extra: _extra, ...withoutPlan } = antigravityReading(100).snapshot;
+    const summary = summarizeQuotaHistory([
+      { provider: "antigravity", capturedAt: 1_000, snapshotJson: JSON.stringify(antigravityReading(20).snapshot) },
+      { provider: "antigravity", capturedAt: 2_000, snapshotJson: JSON.stringify(withoutPlan) },
+    ], []);
+    const reach = summary.windows.find((window) => window.provider === "antigravity" && window.window === "fiveHour")?.reaches?.[0];
+    expect(reach).toMatchObject({ reachedAt: 2_000, plan: { id: "pro", label: "Google AI Pro", source: "provider", lastReportedAt: 1_000 } });
+
+    await withLocalHistory(async () => {
+      const database = new Database(process.env.QUOTA_DB_PATH!);
+      database.run("INSERT INTO snapshots (provider, status, source, data_as_of, captured_at, snapshot_json) VALUES ('antigravity', 'ok', 'antigravity_cli', 500, 500, ?)", [JSON.stringify(withoutPlan)]);
+      database.close();
+      stubFetch(() => ({ status: 503, body: {} }));
+      // The range starts after the last reading that named the plan.
+      const result = await collectRawQuotaHistory("antigravity", 400, 1_000);
+      expect(result.observations.map((row) => row.plan)).toEqual([
+        { id: "pro", label: "Google AI Pro", source: "provider", effectiveFrom: null, lastReportedAt: 300 },
+      ]);
     });
   });
 

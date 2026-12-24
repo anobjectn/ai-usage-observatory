@@ -252,6 +252,12 @@ test("the plan falls back to the plan id, and a last-good reading says it is sta
   const card = quotaCards(quotas).find((entry) => entry.provider === "antigravity")!;
   expect(card.planLabel).toBe("Pro");
   expect(card.stateLabel).toBe("stale · 18m");
+
+  // A reading without any plan shows the last one quota-service saw, and says when.
+  delete snapshot.extra!.planType;
+  quotas.usage!.providers[0]!.plan = { id: "ultra", label: "Google AI Ultra", source: "provider", effectiveFrom: null, lastReportedAt: Date.UTC(2026, 11, 15, 9) };
+  expect(quotaCards(quotas).find((entry) => entry.provider === "antigravity")).toMatchObject({ planLabel: "Google AI Ultra" });
+  expect(renderToStaticMarkup(createElement(QuotaDials, { quotas, timeZone: "UTC" }))).toContain("last reported by the provider on Dec 15");
   expect(card.notice).toMatchObject({ kind: "wait" });
 });
 

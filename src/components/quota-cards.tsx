@@ -316,9 +316,11 @@ function ReachPattern({
   const hourMax = Math.max(1, ...hours.map((bucket) => bucket.count));
   const reachDetails = windowReachRecords({ reachedAt, reaches });
   const tierBuckets = reachTierBuckets(reachDetails);
-  const tierSource = (source: QuotaReach["plan"]["source"]) =>
+  const tierSource = (source: QuotaReach["plan"]["source"], lastReportedAt?: number) =>
     source === "provider"
-      ? "Provider reported"
+      ? lastReportedAt
+        ? `Last provider report: ${formatCompactDate(new Date(lastReportedAt).toISOString(), { timeZone, separator: ", " })}`
+        : "Provider reported"
       : source === "configured"
         ? "Configured plan assignment"
         : "No tier recorded";
@@ -389,7 +391,7 @@ function ReachPattern({
                 </time>
                 <span
                   className={`reach-pattern__tier ${reach.plan.source}`}
-                  title={tierSource(reach.plan.source)}
+                  title={tierSource(reach.plan.source, reach.plan.lastReportedAt)}
                 >
                   {quotaPlanLabel(reach.plan.label)}
                 </span>
@@ -767,10 +769,16 @@ function GlanceResets({ card }: { card: QuotaCard }) {
   );
 }
 
-function SubscriptionTier({ label }: { label: QuotaCard["planLabel"] }) {
+function SubscriptionTier({ card, timeZone }: { card: QuotaCard; timeZone: string }) {
+  const { planLabel: label, planReportedAt } = card;
   if (!label) return null;
   return (
-    <b className="quota-card__plan" title="Subscription tier reported by the provider">
+    <b
+      className="quota-card__plan"
+      title={planReportedAt
+        ? `Subscription tier last reported by the provider on ${formatCompactDate(new Date(planReportedAt).toISOString(), { timeZone, separator: ", " })}`
+        : "Subscription tier reported by the provider"}
+    >
       {label}
     </b>
   );
@@ -834,7 +842,7 @@ export function QuotaDials({
           <div className={`quota-glance__provider ${card.provider}`} key={card.provider}>
             <dt>
               {card.providerLabel}
-              <SubscriptionTier label={card.planLabel} />
+              <SubscriptionTier card={card} timeZone={timeZone} />
               {primaryWindows(card).some((bucket) => bucket.state === "ok" && glanceLeft(bucket) === 0) && (
                 <small className="quota-glance__reached">Limit reached</small>
               )}
@@ -866,7 +874,7 @@ export function QuotaDials({
               <div className="quota-card__head">
                 <span>
                   {card.providerLabel}
-                  <SubscriptionTier label={card.planLabel} />
+                  <SubscriptionTier card={card} timeZone={timeZone} />
                 </span>
                 <i>{stateLabel}</i>
               </div>

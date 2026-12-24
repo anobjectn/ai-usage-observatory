@@ -647,8 +647,7 @@ It never labels account movement as consumption by that thread. The view
 reports coverage, confidence, resolved quota cycles, same-provider local
 overlap, and the fact that external activity is unknown. Codex uses embedded
 account observations from the incremental transcript index. Claude uses
-bracketed quota history, including model-specific windows recovered from the
-local snapshot store. Antigravity uses bracketed history too, keeping only the
+bracketed quota history, including model-specific windows. Antigravity uses bracketed history too, keeping only the
 windows that limit the session's models: an Argon or partner-model window is
 left out of a Neon session, and a window with no recorded identity limits every
 Gemini model. Warp uses its monthly pool history and local query and
@@ -811,9 +810,12 @@ provider, spans at most 31 days, and uses stable cursor pagination. The response
 contains chronological version-1 normalized observations, the earliest
 available observation, retention mode, a row-ID-based `historyVersion`, and an
 optional `nextCursor`. History reads must not trigger collection.
-Model-specific windows (`model:<name>` window IDs) may appear in `/history`; the
-Observatory adds them from the local database only where `/history` lacks that
-exact observation and window, so a window is never counted twice.
+The Observatory sends `include=modelWindows` to ask for model-specific windows
+(`model:<name>` window IDs) and an optional `modelWindowIdentity` on each
+observation. A service that supports it returns `"included": ["modelWindows"]`.
+Without that field, the Observatory adds those windows from the local database
+only where `/history` lacks that exact observation and window, so a window is
+never counted twice.
 
 For compatibility with older local services, the Observatory can open a
 recognized SQLite database at `QUOTA_DB_PATH`. When the quota URL hostname is

@@ -168,14 +168,36 @@ function reportedPlan(snapshot: { kind?: unknown; extra?: unknown }): { plan: Qu
   };
 }
 
+type LastReportedPlan = { plan: QuotaPlan; observedAt: number };
+
 /** A provider-specific plan is authoritative. Effective-dated assignments fill gaps left by
- * older snapshots that contain only a generic subscription type or no tier information. */
+ * older snapshots that contain only a generic subscription type or no tier information.
+ * `last` is the plan an earlier reading reported. It fills the same gap, with its time on it,
+ * unless an assignment took effect after it. This is quota-service's own rule. */
 export function resolveQuotaPlan(
   snapshot: { kind?: unknown; extra?: unknown },
   assigned?: QuotaPlan | null,
+  last?: LastReportedPlan | null,
 ): QuotaPlan {
   const reported = reportedPlan(snapshot);
-  return reported.specific ? reported.plan : assigned ?? reported.plan;
+  if (reported.specific) return reported.plan;
+  if (last && !(assigned && (assigned.effectiveFrom ?? 0) > last.observedAt)) {
+    return { ...last.plan, lastReportedAt: last.observedAt };
+  }
+  return assigned ?? reported.plan;
+}
+
+/** Antigravity's CLI reports limits without a plan, so its readings remember the last one named.
+ * The other providers name a plan in every reading that has one. */
+function rememberReportedPlan(
+  last: LastReportedPlan | null,
+  provider: string,
+  snapshot: { kind?: unknown; extra?: unknown },
+  observedAt: number,
+): LastReportedPlan | null {
+  if (provider !== "antigravity") return last;
+  const reported = reportedPlan(snapshot);
+  return reported.specific ? { plan: reported.plan, observedAt } : last;
 }
 
 /** The full series stays server-side for insights; the browser only needs two points per
@@ -212,6 +234,7 @@ type HistoryFoldState = {
   snapshotCount: number;
   resetCount: number;
   antigravitySeen: boolean;
+  lastAntigravityPlan: LastReportedPlan | null;
 };
 
 function emptyHistoryFoldState(): HistoryFoldState {
@@ -225,6 +248,7 @@ function emptyHistoryFoldState(): HistoryFoldState {
     snapshotCount: 0,
     resetCount: 0,
     antigravitySeen: false,
+    lastAntigravityPlan: null,
   };
 }
 
@@ -239,7 +263,8 @@ function foldSnapshotRows(state: HistoryFoldState, snapshotRows: SnapshotHistory
       if (row.provider !== "anthropic" && row.provider !== "codex" && row.provider !== "antigravity") continue;
       const provider = row.provider;
       if (provider === "antigravity") state.antigravitySeen = true;
-      const plan = resolveQuotaPlan(snapshot, row.plan);
+      state.lastAntigravityPlan = rememberReportedPlan(state.lastAntigravityPlan, provider, snapshot, row.observedAt ?? row.capturedAt);
+      const plan = resolveQuotaPlan(snapshot, row.plan, provider === "antigravity" ? state.lastAntigravityPlan : null);
       for (const [window, value] of [["fiveHour", snapshot.fiveHour], ["weekly", snapshot.weekly]] as const) {
         if (!value || !Number.isFinite(Number(value.usedPercent))) continue;
         const cycleId = value.resetsAt ? String(Math.round(value.resetsAt / 60_000)) : `observed:${row.capturedAt}`;
@@ -508,13 +533,15 @@ function normalizeLocalObservation(database: Database, row: {
   dataAsOf: number | null;
   capturedAt: number;
   snapshotJson: string;
-}): QuotaObservation | null {
+}, lastPlan: { current: LastReportedPlan | null }): QuotaObservation | null {
   const observedAt = row.dataAsOf ?? row.capturedAt;
   const snapshot = JSON.parse(row.snapshotJson) as Record<string, unknown>;
   const assigned = planAt(database, row.provider, observedAt);
+  lastPlan.current = rememberReportedPlan(lastPlan.current, row.provider, snapshot, observedAt);
   const plan = resolveQuotaPlan(
     snapshot,
     assigned ? { ...assigned, source: "configured" as const } : null,
+    lastPlan.current,
   );
   const base = {
     schemaVersion: 1 as const,
@@ -535,9 +562,8 @@ function normalizeLocalObservation(database: Database, row: {
   // crosses the boundary. Rounding folds the jitter back onto the instant it belongs to.
   const cycle = (at: number | null) => at === null ? `observed:${observedAt}` : `reset:${Math.round(at / 60_000) * 60_000}`;
   if (snapshot.kind === "window") {
-    // Model-specific windows (e.g. Anthropic's per-model weekly cap) survive only in the raw
-    // snapshot: quota-service's /history normalization drops them, so the local read is the one
-    // place they can be recovered from.
+    // Model-specific windows (e.g. Anthropic's per-model weekly cap). quota-service 1.8.0 and
+    // earlier drop them from /history, so with those versions only this read recovers them.
     const modelWindows = snapshot.modelWindows && typeof snapshot.modelWindows === "object"
       ? Object.entries(snapshot.modelWindows as Record<string, unknown>)
         .map(([name, value]) => [`model:${name}`, value] as const)
@@ -597,6 +623,20 @@ function instantOrNull(value: unknown) {
   return Number.isFinite(instant) ? instant : null;
 }
 
+/** The last plan an Antigravity reading before `from` named, so a range that starts after it
+ * still knows the tier. */
+function antigravityPlanBefore(database: Database, from: number): LastReportedPlan | null {
+  const row = database.query(`SELECT snapshot_json AS snapshotJson, COALESCE(data_as_of, captured_at) AS observedAt
+    FROM snapshots WHERE provider = 'antigravity' AND snapshot_json IS NOT NULL AND status IN ('ok', 'stale')
+      AND (instr(snapshot_json, '"planType":"') > 0 OR instr(snapshot_json, '"rawPlanName":"') > 0)
+      AND COALESCE(data_as_of, captured_at) < ?
+    ORDER BY COALESCE(data_as_of, captured_at) DESC, id DESC LIMIT 1`).get(from) as
+      { snapshotJson: string; observedAt: number } | null;
+  if (!row) return null;
+  try { return rememberReportedPlan(null, "antigravity", JSON.parse(row.snapshotJson), row.observedAt); }
+  catch { return null; }
+}
+
 function readLocalRawHistory(
   provider: RawHistoryResult["provider"],
   from: number,
@@ -629,11 +669,12 @@ function readLocalRawHistory(
           id: number; provider: RawHistoryResult["provider"]; status: string; source: string;
           dataAsOf: number | null; capturedAt: number; snapshotJson: string;
         }>;
+      const lastPlan = { current: provider === "antigravity" ? antigravityPlanBefore(database, from) : null };
       return {
         available: rows.length > 0,
         provider,
         observations: rows.flatMap((row) => {
-          try { const normalized = normalizeLocalObservation(database, row); return normalized ? [normalized] : []; }
+          try { const normalized = normalizeLocalObservation(database, row, lastPlan); return normalized ? [normalized] : []; }
           catch { return []; }
         }),
         earliestObservationAt: earliest,
@@ -678,15 +719,16 @@ export async function collectRawQuotaHistory(
   const observations: QuotaObservation[] = [];
   try {
     let metadata: Omit<RawHistoryResult, "available" | "observations" | "sourceState"> | null = null;
+    let modelWindowsIncluded = false;
     do {
-      const params: Record<string, string> = { provider, from: String(from), to: String(to), limit: "5000" };
+      const params: Record<string, string> = { provider, from: String(from), to: String(to), limit: "5000", include: "modelWindows" };
       if (cursor) params.cursor = cursor;
       const response = await fetch(quotaEndpointUrl("/history", params), { signal: AbortSignal.timeout(4000) });
       if (!response.ok) throw new Error(`/history returned ${response.status}`);
       const page = await response.json() as {
         provider: string; observations: QuotaObservation[]; earliestObservationAt: number | null;
         historyVersion: number; retentionDays: number | null; retentionMode: "forever" | "finite";
-        nextCursor: string | null;
+        nextCursor: string | null; included?: string[];
       };
       if (!providerId(page.provider) || page.provider !== provider || !Array.isArray(page.observations)) {
         throw new Error("/history returned an incompatible contract");
@@ -696,10 +738,18 @@ export async function collectRawQuotaHistory(
         retentionDays: page.retentionDays, retentionMode: page.retentionMode,
       };
       observations.push(...page.observations);
+      modelWindowsIncluded = page.included?.includes("modelWindows") ?? false;
       cursor = page.nextCursor;
     } while (cursor);
-    // The service's /history contract carries no model-specific windows for most providers; its
-    // raw local database does. Reading them back keeps the connected path as informative as the
+    if (modelWindowsIncluded) {
+      const result: RawHistoryResult = {
+        available: observations.length > 0, observations, sourceState: "connected", ...metadata!,
+      };
+      if (result.available) lastRawHistory.set(provider, result);
+      return result;
+    }
+    // quota-service 1.8.0 and earlier ignore `include` and leave model-specific windows out for
+    // most providers; their raw local database has them. Reading them back keeps the connected path as informative as the
     // fallback path. A provider whose /history already returns them (Antigravity) would otherwise
     // count each one twice, so a local window is kept only when /history lacks that exact
     // (observedAt, window) pair.

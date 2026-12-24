@@ -452,15 +452,17 @@ recovery reaches the browser even when the last successful collection time stays
 
 ## Quota integration
 
-[`quota-service`](https://github.com/anobjectn/quota-service) remains an optional, separate localhost dependency. The adapter reads `/usage`, `/resets`, `/status`, bounded `/history` pages, and optional Claude lifecycle markers. Endpoint failures are independent. A recognized local SQLite database provides a read-only history fallback for older service versions, and is additionally read on the connected path for model-specific windows that the `/history` contract drops. Session quota context joins that account-level evidence to locally indexed activity episodes and never allocates provider movement to a thread: movement is reported as remaining-quota ranges per quota cycle, plus a closing balance per resource that stays valid even when movement is blanked as inconsistent. The allowance-comparison report de-duplicates account movement once per quota cycle across overlapping cohort members. It does not supply analytical cost, so two cost methodologies cannot appear for the same activity.
+[`quota-service`](https://github.com/anobjectn/quota-service) remains an optional, separate localhost dependency. The adapter reads `/usage`, `/resets`, `/status`, bounded `/history` pages, and optional Claude lifecycle markers. Endpoint failures are independent. A recognized local SQLite database provides a read-only history fallback for older service versions, and is also read on the connected path when quota-service is too old to return model-specific windows (`include=modelWindows`, echoed as `included`) itself. Session quota context joins that account-level evidence to locally indexed activity episodes and never allocates provider movement to a thread: movement is reported as remaining-quota ranges per quota cycle, plus a closing balance per resource that stays valid even when movement is blanked as inconsistent. The allowance-comparison report de-duplicates account movement once per quota cycle across overlapping cohort members. It does not supply analytical cost, so two cost methodologies cannot appear for the same activity.
 
 Antigravity reports its five-hour and weekly windows plus named model windows (`model:<name>` in
-history), each described by `extra.modelWindowIdentity` on `/usage`. `src/antigravity-quota.ts`
+history), each described by `extra.modelWindowIdentity` on `/usage` and `modelWindowIdentity` on
+`/history` observations. Its CLI reports no plan, so a reading without one keeps the last plan an
+earlier reading named, with `lastReportedAt` set to that reading's time. `src/antigravity-quota.ts`
 reads that record with quota-service's fail-closed rule, copied rather than imported: an exact
 model ID limits only that model, the partner pool limits no Gemini model, an image pool limits no
 text model, and a window with no record limits every Gemini model. A session's quota context keeps
 only the windows that limit its models, and its movement tolerance is one reporting unit (0.1
-point) plus slop. Local model-window rows are merged into `/history` only for (`observedAt`,
+point) plus slop. With quota-service 1.8.0 and earlier, local model-window rows are merged into `/history` only for (`observedAt`,
 window) pairs `/history` lacks, so no window is counted twice. Capacity rows, the orrery, the
 headroom overlay series, quota-reach markers, recent-list window boundaries, and the allowance
 capture profile read the primary five-hour and weekly windows only, exactly as for Claude and

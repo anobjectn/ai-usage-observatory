@@ -758,6 +758,8 @@ export type QuotaCard = {
   stateLabel: string;
   /** Subscription tier the provider reports on its current snapshot, e.g. "Max 5x". */
   planLabel: string | null;
+  /** Set when the current snapshot names no tier and `planLabel` is the last one reported. */
+  planReportedAt?: number;
 };
 
 /** The specific plan id wins; Anthropic's generic subscription family is the fallback. */
@@ -1027,7 +1029,9 @@ export function quotaCards(quotas: DashboardData["quotas"]): QuotaCard[] {
           usedResetCount: 0,
           usedResets: [],
           notice: quotaProviderNotice(antigravity),
-          planLabel: antigravitySnapshot?.extra?.rawPlanName?.trim() || snapshotPlanLabel(antigravitySnapshot),
+          planLabel: antigravitySnapshot?.extra?.rawPlanName?.trim() || snapshotPlanLabel(antigravitySnapshot)
+            || quotaReachPlanLabel(antigravity?.plan),
+          ...(antigravity?.plan?.lastReportedAt ? { planReportedAt: antigravity.plan.lastReportedAt } : {}),
         }]
       : []),
     {

@@ -468,6 +468,8 @@ export type QuotaProvider = {
   /** True when the newest collection failed and `snapshot` is the last
    * successful reading. `status` is then "stale". */
   servingLastGood?: boolean;
+  /** The tier quota-service resolved for this reading. Older builds omit it. */
+  plan?: QuotaPlan;
   manualEntries?: QuotaManualEntry[];
   /** Present only for Anthropic once a Claude Web credit snapshot is imported. */
   anthropicWebCredits?: AnthropicWebCredits | null;
@@ -485,6 +487,9 @@ export type QuotaPlan = {
   label: string | null;
   source: "provider" | "configured" | "unknown";
   effectiveFrom: number | null;
+  /** Set only when the reading named no plan and this one comes from an earlier
+   * reading: when the provider last reported it. */
+  lastReportedAt?: number;
 };
 export type QuotaReach = {
   reachedAt: number;
@@ -507,8 +512,8 @@ export type QuotaObservation = {
   source: string;
   plan: QuotaPlan;
   /** Which models each model window limits (`snapshot.extra.modelWindowIdentity`), as the
-   * snapshot recorded it. Only observations read from the local quota database carry it;
-   * `/history` does not. */
+   * snapshot recorded it. Observations read from the local quota database carry it, and so does
+   * `/history` when it accepts `include=modelWindows`. */
   modelWindowIdentity?: Record<string, unknown>;
   quota:
     | {

@@ -5,6 +5,16 @@ All notable changes to AI Usage Observatory are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Changed
+
+- Read quota history faster with quota-service versions that return per-model windows themselves. Older versions work as before.
+
+### Fixed
+
+- Keep showing your Antigravity plan when its newest reading does not include one. The tooltip gives the date of the last report.
+
 ## [1.46.0] - 2026-12-22
 
 ### Added
