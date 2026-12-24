@@ -5,7 +5,7 @@ All notable changes to AI Usage Observatory are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## [1.46.1] - 2026-12-24
 
 ### Changed
 
@@ -14,6 +14,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 ### Fixed
 
 - Keep showing your Antigravity plan when its newest reading does not include one. The tooltip gives the date of the last report.
+- Show "Updated to" in the update panel only while that version is running.
 
 ## [1.46.0] - 2026-12-22
 
@@ -645,6 +646,12 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   the local API cannot provide details, show the error and a Retry action instead
   of reporting the record as unavailable.
 
+[1.46.1]: https://github.com/anobjectn/ai-usage-observatory/compare/v1.46.0...v1.46.1
+[1.46.0]: https://github.com/anobjectn/ai-usage-observatory/compare/v1.45.0...v1.46.0
+[1.45.0]: https://github.com/anobjectn/ai-usage-observatory/compare/v1.44.0...v1.45.0
+[1.44.0]: https://github.com/anobjectn/ai-usage-observatory/compare/v1.43.0...v1.44.0
+[1.43.0]: https://github.com/anobjectn/ai-usage-observatory/compare/v1.42.0...v1.43.0
+[1.42.0]: https://github.com/anobjectn/ai-usage-observatory/compare/v1.41.0...v1.42.0
 [1.41.0]: https://github.com/anobjectn/ai-usage-observatory/compare/v1.40.2...v1.41.0
 [1.40.2]: https://github.com/anobjectn/ai-usage-observatory/compare/v1.40.1...v1.40.2
 [1.40.1]: https://github.com/anobjectn/ai-usage-observatory/compare/v1.40.0...v1.40.1

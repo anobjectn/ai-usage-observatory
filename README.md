@@ -1,6 +1,6 @@
 # AI Usage Observatory
 
-![Version](https://img.shields.io/badge/version-1.46.0-0f766e)
+![Version](https://img.shields.io/badge/version-1.46.1-0f766e)
 ![Runtime](https://img.shields.io/badge/runtime-Bun%201.3%2B-fbf0df?logo=bun&logoColor=black)
 ![Language](https://img.shields.io/badge/language-TypeScript-3178C6?logo=typescript&logoColor=white)
 ![Privacy](https://img.shields.io/badge/privacy-local--first%20%26%20no%20telemetry-0f766e)
@@ -31,6 +31,11 @@ Higher or lower usage is not scored as better or worse. Set a baseline, change h
 
 ### Recent changes
 
+**[1.46.1](https://github.com/anobjectn/ai-usage-observatory/releases/tag/v1.46.1)**
+
+- Faster quota history with [quota-service 1.9.0](https://github.com/anobjectn/quota-service/releases/tag/v1.9.0)
+- Your Antigravity plan stays visible when a reading leaves it out
+
 **[1.46.0](https://github.com/anobjectn/ai-usage-observatory/releases/tag/v1.46.0)**
 
 - [Run the app in the background](docs/RUNNING.md), with optional start at login
@@ -40,10 +45,6 @@ Higher or lower usage is not scored as better or worse. Set a baseline, change h
 **[1.45.0](https://github.com/anobjectn/ai-usage-observatory/releases/tag/v1.45.0)**
 
 - Copy a ready-made agent prompt from an [Efficiency Signal](#from-a-recommendation-to-the-evidence) finding
-
-**[1.44.0](https://github.com/anobjectn/ai-usage-observatory/releases/tag/v1.44.0)**
-
-- Pin [Quick Quota Overview](#quick-quota-overview) above other apps
 
 **[Full changelog →](CHANGELOG.md)**
 
