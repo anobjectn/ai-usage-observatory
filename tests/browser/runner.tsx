@@ -2127,6 +2127,26 @@ await test("update: one button; focus shows information without a check, and Esc
   } finally { fixture.unmount(); }
 });
 
+await test("update: a finished update is named only while its version is running", async () => {
+  const job = { ...baseJob, phase: "complete" as const };
+  const open = async (status: UpdateStatus) => {
+    const fixture = updateFixture({ statuses: [status] });
+    try {
+      await waitFor(() => buttonText() === "Check for updates", "Idle label missing");
+      document.querySelector<HTMLButtonElement>(".update-button")!.focus();
+      await waitFor(() => detailsText().includes("Running v1.0.0"), "Focus did not show the information panel");
+      return detailsText();
+    } finally { fixture.unmount(); }
+  };
+  const current = { ...baseStatus, job: { ...job, target: "a".repeat(40) } };
+  assert((await open(current)).includes("Updated to aaaaaaa."), "The update that installed the running version was not named");
+  const older = await open({ ...baseStatus, job });
+  assert(!older.includes("Updated to"), "An older update was shown as the running version");
+  assert(older.includes("Not checked yet"), "The panel did not offer a check in place of the older update");
+  const restart = await open({ ...baseStatus, job, launcherRestartRequired: true });
+  assert(!restart.includes("Updated to") && restart.includes("Restart the app once"), "The launcher restart note was lost");
+});
+
 await test("update: a due background check makes Update the only click", async () => {
   const fixture = updateFixture({ statuses: [{ ...baseStatus, autoCheckDue: true }, baseStatus] });
   try {
@@ -2248,6 +2268,8 @@ await test("background service: a switch saves at once, and a restart is followe
   }, async (posts) => {
     await waitFor(() => Boolean(serviceSwitch("Start at login")), "Switches missing");
     assert(!switchedOn("Start at login") && !switchedOn("Restart after a crash"), "An option looked on before it was");
+    // The dialog takes the focus one frame after it opens.
+    await waitFor(() => Boolean(document.activeElement?.closest(".service-modal")), "The dialog did not take the focus");
     serviceSwitch("Start at login")!.focus();
     serviceSwitch("Start at login")!.click();
     await waitFor(() => switchedOn("Start at login"), "Start at login did not turn on");

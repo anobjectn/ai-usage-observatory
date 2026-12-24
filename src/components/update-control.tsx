@@ -113,6 +113,10 @@ function Details({ update }: { update: UpdateUi }) {
   const { status, check, error, reconnecting, lostContact } = update;
   const job = status?.job ?? null;
   const active = jobActive(job);
+  const finished = !active && job?.phase === "complete" && !check?.eligible;
+  // The last job stays on disk. After a manual update it no longer describes the running version.
+  const finishedHere = finished && job?.target === status?.running?.commit;
+  const restartLauncher = finished && status?.launcherRestartRequired;
   return (
     <div className="update-details" id="update-details" role="region" aria-label="Update details">
       {status?.running && (
@@ -143,12 +147,12 @@ function Details({ update }: { update: UpdateUi }) {
           {!job.retryable && job.gitState !== "unchanged" && recoveryNote}
         </>
       )}
-      {!active && job?.phase === "complete" && !check?.eligible && (
-        <p>Updated to <code>{short(job.target)}</code>.{status?.launcherRestartRequired && <> Restart the app once to load the new launcher: <code>bun run start</code>, or <code>bun run service restart</code> if it runs in the background.</>}</p>
+      {(finishedHere || restartLauncher) && (
+        <p>{finishedHere && <>Updated to <code>{short(job?.target)}</code>. </>}{restartLauncher && <>Restart the app once to load the new launcher: <code>bun run start</code>, or <code>bun run service restart</code> if it runs in the background.</>}</p>
       )}
       {update.reloadNeeded && <p>The app server has updated. Reload this page to use the new version. <button className="update-inline-button" onClick={update.reload}>Reload page</button></p>}
       {!active && check && <CheckDetails check={check} status={status} onCheck={() => void update.runCheck()} />}
-      {!active && !check && !job && !error && <p>{update.checking ? "Checking origin/main…" : "Not checked yet. Click the button to compare with origin/main."}</p>}
+      {!check && !error && (!job || finished) && !finishedHere && !restartLauncher && <p>{update.checking ? "Checking origin/main…" : "Not checked yet. Click the button to compare with origin/main."}</p>}
     </div>
   );
 }
