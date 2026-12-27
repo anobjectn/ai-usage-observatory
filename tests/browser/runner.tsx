@@ -11,7 +11,7 @@ import { TimeRangeControl } from "../../src/views/chrome";
 import { QuickOverviewModal } from "../../src/components/app-modals";
 import { QuotaDials } from "../../src/components/quota-cards";
 import { geminiGuides, practiceGuides } from "../fixtures/practice-guides";
-import { antigravityDailyRows, antigravityQuotaFixture, antigravityQuotaHistory, antigravitySessionFixture, dashboardFixture, quickQuotaFixture } from "../fixtures/dashboard";
+import { antigravityDailyRows, antigravityQuotaFixture, antigravityQuotaHistory, antigravitySessionFixture, dashboardFixture, fixtureDays, quickQuotaFixture } from "../fixtures/dashboard";
 import { EffortByDay, ProviderTimeline } from "../../src/components/activity-charts";
 import { ChartPinProvider } from "../../src/components/chart-pins";
 import type { BackgroundServiceStatus, DashboardData, Session, UpdateCheck, UpdateJob, UpdateStatus } from "../../src/types";
@@ -107,6 +107,67 @@ await test("a custom day stays hourly across views and returns to the rolling ra
   await waitFor(() => !hourly() && !location.search.includes("from=") && !location.search.includes("to="), "Rolling range kept a custom bound");
   click('aside nav button[aria-label="Overview"]');
   await waitFor(() => Boolean(document.querySelector(".metric-range")), "Could not return to Overview");
+});
+
+await test("the usage strip narrows Overview to a day, returns, and remembers the full year", async () => {
+  const originalFetch = window.fetch;
+  const originalUrl = location.href;
+  const yearKey = "usage-observatory:usage-year-open";
+  localStorage.removeItem(yearKey);
+  const data = dashboardFixture();
+  // Forty days: the newest is the busiest and the day before it has no usage.
+  data.daily = fixtureDays(40, Date.parse(data.collectedAt)).flatMap((period, index) => index === 38 ? [] : [{
+    ...data.daily[0]!, period, totalTokens: (index + 1) * 1_000,
+  }]);
+  const [newest, quiet, earlier] = [data.daily.at(-1)!.period, fixtureDays(2, Date.parse(data.collectedAt))[0]!, data.daily[2]!.period];
+  window.fetch = (async (input, init) => String(input).startsWith("/api/dashboard")
+    ? Response.json(data) : originalFetch(input, init)) as typeof window.fetch;
+  history.replaceState(null, "", "?view=overview&range=7");
+  const tiles = () => document.querySelectorAll<HTMLButtonElement>(".usage-tiles--days button");
+  const tile = (date: string, grid = "days") => document.querySelector<HTMLButtonElement>(`.usage-tiles--${grid} [data-date="${date}"]`)!;
+  const range = () => new URLSearchParams(location.search);
+  root.unmount();
+  let appRoot = createRoot(rootElement);
+  try {
+    appRoot.render(<App />);
+    await waitFor(() => tiles().length === 7, "The strip did not follow the seven-day range");
+    assert(tile(newest).dataset.level === "5" && tile(quiet).dataset.level === "0", "Levels do not follow usage");
+    assert(getComputedStyle(tile(newest)).backgroundColor !== getComputedStyle(tile(quiet)).backgroundColor, "Levels look the same");
+
+    tile(newest).focus();
+    tile(newest).dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
+    await waitFor(() => document.activeElement === tile(quiet) && tile(quiet).tabIndex === 0, "Arrow key did not move the day");
+    assert([...tiles()].filter((node) => node.tabIndex === 0).length === 1, "The strip has more than one keyboard stop");
+
+    tile(quiet).click();
+    await waitFor(() => range().get("from") === quiet && range().get("to") === quiet, "Selecting a day did not set the range");
+    assert(tiles().length === 7 && tile(quiet).getAttribute("aria-pressed") === "true", "The strip lost the period it came from");
+    assert(document.querySelector(".usage-strip__return")?.textContent === "Back to last 7 days", "Wrong return label");
+    tile(quiet).click();
+    await waitFor(() => range().get("range") === "7" && !range().has("from"), "Selecting the day again did not return");
+
+    click(".usage-strip__toggle");
+    await waitFor(() => Boolean(tile(earlier, "weeks")), "The full year did not open");
+    assert(document.querySelectorAll(".usage-tiles--weeks .usage-tile").length === 365, "The year is incomplete");
+    assert(document.querySelectorAll('.usage-tiles--weeks [data-level="none"]').length === 325, "Days before collection look like quiet days");
+    assert(tile(newest, "weeks").dataset.level === tile(newest).dataset.level, "A day changed level in the year");
+    tile(earlier, "weeks").click();
+    await waitFor(() => range().get("from") === earlier, "Selecting a day in the year did not set the range");
+    click(".usage-strip__return");
+    await waitFor(() => range().get("range") === "7", "The return button did not restore the range");
+
+    appRoot.unmount();
+    appRoot = createRoot(rootElement);
+    appRoot.render(<App />);
+    await waitFor(() => document.querySelector(".usage-strip__toggle")?.getAttribute("aria-expanded") === "true", "The open year was not remembered");
+  } finally {
+    appRoot.unmount();
+    localStorage.removeItem(yearKey);
+    window.fetch = originalFetch;
+    history.replaceState(null, "", originalUrl);
+    root = createRoot(rootElement);
+    root.render(<App />);
+  }
 });
 
 await test("all six views load without a runtime error", async () => {

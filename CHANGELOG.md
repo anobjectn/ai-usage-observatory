@@ -5,6 +5,12 @@ All notable changes to AI Usage Observatory are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- See your daily token use at a glance on Overview. Brighter tiles mean more tokens, in your accent color. Select a day to inspect it, or select **Full year** for a calendar of the last 12 months. The strip follows your Agent and Path filters.
+
 ## [1.46.1] - 2026-12-24
 
 ### Changed

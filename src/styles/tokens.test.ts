@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { Glob } from "bun";
+import { accentRamp } from "../accent-ramp";
 import { defaultAccent, defaultProviderColors } from "../app/preferences";
 
 const tokens = await Bun.file(new URL("./tokens.css", import.meta.url)).text();
@@ -14,6 +15,7 @@ describe("design tokens", () => {
   test("runtime defaults match the stylesheet defaults", () => {
     // App.tsx overwrites these at runtime; the stylesheet values paint before it runs.
     expect(resolve("color-accent")).toBe(defaultAccent);
+    expect([1, 2, 3, 4, 5].map((level) => resolve(`color-usage-${level}`))).toEqual(accentRamp(defaultAccent));
     expect(resolve("color-provider-anthropic")).toBe(defaultProviderColors.anthropic);
     expect(resolve("color-provider-openai")).toBe(defaultProviderColors.openai);
     expect(resolve("color-provider-warp")).toBe(defaultProviderColors.warp);

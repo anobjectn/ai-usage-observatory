@@ -63,6 +63,8 @@ export const quotaDetailsOpenStorageKey = "usage-observatory:quota-details-open"
 
 export const quickOverviewModeStorageKey = "usage-observatory:quick-overview-mode";
 const quickOverviewDenseStorageKey = "usage-observatory:quick-overview-dense";
+export const usageYearOpenStorageKey = "usage-observatory:usage-year-open";
+
 
 export const quickOverviewShowSecondsStorageKey = "usage-observatory:quick-overview-show-seconds";
 
@@ -334,6 +336,20 @@ export function saveQuotaDetailsOpen(open: boolean) {
 }
 
 export type QuickOverviewMode = "gauges" | "grid";
+
+export function savedUsageYearOpen() {
+  try {
+    return localStorage.getItem(usageYearOpenStorageKey) === "true";
+  } catch {
+    return false;
+  }
+}
+
+export function saveUsageYearOpen(open: boolean) {
+  try {
+    localStorage.setItem(usageYearOpenStorageKey, String(open));
+  } catch {}
+}
 
 export function savedQuickOverviewDense() {
   try {

@@ -3,7 +3,7 @@
    2. Semantic roles: what every stylesheet and component consumes. A theme overrides roles
       (or the palette) and the interface follows.
    3. Scales: type, space, radius, elevation, and motion.
-   Runtime-written properties: --color-accent and --color-provider-* (App.tsx, from the
+   Runtime-written properties: --color-accent, --color-usage-* and --color-provider-* (App.tsx, from the
    Appearance settings), --type-scale-ui, --data-text-scale, and --topbar-height. */
 
 :root {
@@ -83,6 +83,14 @@
   --color-scrim-soft: color-mix(in srgb, var(--color-shadow) 40%, transparent);
   /* Interaction. The user's accent is written at runtime; interaction state only. */
   --color-accent: var(--palette-blue);
+  /* Usage tiles: the accent's hue at five fixed OKLCH lightness steps (accent-ramp.ts), written at
+     runtime with the accent. Days without usage stay neutral. */
+  --color-usage-0: color-mix(in srgb, var(--color-text) 10%, var(--color-bg));
+  --color-usage-1: #0e3683;
+  --color-usage-2: #2f5aaa;
+  --color-usage-3: #517ed1;
+  --color-usage-4: #74a3fa;
+  --color-usage-5: #aecbff;
   /* Fixed secondary emphasis that does not follow the accent: quota context, in-list links. */
   --color-highlight: var(--palette-aqua);
   /* Status: stable across any user accent. */

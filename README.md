@@ -333,6 +333,7 @@ For Projects captures, open `ai-usage-observatory` and scroll it into view so
 
 - Six connected views — Overview, Explorer, Sessions, Projects, Models, and Data — share one dataset. Date, agent, path, and cache controls carry context between them.
 - Usage by day, week, month, session, project instance, and reconstructed five-hour block, using pinned `ccusage@20.1.4`.
+- A daily usage strip on Overview, in your accent color. Brighter tiles mean more tokens. Select a day to inspect it, or open the full year.
 - Input, output, cache-read, and cache-creation tokens, with an option to exclude cache traffic.
 - Session details for Claude Code, Codex, and Google Antigravity. Open a session to see prompts, final replies, tool use, and edited files on demand.
 - Cost, model mix, and effort as model family x effort, the unit an effort label is comparable in. Missing effort labels are never shown as known data.

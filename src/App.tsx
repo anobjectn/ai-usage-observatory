@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { version as appVersion } from "../package.json";
 import { systemTimeZone } from "./reporting-time";
 import { providerFromAgent } from "./provider";
+import { accentRamp } from "./accent-ramp";
 import {
   ChevronLeft,
   ChevronRight,
@@ -255,6 +256,8 @@ export function App() {
       localStorage.setItem(accentStorageKey, accent);
     } catch {}
   }, [accent]);
+    accentRamp(accent).forEach((color, index) =>
+      document.documentElement.style.setProperty(`--color-usage-${index + 1}`, color));
   useEffect(() => {
     // The chart uses lighter shades over its dark grid until a custom provider hue is chosen.
     for (const name of ["anthropic", "openai", "warp", "antigravity"] as const) {
