@@ -2,8 +2,10 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Activity, Atom, FolderGit2, Gauge, Layers3, Orbit } from "lucide-react";
 import { type ProviderColors, type SceneEffects } from "../scene";
 import type { HeadroomProvider } from "../quota-headroom";
-import type { DashboardData, Session, SessionDetail } from "../types";
-import { carryUrlFilters, parseUrlFilters, sessionSearch } from "../url-filters";
+import type { AgentSelection } from "../agent-filter";
+import type { DateRange } from "../time-range";
+import type { DashboardData, ExplorationDimension, ExplorationMetric, Session, SessionDetail } from "../types";
+import { carryUrlFilters, parseUrlFilters, sessionSearch, writeUrlFilters } from "../url-filters";
 
 export type View =
   "overview" | "explorer" | "sessions" | "projects" | "models" | "sources";
@@ -61,10 +63,10 @@ export const sidebarCollapsedStorageKey = "usage-observatory:sidebar-collapsed";
 
 export const quotaDetailsOpenStorageKey = "usage-observatory:quota-details-open";
 
-export const quickOverviewModeStorageKey = "usage-observatory:quick-overview-mode";
-const quickOverviewDenseStorageKey = "usage-observatory:quick-overview-dense";
 export const usageYearOpenStorageKey = "usage-observatory:usage-year-open";
 
+export const quickOverviewModeStorageKey = "usage-observatory:quick-overview-mode";
+const quickOverviewDenseStorageKey = "usage-observatory:quick-overview-dense";
 
 export const quickOverviewShowSecondsStorageKey = "usage-observatory:quick-overview-show-seconds";
 
@@ -335,8 +337,6 @@ export function saveQuotaDetailsOpen(open: boolean) {
   } catch {}
 }
 
-export type QuickOverviewMode = "gauges" | "grid";
-
 export function savedUsageYearOpen() {
   try {
     return localStorage.getItem(usageYearOpenStorageKey) === "true";
@@ -350,6 +350,8 @@ export function saveUsageYearOpen(open: boolean) {
     localStorage.setItem(usageYearOpenStorageKey, String(open));
   } catch {}
 }
+
+export type QuickOverviewMode = "gauges" | "grid";
 
 export function savedQuickOverviewDense() {
   try {
@@ -437,6 +439,7 @@ export function convertLegacyViewUrl() {
   const url = new URL(window.location.href);
   if (url.searchParams.get("view") !== "limits") return;
   url.searchParams.set("view", "sources");
+  url.searchParams.set("topic", dataTopicFromUrl());
   window.history.replaceState(
     { ...window.history.state, view: "sources" },
     "",
@@ -457,17 +460,96 @@ function clearSearchKeepingFilters(url: URL) {
   return filters;
 }
 
+/** Links also render outside a browser, in tests. */
+const currentUrl = () => new URL(typeof window === "undefined" ? "http://localhost/" : window.location.href);
+
 export function sessionHref(sessionId: string) {
-  const url = new URL(typeof window === "undefined" ? "http://localhost/" : window.location.href);
+  const url = currentUrl();
   return url.pathname + sessionSearch(sessionId, parseUrlFilters(url.searchParams));
 }
 
 export function viewHref(view: View) {
-  const url = new URL(window.location.href);
+  const url = currentUrl();
   const filters = clearSearchKeepingFilters(url);
   url.searchParams.set("view", view);
   carryUrlFilters(filters, url.searchParams);
   return `${url.pathname}${url.search}`;
+}
+
+/** The groups of panels in Data, one at a time. The first is where Data opens. */
+export const dataTopics = [
+  { id: "time", label: "Time" },
+  { id: "work", label: "Projects & sessions" },
+  { id: "models", label: "Models & cost" },
+  { id: "review", label: "Session review" },
+  { id: "allowance", label: "Allowance" },
+  { id: "sources", label: "Sources" },
+] as const;
+export type DataTopic = (typeof dataTopics)[number]["id"];
+/** `anchor` names the panel to scroll to once it is on the page. */
+export type OpenTopic = (topic: DataTopic, anchor?: string) => void;
+
+export function dataTopicFromUrl(): DataTopic {
+  const params = new URLSearchParams(window.location.search);
+  if (params.get("view") === "limits") return "allowance";
+  const wanted = params.get("topic");
+  // Overview links to a comparison by its anchor alone.
+  return dataTopics.find((topic) => topic.id === wanted)?.id ?? (window.location.hash.startsWith("#pattern-") ? "review" : "time");
+}
+
+export function dataHref(topic: DataTopic, anchor?: string) {
+  return `${viewHref("sources")}&topic=${topic}${anchor ? `#${anchor}` : ""}`;
+}
+
+/** Another view on a narrower selection. What it leaves out keeps the current filter; `range: null`
+ * means all time. */
+export type Selection = { view: View; range?: DateRange | null; agent?: AgentSelection; project?: string };
+export type OpenSelection = (selection: Selection) => void;
+
+export function selectionHref({ view, range, agent, project }: Selection) {
+  const url = currentUrl();
+  const filters = parseUrlFilters(url.searchParams);
+  url.search = "";
+  url.searchParams.set("view", view);
+  if (project) url.searchParams.set("project", project);
+  writeUrlFilters(url.searchParams, {
+    ...filters,
+    ...(range === undefined ? {} : range ? { range: "custom" as const, customRange: range } : { range: "all" as const, customRange: null }),
+    ...(agent ? { agent } : {}),
+  });
+  return `${url.pathname}${url.search}`;
+}
+
+/** The project a link opened Projects on. */
+export const projectFromUrl = () => new URLSearchParams(window.location.search).get("project") ?? "";
+
+/** Searching for something else replaces the linked project, so a reload must not bring it back. */
+export function forgetProjectInUrl() {
+  const url = new URL(window.location.href);
+  if (!url.searchParams.has("project")) return;
+  url.searchParams.delete("project");
+  window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
+}
+
+export type ExplorationView = { metric: ExplorationMetric; by: ExplorationDimension };
+const explorationViewStorageKey = "usage-observatory:exploration-view";
+
+export function savedExplorationView(): ExplorationView {
+  try {
+    const saved = JSON.parse(localStorage.getItem(explorationViewStorageKey) ?? "{}") as Partial<ExplorationView>;
+    return {
+      metric: saved.metric === "cost" ? "cost" : "tokens",
+      by: saved.by === "model" || saved.by === "session" || saved.by === "effort" ? saved.by : "project",
+    };
+  } catch {
+    return { metric: "tokens", by: "project" };
+  }
+}
+
+export function saveExplorationView(view: ExplorationView) {
+  try {
+    localStorage.setItem(explorationViewStorageKey, JSON.stringify(view));
+  } catch {}
 }
 
 export function modelIdsFromUrl() {

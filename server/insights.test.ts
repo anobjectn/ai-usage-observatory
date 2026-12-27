@@ -120,7 +120,7 @@ describe("efficiency findings", () => {
     expect(groups).toHaveLength(rows.length);
     const html = renderToStaticMarkup(createElement(EfficiencyFindings, {
       insights, facets: scope, updating: false, effortBySession: new Map(),
-      onChange: () => {}, onOpenSession: () => {},
+      onChange: () => {}, onOpenSession: () => {}, onOpenTopic: () => {},
     }));
     const day = new Date(2026, 6, 1).toLocaleDateString(undefined, { month: "short", day: "numeric" });
     expect(html).toContain(`<time dateTime="2026-07-01">${day}</time>`);

@@ -265,7 +265,7 @@ Keep the dashboard tab open for live updates. Choose **Dock** to bring the panel
 
 ### From a recommendation to the evidence
 
-**Efficiency Signal** on Overview can suggest a checkpoint when high-input sessions repeatedly involve more recorded activity without higher median input per event. Try asking the agent to pause after the first working result and list what remains. Choose **Compare sessions** to open the matching group in Data.
+**Efficiency Signal** on Overview can suggest a checkpoint when high-input sessions repeatedly involve more recorded activity without higher median input per event. Try asking the agent to pause after the first working result and list what remains. Choose **Compare sessions** to open the matching group in Data, under Session review.
 
 [![An Overview checkpoint suggestion with a link to compare sessions](docs/screenshots/15.signal.png)](docs/screenshots/15.signal.png)
 
@@ -334,13 +334,15 @@ For Projects captures, open `ai-usage-observatory` and scroll it into view so
 - Six connected views — Overview, Explorer, Sessions, Projects, Models, and Data — share one dataset. Date, agent, path, and cache controls carry context between them.
 - Usage by day, week, month, session, project instance, and reconstructed five-hour block, using pinned `ccusage@20.1.4`.
 - A daily usage strip on Overview, in your accent color. Brighter tiles mean more tokens. Select a day to inspect it, or open the full year.
+- Data in six topics: Time, Projects & sessions, Models & cost, Session review, Allowance, and Sources. Each group of figures starts with the dates it covers.
+- Starting points for research in Data: your biggest day, 7 days, and 30 days by project, model, session, or effort, what changed since the previous period, long-running sessions, cost per 1M tokens over time, working hours, and the history of each model and project. Each one opens the matching view.
 - One row per repository in Projects. Other checkouts, and worktrees made by Claude Code or T3 Code, count toward it.
 - Input, output, cache-read, and cache-creation tokens, with an option to exclude cache traffic.
 - Session details for Claude Code, Codex, and Google Antigravity. Open a session to see prompts, final replies, tool use, and edited files on demand.
 - Cost, model mix, and effort as model family x effort, the unit an effort label is comparable in. Missing effort labels are never shown as known data.
 - Path rules (glob or regular expression) applied retroactively to indexed history, plus durable session tags, notes, and verdicts.
-- **Efficiency Signal** offers a checkpoint experiment on Overview when repeated high-input sessions have more recorded model activity and no higher median input per event. It needs a healthy, enabled effort index and matching session totals. Data also shows recurring input patterns without indexing, side-by-side examples, cost comparisons when prices reconcile, and individual sessions to review. A longer session may be worthwhile. The app cannot estimate savings or infer success from these counts.
-- Experimental Data analysis of allowance capture and outlier sessions.
+- **Efficiency Signal** offers a checkpoint experiment on Overview when repeated high-input sessions have more recorded model activity and no higher median input per event. It needs a healthy, enabled effort index and matching session totals. Session review in Data also shows recurring input patterns without indexing, side-by-side examples, cost comparisons when prices reconcile, and individual sessions to review. A longer session may be worthwhile. The app cannot estimate savings or infer success from these counts.
+- Experimental analysis of allowance capture and outlier sessions, in Data.
 - Refresh on startup, every 60 seconds, or on demand. If collection fails, the last good result stays visible and is marked stale.
 - Will not rm -rf your data.
 - Not your momma's or daddy's AI meter.
@@ -452,7 +454,7 @@ contains a comma is read only by the metadata and detail readers: ccusage
 reports no usage from it, and source health names it.
 
 Reasoning-effort indexing is separate, opt-in, and disabled by default. When
-enabled in Data, it scans transcripts incrementally and stores only
+enabled in Data, under Sources, it scans transcripts incrementally and stores only
 session/date/provider/model/effort categories, token buckets, observation
 counts, parser offsets and hashes, and quality counters. Session verdicts are
 stored alongside your existing tags and notes and stay on this machine too. It never stores

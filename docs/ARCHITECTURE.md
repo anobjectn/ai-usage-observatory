@@ -343,6 +343,48 @@ version; aggregate, combo, and session-digest ETags include both snapshot and in
 Data's effort facet also includes the index version in `/api/insights` because it selects whole
 sessions before existing metrics are computed.
 
+## Topics in Data
+
+Data shows one topic at a time, named by `topic` in the address (`dataTopics` in
+`src/app/preferences.ts`). Its panels sit in bands (`src/views/data/layout.tsx`), and a band's heading
+is the only place that states its dates:
+
+- **Selected dates** follows the date filter. The note says how usage is dated: on the day it
+  happened (`/api/exploration`), or whole sessions on their last active day (`/api/insights` and the
+  effort board).
+- **All history** covers everything collected, whatever the filter.
+- Allowance and Sources state the range of their own records. The date, Agent and Path filters do not
+  apply to them.
+
+The requests live in `src/views/sources.tsx`, above the topics, so what a topic loaded stays while
+another is open. Each request waits until an open topic reads it.
+
+## Starting points in Data
+
+`GET /api/exploration` builds Time, Projects & sessions and part of Models & cost in
+`server/exploration.ts`. ccusage's daily rows are the totals. The effort index has a row for each
+session, day, model and effort, and only says how to split a total. For each agent, day and model:
+
+- Index rows that add up to less than ccusage counted leave a remainder, shown as not matched to a
+  session.
+- Index rows that add up to more are scaled down to ccusage's figure.
+- Cost is ccusage's cost, split by each row's tokens at the rate card's prices.
+- Warp has no index. Its daily rows are its conversations, so those split them.
+
+`projectActivity` is not used, because it dates a whole session by its last activity. That is why a
+project's figure for a few days can differ from Projects. Worktrees under `<repo>/.claude/worktrees`
+and `.t3/worktrees/<repo>` count toward their repository here and in Projects (`repositoryGroup` in
+`src/project-grouping.ts`). An effort request that names one checkout covers the whole group.
+
+The report has two ranges. `dates` is the selection, for what changed, concentration, long-running
+sessions and working rhythm. `history` is all collected days, for the biggest periods, cost per
+million, project lifecycle and model adoption. When all time is selected, **What changed** compares
+the latest 30 days with the 30 before. With indexing off, only model and agent splits remain, and a
+Path filter returns nothing because path tags belong to sessions.
+
+Working rhythm reads session activity in ten-minute slots. Subagents count as their parent session,
+so they never look like parallel work.
+
 ## Efficiency Signal
 
 `/api/insights` reports recurring patterns separately from paginated session rules.

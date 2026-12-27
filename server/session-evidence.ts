@@ -116,3 +116,12 @@ export function getEpisodesOverlapping(from: number, to: number): Array<{
     episodes: mergeActivityEpisodes(value.timestamps).filter((episode) => episode.endAt >= from && episode.startAt <= to),
   }));
 }
+
+export type ActivitySlot = { sessionId: string; provider: EvidenceProvider; startAt: number };
+
+/** Every session's activity rounded down to fixed slots: enough to say when work happened and how
+ * many sessions ran together, without assuming what a gap between two events was. */
+export function getActivitySlots(slotMs: number): ActivitySlot[] {
+  return db.query(`SELECT DISTINCT session_id AS sessionId, provider, (occurred_at / $slot) * $slot AS startAt
+    FROM session_activity_events WHERE ${visibleActivity}`).all({ $slot: slotMs }) as ActivitySlot[];
+}

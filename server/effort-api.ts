@@ -124,7 +124,7 @@ function snapshotTimeZone(snapshot: DashboardData) {
   return snapshot.timeZone || systemTimeZone();
 }
 
-function sessionDate(session: Session, timeZone: string) {
+export function sessionDate(session: Session, timeZone: string) {
   return dateKeyInTimeZone(session.metadata?.lastActivity, timeZone)
     ?? session.period.match(/^(\d{4})[/-](\d{2})[/-](\d{2})/)?.slice(1).join("-")
     ?? null;

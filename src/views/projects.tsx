@@ -35,6 +35,8 @@ import { Empty, PageTitle } from "./chrome";
 import { filterEmptyMessage } from "../filter-summary";
 import { type DateRange, type MetricRange } from "../time-range";
 import {
+  forgetProjectInUrl,
+  projectFromUrl,
   sessionHref,
   type ProjectSummary,
   type ProjectSessionDetail,
@@ -861,7 +863,11 @@ export function Projects({
   onOpenSession: (sessionId: string) => void;
 }) {
   const [openProject, setOpenProject] = useState<string | null>(null);
-  const [query, setQuery] = useState("");
+  const [query, setQueryText] = useState(projectFromUrl);
+  const setQuery = (next: string) => {
+    setQueryText(next);
+    forgetProjectInUrl();
+  };
   const [sort, setSort] = useState("tokens-desc");
   const [projectPage, setProjectPage] = useState(1);
   const projectPageSize = 12;

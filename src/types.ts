@@ -700,6 +700,116 @@ export type DashboardData = {
   refresh: {inProgress:boolean;lastError:string|null;stale:boolean};
 };
 
+/** Data's starting points (`/api/exploration`, server/exploration.ts). Every `value` is in the
+ * requested metric. A key identifies one project, model or session across the whole report. */
+export type ExplorationMetric = "tokens" | "cost";
+export type ExplorationDates = { from: string; to: string };
+export type ExplorationDimension = "project" | "model" | "session" | "effort";
+export type ExplorationPart = { key: string; label: string; detail?: string; value: number };
+export type ExplorationBreakdown = {
+  /** Distinct projects, models, sessions or effort levels, including those past `parts`. */
+  count: number;
+  parts: ExplorationPart[];
+  /** Everything identified but past `parts`. */
+  rest: number;
+  /** Usage ccusage counted that no indexed session explains. */
+  unmatched: number;
+};
+export type ExplorationPeriod = ExplorationDates & {
+  days: number;
+  value: number;
+  /** Null where the effort index is needed and off. */
+  breakdowns: Record<ExplorationDimension, ExplorationBreakdown | null>;
+  /** The next largest spans that share no day with this one or each other. */
+  next: Array<ExplorationDates & { value: number }>;
+};
+export type ExplorationChange = { key: string; label: string; previous: number; current: number };
+export type ExplorationSession = ExplorationDates & {
+  sessionId: string;
+  project: string;
+  model: string;
+  value: number;
+  /** One entry per day with usage, oldest first. */
+  days: Array<{ date: string; value: number }>;
+  /** False for a session the dashboard no longer lists, which has no page to open. */
+  listed: boolean;
+};
+export type ExplorationConcentration = {
+  of: "days" | "sessions" | "projects";
+  count: number;
+  /** The fewest that together hold half of the usage. */
+  half: number;
+  /** Share held by the largest tenth; null below ten entries. */
+  topTenth: number | null;
+};
+export type ExplorationRatePoint = ExplorationDates & {
+  /** Priced usage only, cache always included: the same basis as `$ / Mtok` by model. */
+  tokens: number;
+  cost: number;
+  perMillion: number | null;
+  cacheReadShare: number | null;
+  topModel: string | null;
+};
+export type ExplorationModelUse = ExplorationDates & {
+  key: string;
+  label: string;
+  value: number;
+  activeDays: number;
+  /** Aligned with `adoption.buckets`. */
+  buckets: number[];
+  /** For a model out of use: the same agent's most used model in the 30 days that followed. */
+  next: string | null;
+};
+export type ExplorationProject = ExplorationDates & { key: string; label: string; value: number; activeDays: number };
+export type ExplorationCoverage = ExplorationDates & {
+  total: number;
+  /** Share of `total` matched to a session; null when a path filter leaves no total to compare. */
+  matched: number | null;
+};
+/** Every figure covers one of two ranges, so a reader never has to guess which: `history` is every
+ * collected day, and `dates` is the part of it the date filter selects. */
+export type ExplorationReport = {
+  metric: ExplorationMetric;
+  /** Whether sessions, projects and effort can be told apart. */
+  detail: "ready" | "indexing" | "off";
+  /** Whether the effort index took part. Warp is `ready` without it. */
+  indexed: boolean;
+  /** Null when the selected dates hold no collected day. */
+  dates: ExplorationCoverage | null;
+  /** Null before any usage. */
+  history: ExplorationCoverage | null;
+
+  // Of `dates`.
+  /** Against the equal period before; the latest 30 days when nothing is selected. */
+  changes: {
+    current: ExplorationDates & { value: number };
+    previous: ExplorationDates & { value: number };
+    /** False when collection began part way through the previous span. */
+    previousComplete: boolean;
+    projects: ExplorationChange[] | null;
+    models: ExplorationChange[];
+  } | null;
+  concentration: ExplorationConcentration[];
+  largestSessions: ExplorationSession[] | null;
+  multiDay: { count: number; of: number; share: number; longest: number; sessions: ExplorationSession[] } | null;
+  rhythm: {
+    /** Minutes with at least one active session, by weekday from Monday, then hour. */
+    grid: number[][];
+    activeMinutes: number;
+    parallelShare: number;
+    peak: { sessions: number; at: number };
+    /** The first recorded activity per provider: earlier hours are missing, not idle. */
+    since: Array<{ provider: "anthropic" | "codex" | "warp" | "antigravity"; date: string }>;
+  } | null;
+
+  // Of `history`.
+  /** Spans shorter than the history, so a record is always one of several candidates. */
+  periods: ExplorationPeriod[];
+  rate: { bucket: "day" | "week" | "month"; points: ExplorationRatePoint[] };
+  lifecycle: { total: number; oneDay: number; quiet: number; fresh: number; quietest: ExplorationProject[]; freshest: ExplorationProject[] } | null;
+  adoption: { bucket: "week" | "month"; buckets: ExplorationDates[]; models: ExplorationModelUse[]; more: number };
+};
+
 /** In-app update. The server and the browser share these shapes; see docs/ARCHITECTURE.md. */
 export type UpdateRelationship = "equal" | "ahead" | "behind" | "diverged" | "unknown";
 export type UpdateCheckState =

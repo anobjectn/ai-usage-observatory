@@ -1,10 +1,12 @@
 import { ArrowUpRight, ChevronLeft, ChevronRight, Lightbulb } from "lucide-react";
 import { AgentFollowUp } from "./agent-follow-up";
 import { ComboPill } from "../../components/effort";
+import type { OpenTopic } from "../../app/preferences";
 import { type DecodedSessionEffort } from "../../hooks/use-effort";
 import { familyOf } from "../../model-family";
 import { readableDate } from "../../time-range";
 import { compactTokens, type DataFacets, type Insights, percent, providerColor, providerLabel, sessionHref, shortDate } from "./insights";
+import { TopicLink } from "./layout";
 
 export function EfficiencyFindings({
   updating,
@@ -12,18 +14,16 @@ export function EfficiencyFindings({
   facets,
   onChange,
   onOpenSession,
+  onOpenTopic,
   effortBySession,
-  aside,
 }: {
   updating: boolean;
   insights: Insights;
   facets: DataFacets;
   onChange: (next: Partial<DataFacets>) => void;
   onOpenSession: (sessionId: string) => void;
+  onOpenTopic: OpenTopic;
   effortBySession: Map<string, DecodedSessionEffort>;
-  /** Rendered beside the findings list. Both read the same facets, so they belong to one section
-   * rather than two stacked ones. */
-  aside?: React.ReactNode;
 }) {
   const { rules, groups, groupPage, groupPages, totals } = insights.efficiency;
   const active = rules.find((rule) => rule.id === facets.finding);
@@ -33,13 +33,13 @@ export function EfficiencyFindings({
       <header className="data-section__head">
         <div>
           <span className="overline">SESSION REVIEW</span>
-          <h2>Individual sessions</h2>
+          <h3>Individual sessions</h3>
         </div>
         <p>
           Each rule uses whole sessions, including cache activity. Each group needs five sessions
           with the same provider and model family.
-          {" "}Compare <a className="text-link" href="#model-breakdown">models</a> or{" "}
-          <a className="text-link" href="#effort-analysis">model × effort</a> before changing defaults.
+          {" "}Compare <TopicLink className="text-link" topic="models" anchor="model-breakdown" onOpenTopic={onOpenTopic}>models</TopicLink> or{" "}
+          <TopicLink className="text-link" topic="models" anchor="effort-analysis" onOpenTopic={onOpenTopic}>model × effort</TopicLink> before changing defaults.
         </p>
       </header>
 
@@ -80,8 +80,7 @@ export function EfficiencyFindings({
       )}
 
       {updating && <p className="data-updating" role="status">Updating session findings…</p>}
-      <div className={aside ? "findings-split" : undefined}>
-        <div className="findings-split__list" aria-busy={updating}>
+      <div className="finding-results" aria-busy={updating}>
       {groups.length === 0 ? (
         <p className="data-empty">
           No session matches {active ? "this rule" : "a review rule"}. Try a longer date range or change the session type.
@@ -164,8 +163,6 @@ export function EfficiencyFindings({
           </button>
         </nav>
       )}
-        </div>
-        {aside && <div className="findings-split__aside">{aside}</div>}
       </div>
     </section>
   );

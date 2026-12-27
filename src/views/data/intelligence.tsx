@@ -1,109 +1,67 @@
 import { Activity, AlertTriangle } from "lucide-react";
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, type ReactNode } from "react";
 import type { DashboardData } from "../../types";
-import { agentSelectionParams, familyTokenLabel, type AgentSelection } from "../../agent-filter";
+import { familyTokenLabel } from "../../agent-filter";
+import type { OpenTopic } from "../../app/preferences";
 import { useEffortAggregate, useEffortRefreshOnIndexChange } from "../../hooks/use-effort";
-import { RecurringPatterns } from "./recurring";
-import { EfficiencyFindings } from "./efficiency";
-import { FacetBar } from "./facets";
-import { type DataFacets, useInsights } from "./insights";
-import { OutlierSessions } from "./outliers";
-import { AllowanceProfiles } from "./profiles";
-import { CacheComposition, InferenceVolume, ModelBreakdown } from "./signals";
-import { EffortProvenance, ReasoningEffortAnalysis, useReasoningEffort } from "./effort";
+import { repositoryGroup } from "../../project-grouping";
 import type { DateRange, MetricRange } from "../../time-range";
+import { AgentEffort } from "./agent-effort";
+import { EfficiencyFindings } from "./efficiency";
+import { ReasoningEffortAnalysis, useReasoningEffort } from "./effort";
+import { ExplorationPanels, MeasureControl, type ExplorationFilters, type ExplorationState, type Openers } from "./exploration";
+import { CostRate, ModelAdoption } from "./exploration-history";
+import { FacetBar } from "./facets";
+import { type DataFacets, type Insights, useInsights } from "./insights";
+import { AllHistory, SelectedDates, TopicHead } from "./layout";
+import { OutlierSessions } from "./outliers";
+import { RecurringPatterns } from "./recurring";
+import { CacheComposition, InferenceVolume, ModelBreakdown } from "./signals";
 
 function agentSummary(providers: string[], modelFamilies: string[]) {
   if (providers.length === 0 && modelFamilies.length === 0) return "all agents";
   return [...providers, ...modelFamilies.map(familyTokenLabel)].join(" + ");
 }
 
-export function UsageIntelligence({
-  data,
-  days,
-  dateRange,
-  agent,
-  pathTag,
-  showCache,
-  facets,
-  onFacets,
-  patternTarget,
-  onWiden,
-  onRated,
-  onOpenSession,
-}: {
+export type AnalysisInput = ExplorationFilters & {
   data: DashboardData;
   days: MetricRange;
-  dateRange: DateRange | null;
-  agent: AgentSelection;
-  pathTag: string;
-  showCache: boolean;
   facets: DataFacets;
   onFacets: (next: Partial<DataFacets>) => void;
-  patternTarget: string | null;
-  onWiden: () => void;
-  onRated: () => void;
-  onOpenSession: (sessionId: string) => void;
-}) {
-  const { providers, modelFamilies } = useMemo(() => agentSelectionParams(agent), [agent]);
-  const effort = useReasoningEffort({
-    days,
-    dateRange,
-    providers,
-    modelFamilies,
-    agentSummary: agentSummary(providers, modelFamilies),
-    pathTag,
-    facets,
-  });
-  const { insights, error, changingScope, updatingPolicy, updatingFindings } = useInsights(
+  /** Which topics are open: each loads only what its panels read. */
+  uses: { insights: boolean; models: boolean; sessions: boolean };
+};
+
+/** The session comparisons behind Models & cost, Session review and Allowance. */
+export function useAnalysis({ data, days, dateRange, providers, modelFamilies, pathTag, showCache, facets, onFacets, uses }: AnalysisInput) {
+  const summary = agentSummary(providers, modelFamilies);
+  const effort = useReasoningEffort({ days, dateRange, providers, modelFamilies, agentSummary: summary, pathTag, facets, board: uses.models, sessions: uses.sessions });
+  const { insights, ...state } = useInsights(
     { days, dateRange, providers, modelFamilies, pathTag, showCache, collectedAt: data.collectedAt,
       rateCard: data.rateCard, unpricedModels: data.unpricedModels,
       quotasCollectedAt: data.quotas.collectedAt, quotaRevision: data.quotaRevision,
       indexKey: effort.status ? `${effort.status.indexVersion}-${effort.status.phase}` : undefined },
     facets,
+    uses.insights,
   );
-  const focused = useRef<string | null>(null);
-  useEffect(() => {
-    if (!patternTarget) {
-      focused.current = null;
-      return;
-    }
-    if (changingScope || !insights || focused.current === patternTarget) return;
-    const target = document.getElementById(`pattern-${patternTarget}`) ?? document.getElementById("patterns");
-    target?.focus({ preventScroll: true });
-    target?.scrollIntoView({ block: "center" });
-    focused.current = patternTarget;
-  }, [changingScope, insights, patternTarget]);
-  // Only projects with effort evidence in the current scope, ordered by in-scope volume so the
-  // projects worth comparing are first. The dashboard's project list is all-time and ignores the
-  // range, agent, and path-tag filters, so most of its entries would open an empty board.
-  // The evidence rows are keyed by each observation's own working directory, but the board filters
-  // by the session's, so a session that moved into a subdirectory adds a key the board can never
-  // match; intersecting with the session-keyed project list drops it. Labels are disambiguated:
-  // two working directories can share a last path segment.
-  const projectOptions = useMemo(() => {
-    const sessionProjects = new Set(data.projects.map((project) => project.name));
-    const ranked = (effort.projectRows ?? [])
-      .filter((row) => sessionProjects.has(row.key) && row.summary.observedObservations + row.summary.unknownObservations > 0)
-      .sort((a, b) => b.summary.eligibleTokens - a.summary.eligibleTokens)
-      .map((row) => row.key);
-    // A selection that falls out of scope stays listed, so the picker never misstates the board.
-    if (effort.project !== "all" && !ranked.includes(effort.project)) ranked.push(effort.project);
-    const shortOf = (id: string) => id.split("/").filter(Boolean).at(-1) ?? id;
-    const counts = new Map<string, number>();
-    for (const id of ranked) counts.set(shortOf(id), (counts.get(shortOf(id)) ?? 0) + 1);
-    return ranked.map((id) => {
-      const parts = id.split("/").filter(Boolean);
-      const short = shortOf(id);
-      return {
-        id,
-        label: (counts.get(short) ?? 0) > 1 ? parts.slice(-2).join("/") : short,
-      };
-    });
-  }, [data.projects, effort.projectRows, effort.project]);
-  const modelEffort = useEffortAggregate("model", {});
-  useEffortRefreshOnIndexChange(effort.status?.indexVersion, [modelEffort.load]);
+  const agentEffort = useEffortAggregate("model", { providers, modelFamilies, pathTag }, uses.models);
+  useEffortRefreshOnIndexChange(effort.status?.indexVersion, [agentEffort.load]);
+  // A second tab can disable indexing before this tab's status poll succeeds.
+  // Never expose retained analysis while either response reports a disabled index.
+  const withheld = insights?.facets.effortAvailable === false;
+  return {
+    ...state, insights, effort, facets, onFacets, withheld,
+    disabled: withheld || effort.status?.enabled === false,
+    agentEffort: agentEffort.data,
+    scope: [summary, pathTag === "all" ? "all path tags" : pathTag, showCache ? "cache included" : "cache excluded"].join(" · "),
+  };
+}
 
+export type Analysis = ReturnType<typeof useAnalysis>;
+
+/** The session filters, then the panels they narrow. */
+function AnalysisPanels({ analysis, children }: { analysis: Analysis; children: (insights: Insights) => ReactNode }) {
+  const { insights, error, changingScope, disabled, facets, onFacets, scope } = analysis;
   if (error) {
     return (
       <section className="panel intelligence-empty">
@@ -120,75 +78,114 @@ export function UsageIntelligence({
       </section>
     );
   }
-
-  // A second tab can disable indexing before this tab's status poll succeeds.
-  // Never expose retained analysis while either response reports a disabled index.
-  const disabled = !insights.facets.effortAvailable || effort.status?.enabled === false;
-  const effortUnavailable = facets.effort !== "all" && disabled;
   return (
     <>
-      <section className="intelligence-heading">
-        <span className="overline">USAGE INTELLIGENCE · LOCAL-FIRST · EXPERIMENTAL</span>
-        <h2>How you used your models</h2>
-        <p>
-          Explore local usage counts, account readings and any ratings you recorded. The comparisons
-          use these measurements without inspecting prompts, files or command text.
-        </p>
-      </section>
-      <AllowanceProfiles
-        updating={updatingPolicy}
-        profiles={insights.profiles}
-        modelEffort={disabled ? null : modelEffort.data}
-        effortStatus={disabled && effort.status ? { ...effort.status, enabled: false } : effort.status}
-        policy={facets.policy}
-        onPolicyChange={(policy) => onFacets({ policy })}
-      />
-      <FacetBar
-        effortDisabled={disabled}
-        changingScope={changingScope}
-        facets={facets}
-        onChange={onFacets}
-        insights={insights}
-        agentSummary={agentSummary(providers, modelFamilies)}
-        days={days}
-        dateRange={dateRange}
-        pathTag={pathTag}
-        showCache={showCache}
-      />
-      {changingScope ? <p role="status">Updating results for these filters…</p> : effortUnavailable ? (
+      <FacetBar effortDisabled={disabled} changingScope={changingScope} facets={facets} onChange={onFacets} insights={insights} scope={scope} />
+      {changingScope ? <p role="status">Updating results for these filters…</p> : disabled && facets.effort !== "all" ? (
         <p role="status" id="patterns" tabIndex={-1}>
           Effort indexing is off. We can’t match sessions to the selected effort.{" "}
           <button type="button" className="text-link" onClick={() => onFacets({ effort: "all", findingPage: 1 })}>
             Clear effort filter
           </button>
         </p>
-      ) : (
-        <>
-          <RecurringPatterns range={dateRange} preset={days} indexKey={insights.facets.indexKey} filtered={facets.effort !== "all" || facets.outliers !== "all"}
-            report={insights.efficiency.recurring} data={data} target={patternTarget}
-            onWiden={["1", "3", "7", "14"].includes(days) ? onWiden : undefined}
-            onRated={() => { onRated(); void effort.board.load(); }} onOpenSession={onOpenSession} />
-          <EfficiencyFindings
-            updating={updatingFindings}
-            insights={insights}
-            facets={facets}
-            onChange={onFacets}
-            onOpenSession={onOpenSession}
-            effortBySession={disabled ? new Map() : effort.decoded}
-            aside={disabled ? <p className="effort-empty" id="effort-analysis" tabIndex={-1}>Effort indexing is off.</p> :
-              <ReasoningEffortAnalysis effort={effort} projects={projectOptions} />}
-          />
-          <section className="measure-grid">
+      ) : children(insights)}
+    </>
+  );
+}
+
+type TopicProps = { data: DashboardData; dateRange: DateRange | null; history: DateRange | null; analysis: Analysis; onOpenTopic: OpenTopic };
+
+export function ModelsTopic({ data, dateRange, history, analysis, exploration, onOpenTopic: _, ...openers }: TopicProps & Openers & { exploration: ExplorationState }) {
+  const { effort, disabled } = analysis;
+  // Only projects with effort evidence in the current scope, ordered by in-scope volume so the
+  // projects worth comparing are first. The dashboard's project list is all-time and ignores the
+  // range, agent, and path-tag filters, so most of its entries would open an empty board.
+  // The evidence rows are keyed by each observation's own working directory, but the board filters
+  // by the session's, so a session that moved into a subdirectory adds a key the board can never
+  // match; intersecting with the session-keyed project list drops it.
+  const projectOptions = useMemo(() => {
+    const listed = new Set(data.projects.map((project) => repositoryGroup(project.name).key));
+    const options = new Map<string, { id: string; label: string; tokens: number }>();
+    for (const { key: folder, summary } of effort.projectRows ?? []) {
+      const { key, label } = repositoryGroup(folder);
+      if (!listed.has(key) || summary.observedObservations + summary.unknownObservations === 0) continue;
+      const option = options.get(key) ?? { id: key, label, tokens: 0 };
+      options.set(key, { ...option, tokens: option.tokens + summary.eligibleTokens });
+    }
+    // A selection that falls out of scope stays listed, so the picker never misstates the board.
+    if (effort.project !== "all" && !options.has(effort.project)) options.set(effort.project, { id: effort.project, label: effort.project, tokens: 0 });
+    return [...options.values()].sort((a, b) => b.tokens - a.tokens);
+  }, [data.projects, effort.projectRows, effort.project]);
+  return (
+    <>
+      <TopicHead>Which models you ran, how much effort they were set to, and what they cost.</TopicHead>
+      <SelectedDates range={dateRange ?? history} counts="sessions">
+        <AnalysisPanels analysis={analysis}>{(insights) => (
+          <div className="measure-grid">
+            <ModelBreakdown insights={insights} />
             <InferenceVolume insights={insights} />
             <CacheComposition insights={insights} />
-            <ModelBreakdown insights={insights} />
-          </section>
-          <OutlierSessions insights={insights} onOpenSession={onOpenSession} />
-        </>
-      )}
-      {!changingScope && (!insights.facets.effortAvailable && effort.status?.enabled
-        ? <p role="status" className="effort-empty">Indexing is off. Waiting for the latest privacy settings.</p>
-        : <EffortProvenance effort={effort} />)}
+            {disabled ? <p className="effort-empty" id="effort-analysis" tabIndex={-1}>Effort indexing is off.</p>
+              : <ReasoningEffortAnalysis effort={effort} projects={projectOptions} />}
+          </div>
+        )}</AnalysisPanels>
+      </SelectedDates>
+      <AllHistory range={history} note="The date, session type and model × effort filters do not change this.">
+        <ExplorationPanels exploration={exploration}>{(report) => (
+          <div className="measure-grid">
+            <ModelAdoption report={report} openers={openers} controls={<MeasureControl exploration={exploration} />} />
+            <CostRate report={report} openers={openers} />
+            <AgentEffort aggregate={disabled ? null : analysis.agentEffort} status={disabled && effort.status ? { ...effort.status, enabled: false } : effort.status} />
+          </div>
+        )}</ExplorationPanels>
+      </AllHistory>
+    </>
+  );
+}
+
+export function ReviewTopic({ data, days, dateRange, history, analysis, patternTarget, onWiden, onRated, onOpenSession, onOpenTopic }: TopicProps & {
+  days: MetricRange;
+  patternTarget: string | null;
+  onWiden: () => void;
+  onRated: () => void;
+  onOpenSession: (sessionId: string) => void;
+}) {
+  const { insights, changingScope, updatingFindings, disabled, effort, facets, onFacets } = analysis;
+  const focused = useRef<string | null>(null);
+  useEffect(() => {
+    if (!patternTarget) {
+      focused.current = null;
+      return;
+    }
+    if (changingScope || !insights || focused.current === patternTarget) return;
+    const target = document.getElementById(`pattern-${patternTarget}`) ?? document.getElementById("patterns");
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView({ block: "center" });
+    focused.current = patternTarget;
+  }, [changingScope, insights, patternTarget]);
+  return (
+    <>
+      <TopicHead>Patterns that repeat across sessions, and single sessions worth opening.</TopicHead>
+      <SelectedDates range={dateRange ?? history} counts="sessions">
+        <AnalysisPanels analysis={analysis}>{(insights) => (
+          <>
+            <RecurringPatterns range={dateRange} preset={days} indexKey={insights.facets.indexKey} filtered={facets.effort !== "all" || facets.outliers !== "all"}
+              report={insights.efficiency.recurring} data={data} target={patternTarget}
+              onWiden={["1", "3", "7", "14"].includes(days) ? onWiden : undefined}
+              onRated={onRated} onOpenSession={onOpenSession} />
+            <EfficiencyFindings
+              updating={updatingFindings}
+              insights={insights}
+              facets={facets}
+              onChange={onFacets}
+              onOpenSession={onOpenSession}
+              onOpenTopic={onOpenTopic}
+              effortBySession={disabled ? new Map() : effort.decoded}
+            />
+            <OutlierSessions insights={insights} onOpenSession={onOpenSession} />
+          </>
+        )}</AnalysisPanels>
+      </SelectedDates>
     </>
   );
 }

@@ -149,7 +149,7 @@ select {
   min-height: 42px;
 }
 
-.panel-heading h2 {
+.panel-heading :is(h2,h3) {
   font-size: var(--text-lg);
   letter-spacing: -.025em;
   margin: var(--space-1) 0 0;
@@ -168,6 +168,8 @@ select {
   align-items: center;
   gap: var(--space-1-5);
   color: var(--color-text-muted);
+  font: var(--text-2xs) var(--font-label);
+  white-space: nowrap;
 }
 
 .method-chip i {

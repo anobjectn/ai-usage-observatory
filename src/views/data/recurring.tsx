@@ -129,7 +129,7 @@ export function RecurringPatterns({ report, data, onOpenSession, onRated, onWide
   return (
     <section className="data-section patterns" id="patterns" tabIndex={-1}>
       <header className="data-section__head">
-        <div><span className="overline">EFFICIENCY SIGNAL</span><h2>Recurring patterns</h2></div>
+        <div><span className="overline">EFFICIENCY SIGNAL</span><h3>Recurring patterns</h3></div>
         <p>Compare tasks with the same goal. Check the result and any extra work.
           Input includes cache writes and excludes cache reads. Cost includes all token types, even when you hide cache reads.</p>
       </header>
@@ -146,7 +146,7 @@ export function RecurringPatterns({ report, data, onOpenSession, onRated, onWide
         return (
           <article className="pattern" key={pattern.id} id={`pattern-${pattern.id}`} tabIndex={-1}>
             <span className="overline"><PatternScope pattern={pattern} range={range} preset={preset} /></span>
-            <h3>{patternTitle(pattern)}</h3>
+            <h4>{patternTitle(pattern)}</h4>
             <PatternExplanation pattern={pattern} />
             <CostExplanation pattern={pattern} />
             <AgentFollowUp provider={pattern.provider} model={pattern.family} includeCost={Boolean(pattern.cost)} evidence={{ pattern, range }}

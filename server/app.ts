@@ -3,6 +3,7 @@ import { isAbsolute, relative, resolve } from "node:path";
 import { getSnapshot, refresh, refreshQuotas, syncLatestAntigravityEffort } from "./collector";
 import { comparisonPricingKey } from "../src/token-types";
 import { buildInsights, resolveScope } from "./insights";
+import { buildExploration, explorationEvidence, resolveExplorationScope } from "./exploration";
 import { currentAnthropicCreditsSeq, dailyHeadroomQuotaSeries, extractAcknowledgedAnthropicWebCredits, importAnthropicWebCredits } from "./quota";
 import { getSessionDetail } from "./session-detail";
 import { getSessionQuotaContext } from "./session-quota-context";
@@ -99,6 +100,14 @@ async function api(request: Request, url: URL, services: Services) {
     const key = effortEtag(["/api/insights", snapshot.collectedAt, comparisonPricingKey(snapshot.rateCard, snapshot.unpricedModels), snapshot.quotas?.collectedAt ?? "", snapshotQuotaRevision(snapshot), status.indexVersion, status.phase, status.quality, JSON.stringify(scope)]);
     if (request.headers.get("if-none-match") === key) return new Response(null, { status: 304, headers: { "Cache-Control": "private, no-cache", ETag: key } });
     return Response.json(buildInsights(snapshot as unknown as import("../src/types").DashboardData, scope), { headers: { "Cache-Control": "private, no-cache", ETag: key } });
+  }
+  if (request.method === "GET" && path === "/api/exploration") {
+    const snapshot = await services.getSnapshot({ allowCachedDuringRefresh: true });
+    const scope = resolveExplorationScope(url.searchParams);
+    const status = buildEffortStatus();
+    const etag = effortEtag([path, snapshot.collectedAt, comparisonPricingKey(snapshot.rateCard, snapshot.unpricedModels), status.indexVersion, status.phase, JSON.stringify(scope)]);
+    return conditionalBody(request, etag, () => memoizedBody(etag, () =>
+      buildExploration(snapshot as unknown as import("../src/types").DashboardData, scope, explorationEvidence(status.phase))));
   }
   if (request.method === "GET" && path === "/api/effort/status") {
     const status = buildEffortStatus();

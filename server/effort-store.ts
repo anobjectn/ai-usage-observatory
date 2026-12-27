@@ -529,6 +529,36 @@ export function queryEffortCombosBySession(query: Omit<EffortQuery, "group">): E
   });
 }
 
+/** One indexed session, day, model and effort. The only grain that says which session spent a
+ * day's tokens: dashboard sessions carry one date, their last. */
+export type UsageIndexRow = {
+  sessionId: string;
+  agent: string;
+  cwd: string | null;
+  day: string;
+  model: string;
+  effort: string | null;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheCreationTokens: number;
+};
+
+const usageIndexQuery = db.query(`SELECT u.session_id AS sessionId, p.agent AS agent, p.cwd AS cwd,
+    u.occurred_on AS day, u.model AS model, NULLIF(u.effort, '') AS effort,
+    u.input_tokens AS inputTokens, u.output_tokens AS outputTokens,
+    u.cache_read_tokens AS cacheReadTokens, u.cache_creation_tokens AS cacheCreationTokens
+  FROM session_effort_usage u
+  JOIN session_paths p ON p.session_id = u.session_id
+  WHERE u.occurred_on <> '' AND u.model <> ''`);
+
+/** Subagent files read under the session that started them. */
+export function queryUsageIndex(): UsageIndexRow[] {
+  const families = getSessionFamilies();
+  return (usageIndexQuery.all() as UsageIndexRow[])
+    .map((row) => ({ ...row, sessionId: families.get(row.sessionId) ?? row.sessionId }));
+}
+
 const sessionUnknownObservationsQuery = db.query(`SELECT u.session_id AS key, SUM(u.observations) AS observations
   FROM session_effort_usage u WHERE u.effort = '' GROUP BY u.session_id`);
 

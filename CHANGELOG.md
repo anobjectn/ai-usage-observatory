@@ -9,10 +9,12 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Added
 
+- Find where to look first in your history. **Data** now shows your biggest day, 7 days, and 30 days, broken up by project, model, session, or effort. It also shows what changed since the previous period, how few days, sessions, and projects made up half of your use, sessions that ran over several days, cost per 1M tokens over time, your working hours, when each model came into use, and which projects are new or have gone quiet. Select a date, project, model, or session to open it with those filters. Projects, sessions, and effort need effort indexing.
 - See your daily token use at a glance on Overview. Brighter tiles mean more tokens, in your accent color. Select a day to inspect it, or select **Full year** for a calendar of the last 12 months. The strip follows your Agent and Path filters.
 
 ### Changed
 
+- Find related figures together in **Data**. It is now six topics: Time, Projects & sessions, Models & cost, Session review, Allowance, and Sources. Each group of figures starts with the dates it covers, so you can see what follows the date filter and what always covers all history. Effort by agent moved from the allowance cards to Models & cost, and the indexing controls moved to Sources.
 - See a repository as one project. **Projects** now counts Claude Code and T3 Code worktrees toward the repository they belong to, including in its effort chart.
 
 ## [1.46.1] - 2026-12-24

@@ -202,7 +202,7 @@ export function EffortCoverage({
 }
 
 const stateCopy: Record<string, string> = {
-  disabled: "Enable transcript-derived effort indexing in Data.",
+  disabled: "Enable transcript-derived effort indexing in Data, under Sources.",
   error: "Effort indexing reported an error; the last derived result is unchanged.",
   unavailable: "No supported effort metadata was found in this scope.",
 };

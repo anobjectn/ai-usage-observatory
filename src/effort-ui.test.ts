@@ -243,40 +243,27 @@ describe("effort-only day series", () => {
   });
 });
 
-describe("Antigravity effort on the allowance card and the board", () => {
+describe("effort by agent and the board", () => {
   const status = {
     enabled: true, phase: "ready", quality: "ok", parserVersion: 1, indexVersion: 1, indexedAt: null, error: null,
     progress: null, parseErrors: 0, contextGaps: 0, skippedBytes: 0,
   } as const;
   const summary = foldEffort([{ effort: "high", observations: 4, tokens: 1_000 }], { eligibleTokens: 1_000, unknownObservations: 0, quality: "ok" });
+  const aggregate = { group: "model" as const, rows: [{ key: "gemini-4-neon", label: "gemini-4-neon", summary }], total: summary, status };
 
-  test("the Antigravity card's effort pie counts Gemini model rows", async () => {
-    const { AllowanceProfiles } = await import("./views/data/profiles");
-    const markup = renderToStaticMarkup(createElement(AllowanceProfiles, {
-      updating: false,
-      profiles: [{ id: "allowance-capture-antigravity", policy: "capture", score: null, band: null, confidence: "low", explanation: "", rubricVersion: "1", components: [] }],
-      modelEffort: { group: "model", rows: [{ key: "gemini-4-neon", label: "gemini-4-neon", summary }], total: summary, status },
-      policy: "capture",
-      onPolicyChange: () => {},
-    }));
-    expect(markup).not.toContain("No supported effort metadata was found in this scope.");
-    expect(markup).toContain("Antigravity recorded effort distribution: High 100%");
+  test("Antigravity's row counts Gemini model rows, and agents without effort are left out", async () => {
+    const { AgentEffort } = await import("./views/data/agent-effort");
+    const markup = renderToStaticMarkup(createElement(AgentEffort, { aggregate, status }));
+    expect(markup).toContain("Antigravity<span>1K tokens · recorded in 100% of 4 observations");
+    expect(markup).not.toContain("Codex");
   });
 
-  test("allowance cards hide stale derived effort immediately when indexing is disabled", async () => {
-    const { AllowanceProfiles } = await import("./views/data/profiles");
+  test("a disabled index hides effort that was already loaded", async () => {
+    const { AgentEffort } = await import("./views/data/agent-effort");
     const disabled = { ...status, enabled: false, phase: "disabled" as const, quality: "stale" as const };
-    const markup = renderToStaticMarkup(createElement(AllowanceProfiles, {
-      updating: false,
-      profiles: [{ id: "allowance-capture-antigravity", policy: "capture", score: null, band: null, confidence: "low", explanation: "", rubricVersion: "1", components: [] }],
-      modelEffort: { group: "model", rows: [{ key: "gemini-4-neon", label: "gemini-4-neon", summary }], total: summary, status },
-      effortStatus: disabled,
-      policy: "capture",
-      onPolicyChange: () => {},
-    }));
-    expect(markup).toContain("Enable transcript-derived effort indexing in Data.");
-    expect(markup).not.toContain("Antigravity recorded effort distribution");
-    expect(markup).not.toContain("TOP MODEL");
+    const markup = renderToStaticMarkup(createElement(AgentEffort, { aggregate, status: disabled }));
+    expect(markup).toContain("Enable transcript-derived effort indexing in Data, under Sources.");
+    expect(markup).not.toContain("Antigravity");
   });
 
   test("a comparable combo whose led sessions are unpriced shows its cost as withheld, not $0.00", async () => {

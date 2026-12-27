@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Database, RefreshCw, Trash2 } from "lucide-react";
+import { Database, RefreshCw, Scale, Trash2 } from "lucide-react";
 import type { EffortComboBoardRow, EffortComboContrast } from "../../types";
 import { LED_SESSION_FLOOR, RATED_SESSION_FLOOR } from "../../types";
 import {
@@ -22,7 +22,8 @@ import {
   familyLabel,
 } from "../../components/effort";
 import { comboLabel, effortLabel, parseComboFacet } from "../../combo";
-import type { DataFacets } from "./insights";
+import { anchorTarget, type DataFacets } from "./insights";
+import { Panel } from "./layout";
 import { dateRangeLabel, type DateRange } from "../../time-range";
 
 /** Reads the Model × effort facet the way its select labels it. */
@@ -35,25 +36,22 @@ export function effortFacetLabel(value: string) {
   return "all efforts";
 }
 
-/** One filter the card inherits from the page. `active` means it narrows the evidence. */
-export type InheritedFilter = { label: string; active: boolean };
-
-/** The page filters the evidence card inherits, in the order the page shows them. The card states
- * them because a narrow scope otherwise reads as missing data. */
-function inheritedFilters({ days, dateRange, agentSummary, pathTag, facets }: {
+/** The page filters that narrow the board, in the order the page shows them. An empty board names
+ * them, because a narrow scope otherwise reads as missing data. */
+function narrowingFilters({ days, dateRange, agentSummary, pathTag, facets }: {
   days: string;
   dateRange: DateRange | null;
   agentSummary: string;
   pathTag: string;
   facets: DataFacets;
-}): InheritedFilter[] {
+}) {
   return [
-    { label: days === "all" ? "all history" : days === "custom" ? dateRangeLabel(dateRange) : days === "1" ? "the last day" : `the last ${days} days`, active: days !== "all" },
-    { label: agentSummary, active: agentSummary !== "all agents" },
-    { label: pathTag === "all" ? "all path tags" : `path ${pathTag}`, active: pathTag !== "all" },
-    { label: facets.outliers === "typical" ? "typical sessions only" : facets.outliers === "only" ? "outlier sessions only" : "all sessions", active: facets.outliers !== "all" },
-    { label: effortFacetLabel(facets.effort), active: facets.effort !== "all" },
-  ];
+    days !== "all" && (days === "custom" ? dateRangeLabel(dateRange) : days === "1" ? "the last day" : `the last ${days} days`),
+    agentSummary !== "all agents" && agentSummary,
+    pathTag !== "all" && `path ${pathTag}`,
+    facets.outliers !== "all" && (facets.outliers === "typical" ? "typical sessions only" : "outlier sessions only"),
+    facets.effort !== "all" && effortFacetLabel(facets.effort),
+  ].filter((label) => label !== false);
 }
 
 export function useReasoningEffort({
@@ -64,6 +62,8 @@ export function useReasoningEffort({
   agentSummary,
   pathTag,
   facets,
+  board: wantsBoard,
+  sessions: wantsSessions,
 }: {
   days: string;
   dateRange: DateRange | null;
@@ -73,6 +73,9 @@ export function useReasoningEffort({
   agentSummary: string;
   pathTag: string;
   facets: DataFacets;
+  /** Which parts the open topic shows; the index status is always read. */
+  board: boolean;
+  sessions: boolean;
 }) {
   const statusRequest = useEffortStatus();
   const providerKey = providers.join(",");
@@ -95,17 +98,17 @@ export function useReasoningEffort({
     () => ({ ...scope, project: project === "all" ? null : project }),
     [scope, project],
   );
-  const board = useEffortComboBoard(boardScope);
+  const board = useEffortComboBoard(boardScope, wantsBoard);
   // The project picker is built from this, not from the dashboard's all-time project list: it is
   // the same scope as the board minus the project itself, so every option has evidence to show.
-  const projectEvidence = useEffortAggregate("project", scope);
-  const digest = useEffortSessions(scope);
+  const projectEvidence = useEffortAggregate("project", scope, wantsBoard);
+  const digest = useEffortSessions(scope, wantsSessions);
   useEffortRefreshOnIndexChange(statusRequest.data?.indexVersion, [board.load, digest.load, projectEvidence.load]);
 
   const status = statusRequest.data ?? board.data?.status ?? null;
   const decoded = useMemo(() => decodeEffortDigest(status?.enabled === false ? null : digest.data), [digest.data, status?.enabled]);
   const filters = useMemo(
-    () => inheritedFilters({ days, dateRange, agentSummary, pathTag, facets }),
+    () => narrowingFilters({ days, dateRange, agentSummary, pathTag, facets }),
     [days, dateRange, agentSummary, pathTag, facets],
   );
   const [busy, setBusy] = useState<"toggle" | "delete" | null>(null);
@@ -141,7 +144,7 @@ export function useReasoningEffort({
     }
   };
 
-  return { status, board, filters, projectRows: status?.enabled === false ? null : projectEvidence.data?.rows ?? null, decoded, busy, actionError, toggle, remove, project, setProject, pathTag };
+  return { status, board, filters, projectRows: status?.enabled === false ? null : projectEvidence.data?.rows ?? null, decoded, busy, actionError, toggle, remove, project, setProject };
 }
 
 const compactNumber = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
@@ -225,7 +228,7 @@ export function ReasoningEffortAnalysis({
   projects,
 }: {
   effort: ReturnType<typeof useReasoningEffort>;
-  /** Project ids the dashboard knows about, already ordered and disambiguated for display. */
+  /** Projects with evidence in scope, largest first. */
   projects: Array<{ id: string; label: string }>;
 }) {
   const { status, board, filters, project, setProject } = effort;
@@ -238,42 +241,27 @@ export function ReasoningEffortAnalysis({
   const sortBy = (key: SortKey) =>
     setSort((current) => (current.key === key ? { key, direction: current.direction === "desc" ? "asc" : "desc" } : { key, direction: "desc" }));
 
-  const projectLabel = project === "all" ? "all projects" : projects.find((option) => option.id === project)?.label ?? projectName(project);
-  // Range, agent, and path tag always show, so the scope reads in full; the session facets show
-  // only when they narrow it.
-  const scopeText = filters.filter((filter, index) => index < 3 || filter.active).map((filter) => filter.label).join(" · ");
-  const narrowing = [...(project === "all" ? [] : [projectLabel]), ...filters.filter((filter) => filter.active).map((filter) => filter.label)];
+  const narrowing = [...(project === "all" ? [] : [projects.find((option) => option.id === project)?.label ?? project]), ...filters];
 
   const emptyMessage = narrowing.length > 0
     ? `No model × effort evidence matches ${narrowing.join(" · ")}. Widen the range or clear a filter to see more.`
     : "No model × effort evidence has been recorded yet.";
 
   return (
-    <section className="panel effort-analysis" id="effort-analysis" tabIndex={-1}>
-      <div className="panel-heading">
-        <div>
-          <span className="overline">MODEL × EFFORT EVIDENCE</span>
-          <h2>What works where</h2>
-          <p>{projectLabel}</p>
-        </div>
-        <div className="effort-board__controls">
-          <label>
-            <span className="sr-only">Project</span>
-            <select value={project} onChange={(event) => setProject(event.target.value)}>
-              <option value="all">All projects</option>
-              {projects.map((option) => (
-                <option key={option.id} value={option.id}>{option.label}</option>
-              ))}
-            </select>
-          </label>
-          <span className="method-chip local"><i /> transcript derived</span>
-        </div>
-      </div>
-      <p className="effort-help">{EFFORT_HELP}</p>
-      <p className="effort-scope-note">
-        Filtered by the page to <b>{scopeText}</b>. A narrow scope can leave few or no rows, and the project
-        list includes only projects with evidence in it.
-      </p>
+    <Panel name="effort-board" wide id="effort-analysis" tabIndex={-1} ref={anchorTarget} icon={<Scale aria-hidden="true" />}
+      overline="MODEL × EFFORT EVIDENCE" title="What works where"
+      controls={(
+        <label className="effort-board__project">
+          <span>Project</span>
+          <select value={project} onChange={(event) => setProject(event.target.value)}>
+            <option value="all">All projects</option>
+            {projects.map((option) => (
+              <option key={option.id} value={option.id}>{option.label}</option>
+            ))}
+          </select>
+        </label>
+      )}>
+      <p>{EFFORT_HELP}</p>
       <EffortState status={status} summary={data ? { coverageState: data.coverageState } : null} unavailableMessage={emptyMessage}>
         {rows.length === 0 ? (
           <p className="effort-empty">{emptyMessage}</p>
@@ -353,29 +341,29 @@ export function ReasoningEffortAnalysis({
           </>
         )}
       </EffortState>
-    </section>
+    </Panel>
   );
 }
 
 export function EffortProvenance({ effort }: { effort: ReturnType<typeof useReasoningEffort> }) {
   const { status, busy, actionError, toggle, remove } = effort;
   return (
-    <section className="panel effort-privacy">
+    <section className="panel effort-privacy" id="effort-index" tabIndex={-1} ref={anchorTarget}>
       <div className="panel-heading">
         <div>
-          <span className="overline">PROVENANCE &amp; PRIVACY</span>
-          <h2>Derived observation index</h2>
+          <span className="overline">EFFORT INDEX &amp; PRIVACY</span>
+          <h3>Derived observation index</h3>
         </div>
         <Database />
       </div>
       {status ? <EffortIndexSummary status={status} /> : <p className="effort-empty">Index status is unavailable.</p>}
       <div className="effort-privacy-grid">
         <div>
-          <h3>Stored fields</h3>
+          <h4>Stored fields</h4>
           <p>Session id, local date, provider, model, normalized effort label, token buckets, observation counts, parser offsets, hashes, and quality counters.</p>
         </div>
         <div>
-          <h3>Never stored by this index</h3>
+          <h4>Never stored by this index</h4>
           <p>Prompts, responses, reasoning text, commands, tool arguments or results, file contents, and transcript fragments.</p>
         </div>
       </div>

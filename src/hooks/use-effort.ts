@@ -35,9 +35,10 @@ export function effortScopeParams(scope: EffortScopeInput) {
 }
 
 /** Conditional GET that keeps the previous body on 304 and reports failures without throwing.
- * Every effort request is isolated: a failure here must not disturb the dashboard. */
-function useConditional<T>(url: string | null) {
-  const [data, setData] = useState<T | null>(null);
+ * Every effort request is isolated: a failure here must not disturb the dashboard.
+ * `loadedUrl` says which request `data` answers, since it stays while the next one loads. */
+export function useConditional<T>(url: string | null) {
+  const [{ data, loadedUrl }, setLoaded] = useState<{ data: T | null; loadedUrl: string | null }>({ data: null, loadedUrl: null });
   const [error, setError] = useState<string | null>(null);
   const etag = useRef<string | null>(null);
   const lastUrl = useRef<string | null>(null);
@@ -64,7 +65,7 @@ function useConditional<T>(url: string | null) {
       const body = await response.json() as T;
       if (obsolete()) return;
       etag.current = response.headers.get("ETag");
-      setData(body);
+      setLoaded({ data: body, loadedUrl: url });
       setError(null);
     } catch (reason) {
       if (obsolete()) return;
@@ -80,26 +81,27 @@ function useConditional<T>(url: string | null) {
     inFlight.current?.abort();
     inFlight.current = null;
     etag.current = null;
-    setData(body);
+    setLoaded({ data: body, loadedUrl: url });
     setError(null);
-  }, []);
-  return { data, error, load, accept };
+  }, [url]);
+  return { data, error, load, accept, loadedUrl };
 }
 
 const STATUS_POLL_MS = 5_000;
 const IDLE_POLL_MS = 60_000;
 
-/** Status freshness is independent of `/api/dashboard`: it polls quickly while a backfill runs
- * and falls back to the dashboard's own 60-second cadence once the index is idle. */
+/** Status freshness is independent of `/api/dashboard`: it polls quickly until the first answer and
+ * while a backfill runs, and falls back to the dashboard's own 60-second cadence once the index is
+ * idle. */
 export function useEffortStatus() {
   const status = useConditional<EffortIndexStatus>("/api/effort/status");
   const { load } = status;
-  const indexing = status.data?.phase === "indexing";
+  const unsettled = !status.data || status.data.phase === "indexing";
   useEffect(() => {
     void load();
-    const timer = setInterval(() => void load(), indexing ? STATUS_POLL_MS : IDLE_POLL_MS);
+    const timer = setInterval(() => void load(), unsettled ? STATUS_POLL_MS : IDLE_POLL_MS);
     return () => clearInterval(timer);
-  }, [load, indexing]);
+  }, [load, unsettled]);
   return status;
 }
 

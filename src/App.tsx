@@ -91,6 +91,11 @@ import {
   interfaceTextScaleStorageKey,
   viewHref,
   sessionHref,
+  selectionHref,
+  type OpenSelection,
+  type OpenTopic,
+  dataHref,
+  dataTopicFromUrl,
   defaultAccent,
   defaultProviderColors,
   defaultFavoriteAccents,
@@ -151,6 +156,7 @@ export function App() {
     [collectedData, showCache],
   );
   const [view, setView] = useState<View>(initialView);
+  const [dataTopic, setDataTopic] = useState(dataTopicFromUrl);
   const [focusSessionId, setFocusSessionId] = useState<string | null>(
     initialSessionId,
   );
@@ -250,14 +256,14 @@ export function App() {
   useEffect(() => cancelSidebarHover, [cancelSidebarHover]);
   useEffect(() => {
     document.documentElement.style.setProperty("--color-accent", accent);
+    accentRamp(accent).forEach((color, index) =>
+      document.documentElement.style.setProperty(`--color-usage-${index + 1}`, color));
     const favicon = document.querySelector<HTMLLinkElement>("link[rel='icon']");
     if (favicon) favicon.href = faviconHref(accent);
     try {
       localStorage.setItem(accentStorageKey, accent);
     } catch {}
   }, [accent]);
-    accentRamp(accent).forEach((color, index) =>
-      document.documentElement.style.setProperty(`--color-usage-${index + 1}`, color));
   useEffect(() => {
     // The chart uses lighter shades over its dark grid until a custom provider hue is chosen.
     for (const name of ["anthropic", "openai", "warp", "antigravity"] as const) {
@@ -344,25 +350,26 @@ export function App() {
       document.removeEventListener("mousedown", onPointerDown);
     };
   }, [filtersOpen]);
-  useEffect(() => {
-    const navigate = () => {
-      convertLegacyViewUrl();
-      setView(initialView());
-      // Back from a session resumes the existing review. Only opening a new
-      // comparison from Overview resets the review controls in navigateToView.
-      setPatternTarget(comparisonTarget());
-      setFocusSessionId(initialSessionId());
-      const filters = parseUrlFilters(window.location.search);
-      setAgent(filters.agent);
-      setDays(filters.range);
-      setCustomRange(filters.customRange);
-      setPathTag(filters.pathTag);
-      setShowCache(filters.showCache);
-    };
+  const followUrl = useCallback(() => {
     convertLegacyViewUrl();
-    window.addEventListener("popstate", navigate);
-    return () => window.removeEventListener("popstate", navigate);
+    setView(initialView());
+    setDataTopic(dataTopicFromUrl());
+    // Back from a session resumes the existing review. Only opening a new
+    // comparison from Overview resets the review controls in navigateToView.
+    setPatternTarget(comparisonTarget());
+    setFocusSessionId(initialSessionId());
+    const filters = parseUrlFilters(window.location.search);
+    setAgent(filters.agent);
+    setDays(filters.range);
+    setCustomRange(filters.customRange);
+    setPathTag(filters.pathTag);
+    setShowCache(filters.showCache);
   }, []);
+  useEffect(() => {
+    convertLegacyViewUrl();
+    window.addEventListener("popstate", followUrl);
+    return () => window.removeEventListener("popstate", followUrl);
+  }, [followUrl]);
   // A filter change rewrites the current history entry; it is not a navigation, so Back still
   // returns to the previous view.
   useEffect(() => {
@@ -543,6 +550,7 @@ export function App() {
     window.history.pushState({ view: nextView }, "", viewHref(nextView) + (pattern ? `#pattern-${pattern}` : ""));
     setFocusSessionId(null);
     setView(nextView);
+    setDataTopic(dataTopicFromUrl());
   };
   const openSession = (sessionId: string) => {
     window.history.pushState(
@@ -552,6 +560,16 @@ export function App() {
     );
     setFocusSessionId(sessionId);
     setView("sessions");
+  };
+  /** Narrows the filters in a new history entry, so Back restores the ones the link came from. */
+  const openSelection: OpenSelection = (selection) => {
+    window.history.pushState({ view: selection.view }, "", selectionHref(selection));
+    followUrl();
+    window.scrollTo(0, 0);
+  };
+  const openTopic: OpenTopic = (topic, anchor) => {
+    window.history.pushState({ view: "sources" }, "", dataHref(topic, anchor));
+    followUrl();
   };
   const openBenchmark = (siteId: BenchmarkSiteId) => {
     setBenchmarkSite(siteId);
@@ -989,6 +1007,9 @@ export function App() {
                 })
               }
               onOpenSession={openSession}
+              onOpen={openSelection}
+              topic={dataTopic}
+              onOpenTopic={openTopic}
             />
           )}
           </Suspense>

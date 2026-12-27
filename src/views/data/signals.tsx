@@ -1,5 +1,6 @@
 import { Boxes, Database, Layers3 } from "lucide-react";
-import { compactTokens, type Insights, percent, providerColor, providerLabel } from "./insights";
+import { anchorTarget, compactTokens, type Insights, percent, providerColor, providerLabel } from "./insights";
+import { Panel } from "./layout";
 
 const ratioLabel = (value: number | null, digits = 0) => (value === null ? "N/A" : `${value.toFixed(digits)} : 1`);
 const tokens = (value: number) => compactTokens.format(value);
@@ -28,15 +29,7 @@ const compositionKeys = [
 export function InferenceVolume({ insights }: { insights: Insights }) {
   const { volume } = insights;
   return (
-    <article className="measure-panel">
-      <header>
-        <Layers3 />
-        <div>
-          <span className="overline">INFERENCE VOLUME</span>
-          <h3>What the subscriptions actually produced</h3>
-        </div>
-        <span className="measure-chip">measurement · not a ranking</span>
-      </header>
+    <Panel name="volume" icon={<Layers3 aria-hidden="true" />} overline="INFERENCE VOLUME" title="What the subscriptions actually produced">
       <p>
         Output includes generated tokens such as reasoning when reported. Its length cannot tell
         you whether a task succeeded. Token counts and pricing vary by provider.
@@ -98,22 +91,14 @@ export function InferenceVolume({ insights }: { insights: Insights }) {
         Carry counts cached tokens read per output token. The median is the middle session size.
         The p90 column shows the size at the 90th percentile.
       </footer>
-    </article>
+    </Panel>
   );
 }
 
 export function ModelBreakdown({ insights }: { insights: Insights }) {
   const { models } = insights.volume;
   return (
-    <article className="measure-panel measure-panel--wide" id="model-breakdown" tabIndex={-1}>
-      <header>
-        <Boxes />
-        <div>
-          <span className="overline">BY MODEL</span>
-          <h3>Which model did which kind of work</h3>
-        </div>
-        <span className="measure-chip">measurement · not a ranking</span>
-      </header>
+    <Panel name="by-model" wide id="model-breakdown" tabIndex={-1} ref={anchorTarget} icon={<Boxes aria-hidden="true" />} overline="BY MODEL" title="Which model did which kind of work">
       <p>
         Sorted by processed tokens in this view. “Lead in” counts sessions where this model
         accounted for the most tokens. A session can include several models.
@@ -160,22 +145,14 @@ export function ModelBreakdown({ insights }: { insights: Insights }) {
         Cost per million tokens reflects the mix of input, output and cache traffic in this view.
         Unpriced models contribute tokens but have no recorded cost.
       </footer>
-    </article>
+    </Panel>
   );
 }
 
 export function CacheComposition({ insights }: { insights: Insights }) {
   const { cacheComposition: composition } = insights;
   return (
-    <article className="measure-panel">
-      <header>
-        <Database />
-        <div>
-          <span className="overline">CACHE COMPOSITION</span>
-          <h3>Recorded input, output and cache traffic</h3>
-        </div>
-        <span className="measure-chip">measurement · local records</span>
-      </header>
+    <Panel name="cache" icon={<Database aria-hidden="true" />} overline="CACHE COMPOSITION" title="Recorded input, output and cache traffic">
       <p>
         Composition includes cache reads even when hidden from processed totals. Writes count tokens stored in cache. The ratio of reads to writes
         describes recorded traffic. Reuse can span sessions, and prices vary by model.
@@ -241,6 +218,6 @@ export function CacheComposition({ insights }: { insights: Insights }) {
         A session can write the same context repeatedly. Cumulative cache writes cannot tell you
         how full the context window was or how many turns the session took.
       </footer>
-    </article>
+    </Panel>
   );
 }

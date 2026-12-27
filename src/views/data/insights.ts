@@ -77,6 +77,14 @@ export const providerLabel = (provider: Provider) => providerLabels[provider];
 export const providerColor = (provider: Provider) => providerColors[provider];
 export const shortDate = (value: string | null) =>
   value ? new Date(value).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "no timestamp";
+/** On the panel a link's anchor names: scrolls to it once it is there, then drops the anchor, so a
+ * later redraw does not scroll the reader back. */
+export function anchorTarget(node: HTMLElement | null) {
+  if (!node || window.location.hash !== `#${node.id}`) return;
+  window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
+  node.scrollIntoView();
+  node.focus({ preventScroll: true });
+}
 export { sessionHref } from "../../app/preferences";
 
 type InsightsScope = Pick<DashboardData, "rateCard" | "unpricedModels"> & {
@@ -110,6 +118,8 @@ export function insightsRequest(scope: InsightsScope, facets: DataFacets) {
 export function useInsights(
   scope: InsightsScope & { collectedAt: string; quotasCollectedAt?: string; quotaRevision?: number; indexKey?: string },
   facets: DataFacets,
+  /** False while no panel on the page reads the answer. */
+  enabled = true,
 ) {
   const [result, setResult] = useState<{ key: string; requestedIndex?: string; facets: DataFacets; insights: Insights | null; error: string | null }>();
   // Either request can finish first. Compare the status with the actual index used by
@@ -130,6 +140,7 @@ export function useInsights(
   );
 
   useEffect(() => {
+    if (!enabled) return;
     let active = true;
     fetch(`/api/insights?${query}`)
       .then(async (response) => {
@@ -141,7 +152,7 @@ export function useInsights(
         if (active) setResult({ key, requestedIndex: scope.indexKey, facets, insights: null, error: reason instanceof Error ? reason.message : "Insights are unavailable" });
       });
     return () => { active = false; };
-  }, [key, query, revision, scope.collectedAt, scope.quotasCollectedAt, scope.quotaRevision]);
+  }, [enabled, key, query, revision, scope.collectedAt, scope.quotasCollectedAt, scope.quotaRevision]);
 
   const changingScope = staleIndex || result?.key !== key;
   // One request serves both panels. Only mark the controls whose selection changed.

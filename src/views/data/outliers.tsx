@@ -19,7 +19,7 @@ export function OutlierSessions({ insights, onOpenSession }: { insights: Insight
       <header className="data-section__head">
         <div>
           <span className="overline">OUTLIER SESSIONS</span>
-          <h2>Unusual token counts</h2>
+          <h3>Unusual token counts</h3>
         </div>
         <p>
           We compare processed tokens, cache reads and output within each provider, model family

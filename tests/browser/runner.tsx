@@ -14,7 +14,7 @@ import { geminiGuides, practiceGuides } from "../fixtures/practice-guides";
 import { antigravityDailyRows, antigravityQuotaFixture, antigravityQuotaHistory, antigravitySessionFixture, dashboardFixture, fixtureDays, quickQuotaFixture } from "../fixtures/dashboard";
 import { EffortByDay, ProviderTimeline } from "../../src/components/activity-charts";
 import { ChartPinProvider } from "../../src/components/chart-pins";
-import type { BackgroundServiceStatus, DashboardData, Session, UpdateCheck, UpdateJob, UpdateStatus } from "../../src/types";
+import type { BackgroundServiceStatus, DashboardData, ExplorationReport, Session, UpdateCheck, UpdateJob, UpdateStatus } from "../../src/types";
 import "../../src/styles/index.css";
 
 // Never run mutation scenarios against the user's normal app server.
@@ -50,6 +50,7 @@ async function state(state: string) {
   const response = await fetch("/__browser-test/state", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ state }) });
   assert(response.ok, "Fixture state could not change");
 }
+const topicLink = (id: string) => `.data-topics a[href*="topic=${id}"]`;
 async function test(name: string, run: () => Promise<void>) {
   status.textContent = `Running: ${name}`;
   try { await run(); result.passed.push(name); }
@@ -170,12 +171,129 @@ await test("the usage strip narrows Overview to a day, returns, and remembers th
   }
 });
 
+await test("starting points open a narrower view, survive Back, and fail apart from the rest of Data", async () => {
+  const originalFetch = window.fetch;
+  const originalUrl = location.href;
+  const viewKey = "usage-observatory:exploration-view";
+  localStorage.removeItem(viewKey);
+  const day = dashboardFixture().daily[0]!.period;
+  const period = { from: day, to: day, value: 2_000_000 };
+  const part = (key: string, label: string) => ({ count: 1, parts: [{ key, label, value: 1_500_000 }], rest: 0, unmatched: 500_000 });
+  let failing = false;
+  let hold: Promise<void> | null = null;
+  window.fetch = (async (input, init) => {
+    if (!String(input).startsWith("/api/exploration")) return originalFetch(input, init);
+    if (failing) return new Response(null, { status: 503 });
+    await hold;
+    // The route answers for real; the fixture has one day, so the test adds a period to open.
+    const report = await (await originalFetch(input, init)).json() as ExplorationReport;
+    return Response.json({ ...report, detail: "ready", history: { ...report.history!, total: 4_000_000 }, periods: [{
+      days: 1, ...period, next: [],
+      breakdowns: { project: part("project", "project"), model: part("gpt-fixture", "gpt-fixture"), session: part("fixture-session", "project"), effort: part("high", "High") },
+    }] } satisfies ExplorationReport);
+  }) as typeof window.fetch;
+  history.replaceState(null, "", "?view=sources&range=7");
+  const card = () => document.querySelector(".period-card");
+  const params = () => new URLSearchParams(location.search);
+  root.unmount();
+  const appRoot = createRoot(rootElement);
+  try {
+    appRoot.render(<App />);
+    await waitFor(() => Boolean(card()), "Starting points did not load");
+    assert(card()!.textContent!.includes("75%") && card()!.textContent!.includes("not matched to a project · 25%"), "The unmatched share is missing");
+
+    click(".period-card .ranked-parts a");
+    await waitFor(() => Boolean(document.querySelector<HTMLInputElement>(".project-controls .search input")), "Projects did not open");
+    assert(params().get("view") === "projects" && params().get("from") === day && params().get("to") === day, "The project opened on other dates");
+    const search = document.querySelector<HTMLInputElement>(".project-controls .search input")!;
+    assert(search.value === "project", "Projects did not search for the linked project");
+    enter(".project-controls .search input", "other");
+    await waitFor(() => !params().has("project"), "A new search kept the linked project in the address");
+    history.back();
+    await waitFor(() => Boolean(card()) && params().get("range") === "7", "Back did not restore the filters");
+
+    click('[data-panel="periods"] .segmented button:nth-child(2)');
+    await waitFor(() => card()?.querySelector("a[href*=explorer][href*=gpt-fixture]") != null, "The period was not broken up by model");
+    click(".period-card .ranked-parts a");
+    await waitFor(() => params().get("view") === "explorer", "Explorer did not open");
+    assert(params().get("agent") === "model:gpt-fixture" && params().get("from") === day, "The model link lost its selection");
+    history.back();
+    await waitFor(() => Boolean(card()?.textContent?.includes("gpt-fixture")), "The chosen breakdown was not remembered");
+
+    let release!: () => void;
+    hold = new Promise((resolve) => { release = resolve; });
+    click(".exploration-controls .segmented button:last-child");
+    await waitFor(() => document.querySelector(".exploration")?.getAttribute("aria-busy") === "true", "A pending change is not marked");
+    assert(card()!.textContent!.includes("2M") && !card()!.textContent!.includes("$"), "Tokens were shown as cost while loading");
+    release();
+    await waitFor(() => document.querySelector(".exploration")?.getAttribute("aria-busy") === "false" && card()!.textContent!.includes("$"), "Cost did not arrive");
+
+    failing = true;
+    click(".exploration-controls .segmented button:first-child");
+    await waitFor(() => Boolean(document.querySelector(".exploration [role=alert]")), "The failure is not shown");
+    click(topicLink("models"));
+    await waitFor(() => Boolean(document.querySelector("#model-breakdown") && document.querySelector(".exploration [role=alert]")), "A failure took the session figures with it");
+    history.back();
+    await waitFor(() => Boolean(document.querySelector('[data-topic="time"] .exploration [role=alert]')), "Back did not return to the failure");
+    failing = false;
+    click(".exploration [role=alert] button");
+    await waitFor(() => !document.querySelector(".exploration [role=alert]") && card()!.textContent!.includes("2M"), "Retry did not recover");
+  } finally {
+    appRoot.unmount();
+    localStorage.removeItem(viewKey);
+    window.fetch = originalFetch;
+    history.replaceState(null, "", originalUrl);
+    root = createRoot(rootElement);
+    root.render(<App />);
+  }
+});
+
+await test("Data shows one topic at a time and states the dates of each group", async () => {
+  const originalUrl = location.href;
+  history.replaceState(null, "", "?view=sources&range=7");
+  root.unmount();
+  const appRoot = createRoot(rootElement);
+  const open = () => document.querySelector(".data-topics [aria-current=page]")?.textContent?.trim();
+  const bands = () => [...document.querySelectorAll(".date-band > header h2")].map((heading) => heading.textContent);
+  const dates = () => [...document.querySelectorAll(".date-band > header b")].map((range) => range.textContent);
+  const params = () => new URLSearchParams(location.search);
+  try {
+    appRoot.render(<App />);
+    await waitFor(() => bands().join() === "Selected dates,All history", "Time did not open with both groups");
+    assert(open() === "Time" && dates()[0]!.endsWith("7 days"), `The selection is not stated: ${dates()[0]}`);
+    const history7 = dates()[1];
+
+    click(topicLink("models"));
+    await waitFor(() => Boolean(document.querySelector('[data-panel="adoption"]')?.textContent?.includes("gpt-fixture") && document.querySelector("#model-breakdown")), "Models & cost did not load");
+    assert(open() === "Models & cost" && document.querySelectorAll("[data-topic]").length === 1, "Two topics are open");
+    assert(params().get("topic") === "models" && params().get("range") === "7", "The address lost the topic or the filter");
+    assert(bands().join() === "Selected dates,All history" && dates()[1] === history7, "A topic states other dates");
+
+    for (const [id, first] of [["work", "Selected dates"], ["review", "Selected dates"], ["allowance", "Quota history"], ["sources", "Latest collection"]]) {
+      click(topicLink(id!));
+      await waitFor(() => bands()[0] === first, `${id} did not open on its dates`);
+      assert(document.documentElement.scrollWidth <= innerWidth, `${id} is wider than the page`);
+    }
+    history.back();
+    await waitFor(() => open() === "Allowance", "Back did not return to the last topic");
+
+    history.replaceState(null, "", "?view=limits&range=7");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    await waitFor(() => open() === "Allowance" && params().get("view") === "sources", "The old limits address opens another topic");
+  } finally {
+    appRoot.unmount();
+    history.replaceState(null, "", originalUrl);
+    root = createRoot(rootElement);
+    root.render(<App />);
+  }
+});
+
 await test("all six views load without a runtime error", async () => {
   await waitFor(() => Boolean(document.querySelector("aside nav")), "App did not load");
   const views = [
     ["Overview", "Daily activity"], ["Explorer", "Usage explorer"], ["Sessions", "Trace sessions"],
     ["Projects", "Where the work happened"], ["Models", "Model mix and efficiency"],
-    ["Data", "Usage intelligence & provenance."],
+    ["Data", "Patterns, limits and sources"],
   ];
   for (const [label, text] of views) {
     click(`aside nav button[aria-label="${label}"]`);
@@ -194,7 +312,7 @@ await test("a failed dashboard request keeps the view and recovers on retry", as
   await state("offline");
   click(".refresh-button");
   await waitFor(() => Boolean(document.querySelector(".connection-banner")), "Connection banner did not appear");
-  assert(document.querySelector("main .content")?.textContent?.includes("Usage intelligence"), "Previous data disappeared during the failure");
+  assert(document.querySelector("main .content")?.textContent?.includes("Patterns, limits and sources"), "Previous data disappeared during the failure");
   await state("healthy");
   click(".connection-banner button");
   await waitFor(() => !document.querySelector(".connection-banner"), "Retry did not recover");
@@ -2423,7 +2541,7 @@ await test("Antigravity cache guides stay tied to contributors when Show cache c
   const previousUrl = location.href;
   const appRoot = createRoot(rootElement);
   await state("cache-guides");
-  history.replaceState({}, "", "?view=sources&range=all&cache=0");
+  history.replaceState({}, "", "?view=sources&topic=review&range=all&cache=0");
   try {
     appRoot.render(<App />);
     const guide = (id: string, rule: string) => document.querySelector(`.finding__open[href*="session=${id}"]`)
@@ -2454,7 +2572,7 @@ await test("disabled insights clear open quota details before the status poll", 
   const appRoot = createRoot(rootElement);
   let holdStatus = false;
   await state("efficiency");
-  history.replaceState({}, "", "?view=sources&range=7");
+  history.replaceState({}, "", "?view=sources&topic=models&range=7");
   window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     if (holdStatus && input === "/api/effort/status") return new Response(null, { status: 503 });
     if (input === "/api/dashboard") return Response.json({ ...await (await originalFetch(input)).json(), daily: [] });
@@ -2462,13 +2580,14 @@ await test("disabled insights clear open quota details before the status poll", 
   }) as typeof window.fetch;
   try {
     appRoot.render(<App />);
+    await waitFor(() => Boolean(document.querySelector(".agent-effort") && document.querySelector(".effort-board tbody tr")),
+      "Missing effort evidence before disabling");
+    click(topicLink("review"));
     await waitFor(() => Boolean(document.querySelector(".pattern-examples summary")), "Missing examples");
     assert(document.querySelector(".pattern .overline")?.textContent?.includes("Last 7 days"), "Lost preset without daily totals");
     click(".pattern-examples summary");
     const measured = () => document.querySelector(".pattern-examples")?.textContent?.includes("observed account change") === true;
     await waitFor(measured, "No quota evidence before disabling");
-    await waitFor(() => Boolean(document.querySelector(".provider-effort-pie") && document.querySelector(".effort-board tbody tr")),
-      "Missing effort evidence before disabling");
     click(".pattern .agent-follow-up summary");
     const clipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
     try {
@@ -2485,18 +2604,21 @@ await test("disabled insights clear open quota details before the status poll", 
       method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enabled: false }),
     });
     assert(response.ok, "Could not disable indexing");
-    click('.allowance-policy button[aria-pressed="false"]');
+    click(".rule-chips button:not(.active):enabled");
     await waitFor(() => Boolean(document.querySelector(".pattern")) &&
       !document.querySelector(".pattern")?.textContent?.includes("Try a checkpoint") &&
-      document.querySelector(".profile-grid")?.getAttribute("aria-busy") === "false", "No neutral comparison after disabling");
+      document.querySelector(".finding-results")?.getAttribute("aria-busy") === "false", "No neutral comparison after disabling");
     assert(!measured() && !document.querySelector(".pattern-examples details[open]"), "Old quota evidence survived");
-    assert(!document.querySelector(".provider-effort-pie, .effort-board tbody tr"), "Old effort evidence survived");
-    assert(document.querySelector(".provider-effort")?.textContent?.includes("Enable transcript-derived effort indexing"), "Wrong disabled state");
-    assert(!document.querySelector(".effort-index-actions") && document.body.textContent?.includes("Waiting for the latest privacy settings."),
-      "Old indexing controls survived a cross-tab change");
     assert(!document.querySelector(".pattern")?.textContent?.includes("Prompt copied."), "Copy feedback survived a topic change");
     assert(document.querySelector(".pattern .agent-follow-up a")?.getAttribute("href") === practiceGuides.anthropic.input, "Old checkpoint guide survived");
+    click(topicLink("models"));
+    await waitFor(() => Boolean(document.querySelector('[data-panel="agent-effort"]')?.textContent?.includes("Enable transcript-derived effort indexing")), "Wrong disabled state");
+    assert(!document.querySelector(".agent-effort, .effort-board tbody tr"), "Old effort evidence survived");
     assert(document.querySelector("#effort-analysis")?.getAttribute("tabindex") === "-1", "Disabled effort target cannot take focus");
+    click(topicLink("sources"));
+    await waitFor(() => Boolean(document.querySelector(".source-list")), "Sources did not open");
+    assert(!document.querySelector(".effort-index-actions") && document.body.textContent?.includes("Waiting for the latest privacy settings."),
+      "Old indexing controls survived a cross-tab change");
   } finally {
     appRoot.unmount();
     history.replaceState({}, "", previousUrl);
@@ -2581,7 +2703,6 @@ await test("efficiency signal opens a focused comparison and preserves filters",
     assert(document.querySelectorAll(".pattern-examples .session-verdict").length === 2, "Missing verdict controls");
     const comparison = document.querySelector<HTMLElement>(target)!;
     assert(comparison.querySelector(".overline")?.textContent === panel.querySelector(".panel-heading p")?.textContent, "Date or group changed on navigation");
-    assert(document.querySelector(".measure-grid")?.textContent?.includes("includes cache reads even when hidden"), "Missing cache composition scope");
     assert(comparison.textContent?.includes("assistant usage events each,"), "Missing space after the event unit in Data");
     const guide = comparison.querySelector<HTMLAnchorElement>(".agent-follow-up a")!;
     assert(guide.href === practiceGuides.anthropic.checkpoint && guide.referrerPolicy === "no-referrer", "Missing private practice link");
@@ -2667,23 +2788,22 @@ await test("efficiency signal opens a focused comparison and preserves filters",
       releaseFilter();
       holdFilter = undefined;
     }
-    const checkRefresh = async (control: string, panel: string) => {
+    const checkRefresh = async (control: string, panel: string, inReview = true) => {
       holdFilter = new Promise(resolve => { releaseFilter = resolve; });
       click(control);
       try {
         await waitFor(() => document.querySelector(panel)?.getAttribute("aria-busy") === "true", "No refresh cue for " + panel);
         assert(Boolean(document.querySelector(".data-updating[role=status]")), "Missing refresh message");
-        assert(comparison.isConnected && open?.isConnected, "Refresh unmounted the comparison");
+        assert(!inReview || comparison.isConnected && open?.isConnected, "Refresh unmounted the comparison");
       } finally {
         releaseFilter();
         holdFilter = undefined;
       }
       await waitFor(() => document.querySelector(panel)?.getAttribute("aria-busy") === "false", "Refresh did not finish");
     };
-    await checkRefresh('.allowance-policy button[aria-pressed="false"]', ".profile-grid");
-    await checkRefresh(".rule-chips button:not(.active):enabled", ".findings-split__list");
-    await checkRefresh(".rule-chips button:first-child", ".findings-split__list");
-    await checkRefresh(".finding-pagination button:last-child", ".findings-split__list");
+    await checkRefresh(".rule-chips button:not(.active):enabled", ".finding-results");
+    await checkRefresh(".rule-chips button:first-child", ".finding-results");
+    await checkRefresh(".finding-pagination button:last-child", ".finding-results");
     await waitFor(() => document.querySelector(".finding-pagination small")?.textContent?.includes("page 2") === true, "Paging did not finish");
     assert(comparison.isConnected && open?.isConnected, "Paging remounted the comparison and lost open quota details");
     const openExampleAndReturn = async (selector = ".pattern-actions a") => {
@@ -2702,6 +2822,23 @@ await test("efficiency signal opens a focused comparison and preserves filters",
     assert(document.querySelector(".finding-pagination small")?.textContent?.includes("page 2"), "Back reset the review page");
     await openExampleAndReturn(".pattern-examples > div:nth-child(2) .pattern-actions a");
     await openExampleAndReturn(".finding__open");
+    const visit = async (topic: string, check: () => Promise<void>) => {
+      click(topicLink(topic));
+      await waitFor(() => Boolean(document.querySelector(`[data-topic="${topic}"]`)), `${topic} did not open`);
+      await check();
+      history.back();
+      await waitFor(() => document.activeElement?.matches(target) === true, `Back from ${topic} lost the comparison`);
+    };
+    await visit("models", async () => waitFor(() =>
+      Boolean(document.querySelector('[data-panel="cache"]')?.textContent?.includes("includes cache reads even when hidden")), "Missing cache composition scope"));
+    const chosenPolicy = () => document.querySelector(".allowance-policy .active")?.textContent;
+    let policy: string | null | undefined;
+    await visit("allowance", async () => {
+      await waitFor(() => Boolean(document.querySelector(".profile-card")), "Allowance did not load");
+      await checkRefresh('.allowance-policy button[aria-pressed="false"]', ".profile-grid", false);
+      policy = chosenPolicy();
+    });
+    assert(document.querySelector(".finding-pagination small")?.textContent?.includes("page 2"), "Another topic reset the review page");
     failQuota = true;
     click(".pattern-examples summary");
     await waitFor(() => document.querySelector(".pattern-examples")?.textContent?.includes("No reliable movement") === true, "Failed quota request kept loading");
@@ -2720,35 +2857,43 @@ await test("efficiency signal opens a focused comparison and preserves filters",
     assert(document.activeElement === selector(), "Comparison took focus away from the effort control");
     await openExampleAndReturn();
     assert(selector().value === "value:high", "Back reset the effort filter");
-    const policy = document.querySelector(".allowance-policy .active")?.textContent;
     click('aside nav button[aria-label="Overview"]');
     await waitFor(() => Boolean(document.querySelector(".top-finding-panel a")), "Overview inherited the effort filter");
     click('aside nav button[aria-label="Data"]');
+    await waitFor(() => Boolean(document.querySelector('[data-topic="time"]')), "Data did not open on its first topic");
+    click(topicLink("review"));
     await waitFor(() => selector()?.value === "value:high", "Normal Data navigation reset the effort filter");
     click('aside nav button[aria-label="Overview"]');
     await waitFor(() => Boolean(document.querySelector(".top-finding-panel a")), "Missing comparison on return");
     click(".top-finding-panel a");
     await waitFor(() => document.activeElement?.matches(target) === true, "Reopening did not focus the comparison");
     assert(selector().value === "all" && document.querySelector(".finding-pagination small")?.textContent?.includes("page 1"), "Compare did not reset review filters");
-    assert(document.querySelector(".allowance-policy .active")?.textContent === policy, "Compare reset the allowance policy");
+    await visit("allowance", async () => assert(chosenPolicy() === policy, "Compare reset the allowance policy"));
     selector().value = "value:high";
     selector().dispatchEvent(new Event("change", { bubbles: true }));
     await waitFor(() => Boolean(document.querySelector(".patterns")?.textContent?.includes("current session type")), "Effort selection lost");
     failStatus = false;
     const indexToggle = ".effort-index-actions button:first-child";
-    click(indexToggle);
+    // The index controls stand with the other sources; the filter they affect is on the review.
+    const setIndexing = async (next: "Enable" | "Disable") => {
+      click(topicLink("sources"));
+      await waitFor(() => Boolean(document.querySelector(indexToggle)?.textContent?.includes(`${next} indexing`)), `Index cannot be set to ${next}`);
+      click(indexToggle);
+      await waitFor(() => Boolean(document.querySelector(indexToggle)?.textContent?.includes(`${next === "Enable" ? "Disable" : "Enable"} indexing`)), "Index toggle did not settle");
+      click(topicLink("review"));
+    };
+    await setIndexing("Disable");
     await waitFor(() => Boolean(document.querySelector("#patterns button")) && selector().disabled, "Disabled index left an active effort filter");
     assert(selector().value === "value:high", "Disabled effort lost its active selection");
     assert(!document.querySelector(".pattern"), "Unfiltered evidence appeared under the selected effort");
-    assert(document.querySelector(indexToggle)?.textContent?.includes("Enable indexing"), "Index toggle disappeared");
-    click(indexToggle);
+    await setIndexing("Enable");
     await waitFor(() => !selector().disabled && Boolean(document.querySelector(".pattern")), "Could not re-enable indexing with an effort selected");
     assert(selector().value === "value:high", "Re-enabling indexing cleared the selection");
-    click(indexToggle);
+    await setIndexing("Disable");
     await waitFor(() => Boolean(document.querySelector("#patterns button")) && selector().disabled, "Could not disable indexing again");
     click("#patterns button");
     await waitFor(() => selector().value === "all" && Boolean(document.querySelector(".pattern")), "Clearing effort did not restore comparisons");
-    click(indexToggle);
+    await setIndexing("Enable");
     await waitFor(() => Boolean(document.querySelector(".pattern")?.textContent?.includes("Try a checkpoint")), "Activity did not return");
     // Even with a stale status poll and delayed insights, delete must remove activity immediately.
     failStatus = true;
@@ -2756,10 +2901,13 @@ await test("efficiency signal opens a focused comparison and preserves filters",
     const confirm = window.confirm;
     try {
       window.confirm = () => true;
+      click(topicLink("sources"));
+      await waitFor(() => Boolean(document.querySelector(".effort-index-actions .danger:enabled")), "Nothing to delete");
       click(".effort-index-actions .danger");
-      await waitFor(() => Boolean(document.querySelector('.data-facets[aria-busy="true"]')), "Delete did not invalidate insights");
+      click(topicLink("review"));
+      await waitFor(() => Boolean(document.querySelector('.data-facets[aria-busy="true"]')) && selector().disabled, "Delete did not invalidate insights");
       assert(!document.querySelector(".pattern"), "Stale checkpoint remained after deletion");
-      assert(selector().disabled && selector().options.length === 1, "Stale effort options remained after deletion");
+      assert(selector().options.length === 1, "Stale effort options remained after deletion");
     } finally {
       window.confirm = confirm;
       releaseFilter();
