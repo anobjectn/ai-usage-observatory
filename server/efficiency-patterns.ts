@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { posix, win32 } from "node:path";
 import { comboKind } from "../src/combo";
 import { familyOf } from "../src/model-family";
-import { projectGroup } from "../src/project-grouping";
+import { projectGroup, repositoryGroup } from "../src/project-grouping";
 import { summarizeTokenTypes } from "../src/token-types";
 import type { DashboardData, PatternReport, Session } from "../src/types";
 
@@ -232,7 +232,7 @@ export function efficiencyPatterns(sessions: Source[], prices: Prices, events: R
     const row: Row = {
       session, day: session.day, input: session.inputTokens + session.cacheCreationTokens,
       events: session.provider !== "codex" && observations && Number.isSafeInteger(observations) && observations > 0 ? observations : null,
-      projectKey: projectGroup(directory).key, price: priceOf(session, prices),
+      projectKey: repositoryGroup(directory).key, price: priceOf(session, prices),
     };
     if (!groups.has(key)) groups.set(key, []);
     if (!families.has(family)) families.set(family, []);

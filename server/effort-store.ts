@@ -48,7 +48,6 @@ export type EffortQuery = {
   /** Inclusive upper bound on calendar activity; only used by the timeline basis. */
   toDate: string | null;
   agents: Array<"claude" | "codex" | "antigravity"> | null;
-  project: string | null;
   model: string | null;
 };
 
@@ -354,7 +353,6 @@ const filters = `
     AND ($fromDate IS NULL OR (u.occurred_on <> '' AND u.occurred_on >= $fromDate))
     AND ($toDate IS NULL OR (u.occurred_on <> '' AND u.occurred_on <= $toDate))
     AND ($allAgents = 1 OR p.agent IN (SELECT value FROM json_each($agents)))
-    AND ($project IS NULL OR rtrim(COALESCE(p.cwd, ''), '/') = $project)
     AND ($model IS NULL OR u.model = $model)`;
 
 // SQL text stays constant per grouping; every scope value arrives as a bound parameter.
@@ -439,7 +437,6 @@ function bindings(query: EffortQuery, families = getSessionFamilies()) {
     $toDate: query.toDate,
     $allAgents: query.agents === null ? 1 : 0,
     $agents: JSON.stringify(query.agents ?? []),
-    $project: query.project,
     $model: query.model,
   };
 }

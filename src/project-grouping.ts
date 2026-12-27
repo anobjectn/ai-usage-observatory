@@ -13,6 +13,8 @@ export type ProjectGroupInfo = {
 };
 
 export type GroupedProjectSummary = ProjectSummary & {
+  /** The `ProjectGroupInfo.key` its members share. */
+  key: string;
   /** Clean display name; `name` stays a real path for path-based consumers. */
   label: string;
   /** The full project paths merged into this row. */
@@ -33,6 +35,19 @@ export function projectGroup(projectPath: string): ProjectGroupInfo {
   const label = automation ? base.replace(/-\d+$/, "") : base;
   return { key: label.toLowerCase(), label, automation };
 }
+
+/** A linked worktree's folder is named after its branch. This names the repository instead, for the
+ * two layouts that hide it: Claude Code's `<repo>/.claude/worktrees/<branch>` and T3 Code's
+ * `.t3/worktrees/<repo>/<branch>`. A path that is not a worktree comes back unchanged. */
+export function repositoryPath(projectPath: string) {
+  const claude = projectPath.match(/^(.+)\/\.claude\/worktrees\/[^/]+/);
+  if (claude) return claude[1]!;
+  const t3 = projectPath.match(/\/\.t3\/worktrees\/([^/]+)\/[^/]+/);
+  return t3 ? t3[1]! : projectPath;
+}
+
+/** The project a folder counts toward: `projectGroup`, with worktrees under their repository. */
+export const repositoryGroup = (projectPath: string) => projectGroup(repositoryPath(projectPath));
 
 function mergeTrends(trends: ProjectTrendRow[][]): ProjectTrendRow[] {
   const byDate = new Map<string, ProjectTrendRow>();
@@ -89,7 +104,7 @@ export function mergeProjectSummaries(
 ): GroupedProjectSummary[] {
   const groups = new Map<string, { info: ProjectGroupInfo; members: ProjectSummary[] }>();
   for (const project of projects) {
-    const info = projectGroup(project.name);
+    const info = repositoryGroup(project.name);
     const group = groups.get(info.key) ?? { info, members: [] };
     // Any automated member marks the group; a task run both by schedule and by
     // hand is still fundamentally the recurring task.
@@ -101,6 +116,7 @@ export function mergeProjectSummaries(
     if (members.length === 1 && !info.automation) {
       return {
         ...members[0],
+        key: info.key,
         label: info.label,
         memberIds: [members[0].name],
         automation: false,
@@ -123,6 +139,7 @@ export function mergeProjectSummaries(
     );
     return {
       name: primary.name,
+      key: info.key,
       label: info.label,
       tokens: members.reduce((sum, member) => sum + member.tokens, 0),
       cost: members.reduce((sum, member) => sum + member.cost, 0),

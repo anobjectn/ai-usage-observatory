@@ -3,6 +3,7 @@ import {
   mergeEffortSummaries,
   mergeProjectSummaries,
   projectGroup,
+  repositoryPath,
 } from "./project-grouping";
 import type { DashboardData, EffortSummary, ProjectTrendRow } from "./types";
 
@@ -126,4 +127,21 @@ test("mergeEffortSummaries passes single members through untouched", () => {
   const single = effort({ high: 10 });
   expect(mergeEffortSummaries([single])).toBe(single);
   expect(mergeEffortSummaries([])).toBeNull();
+});
+
+test("repositoryPath folds agent worktrees and leaves other folders alone", () => {
+  expect(repositoryPath("/work/app/.claude/worktrees/fix-login")).toBe("/work/app");
+  expect(projectGroup(repositoryPath("/Users/me/.t3/worktrees/app/fix-login")).key).toBe("app");
+  expect(repositoryPath("/work/worktrees/app")).toBe("/work/worktrees/app");
+});
+
+test("mergeProjectSummaries folds a repository's worktrees into it", () => {
+  const rows = mergeProjectSummaries([
+    project("/Users/me/.t3/worktrees/app/fix-login", [day("2026-08-26", 50, 1)]),
+    project("/work/app", [day("2026-08-26", 20, 1)]),
+    project("/work/app/.claude/worktrees/fix-logout", [day("2026-08-27", 10, 1)]),
+    project("/work/fix-login", [day("2026-08-27", 5, 1)]),
+  ]);
+  expect(rows.map(({ key, label, tokens, memberIds }) => [key, label, tokens, memberIds.length]))
+    .toEqual([["app", "app", 80, 3], ["fix-login", "fix-login", 5, 1]]);
 });

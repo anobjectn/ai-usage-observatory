@@ -47,7 +47,6 @@ import {
   formatCompact,
   formatMoney,
   providerSeries,
-  friendlyProject,
   tokenCountSuffix,
   formatWarpCredits,
   DateStamp,
@@ -210,7 +209,7 @@ function ProjectModelSessions({
       document.removeEventListener("pointerdown", onPointerDown, true);
     };
   }, [open, close]);
-  const scopeLabel = `${friendlyProject(projectName)} · ${modelName}`;
+  const scopeLabel = `${projectName} · ${modelName}`;
   return (
     <>
       <button
@@ -358,7 +357,7 @@ function ProjectDetails({
   effortIndexEnabled,
   onOpenSession,
 }: {
-  project: ProjectSummary;
+  project: GroupedProjectSummary;
   activity: ProjectActivity[];
   sessions: Session[];
   daily: MetricRow[];
@@ -710,7 +709,7 @@ function ProjectDetails({
                 </div>
                 <div className="project-model-foot">
                   <ProjectModelSessions
-                    projectName={project.name}
+                    projectName={project.label}
                     modelName={model.name}
                     color={palette[model.colorIndex % palette.length] ?? "var(--color-accent)"}
                     rows={projectModelSessionRows(sessions, model.name)}
@@ -743,7 +742,7 @@ function ProjectDetails({
       />
       <section
         className="project-sessions"
-        aria-label={`Sessions for ${friendlyProject(project.name)}`}
+        aria-label={`Sessions for ${project.label}`}
       >
         <div className="project-sessions__head">
           <div>
@@ -886,8 +885,8 @@ export function Projects({
       .map((project) => projectSummaryInRange(project, daily, sessionCounts.get(project.name) ?? 0))
       .filter(Boolean) as ProjectSummary[];
     // One row per project, not per checkout path: a scheduled task's dated run
-    // directories roll up into a single recurring row, and the same project
-    // under two parents merges.
+    // directories roll up into a single recurring row, and other checkouts and
+    // worktrees of a repository merge with it.
     return mergeProjectSummaries(inRange);
   }, [data.projects, daily, sessions]);
   const visibleProjects = useMemo(() => {
@@ -999,7 +998,7 @@ export function Projects({
       <section className="card-list project-list">
         {pageProjects.map((project, pageIndex) => {
           const index = projectStart + pageIndex;
-          const open = openProject === project.name;
+          const open = openProject === project.key;
           const effortSummary = mergeEffortSummaries(
             project.memberIds
               .map((memberId) => effortByProject.get(memberId))
@@ -1013,12 +1012,12 @@ export function Projects({
             <article
               className={`project-card${open ? " open" : ""}`}
               ref={open ? openProjectRef : undefined}
-              key={project.name}
+              key={project.key}
             >
               <button
                 className="rank-card project-row"
                 type="button"
-                onClick={() => setOpenProject(open ? null : project.name)}
+                onClick={() => setOpenProject(open ? null : project.key)}
                 aria-expanded={open}
                 aria-controls={`project-detail-${index}`}
               >

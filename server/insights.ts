@@ -4,6 +4,7 @@ import { isGeminiModel, providerFromAgent } from "../src/provider";
 import { familyToken } from "../src/agent-filter";
 import { hasUnpricedModel } from "../src/model-aggregation";
 import { familyOf } from "../src/model-family";
+import { repositoryPath } from "../src/project-grouping";
 import { dateKeyInTimeZone, systemTimeZone } from "../src/reporting-time";
 import { shiftDateKey, validDateKey } from "../src/time-range";
 import {
@@ -105,7 +106,7 @@ function ratio(numerator: number, denominator: number) {
 }
 function projectOf(row: Session) {
   const tag = row.pathTags[0];
-  return comparisonDirectory(row.cwd).split("/").at(-1) || (tag && !/[/\\]/.test(tag) ? tag : "unknown");
+  return repositoryPath(comparisonDirectory(row.cwd)).split("/").at(-1) || (tag && !/[/\\]/.test(tag) ? tag : "unknown");
 }
 function compactTokens(value: number) {
   if (value >= 1e6) return `${(value / 1e6).toFixed(1)}M`;

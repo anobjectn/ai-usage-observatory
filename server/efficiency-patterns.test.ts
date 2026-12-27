@@ -246,6 +246,7 @@ describe("input cost share", () => {
     expect(report([...target.slice(2), ...peers]).count).toBe(0);
     expect(report([...target, ...group("other", 0, 10, 50_000)]).count).toBe(0);
     expect(report([...target, ...peers.map(s => ({ ...s, cwd: "/other/target" }))]).count).toBe(0);
+    expect(report([...target, ...peers.map(s => ({ ...s, cwd: "/other/target/.claude/worktrees/fix" }))]).count).toBe(0);
   });
   test("accepts a quarter of tokens, and reserves a slot for the largest eligible cost gap", () => {
     const edge = group("edge", 0, 10, 67_000);

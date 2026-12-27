@@ -107,7 +107,7 @@ describe("scope validation", () => {
     const attributed = (query: string) => api.buildEffortAggregate(snapshot, api.resolveEffortScope(params(query)), "total").total.attributedTokens;
     // A path tag filters sessions in memory; it still has to match the literal tag.
     expect(attributed(`pathTag=${encodeURIComponent(injection)}`)).toBe(400);
-    // Project and model reach SQL, as bound values that match nothing.
+    // A project filters them the same way; the model reaches SQL, as a bound value that matches nothing.
     expect(attributed(`project=${encodeURIComponent("/fixture/alpha' OR '1'='1")}`)).toBe(0);
     expect(attributed(`model=${encodeURIComponent("x' OR '1'='1")}`)).toBe(0);
     expect(attributed(`model=${encodeURIComponent(injection)}`)).toBe(0);
@@ -294,6 +294,22 @@ describe("timeline and session bases", () => {
       [yesterday, 400, 300],
       [today, 600, 500],
     ]);
+  });
+
+  test("a project scope covers the repository's worktrees, whichever checkout names it", () => {
+    const worktree = "/fixture/alpha/.claude/worktrees/fix";
+    const snapshot = snapshotOf([
+      session({ sessionId: "s1" }), session({ sessionId: "s2", cwd: worktree }), session({ sessionId: "s3", cwd: "/fixture/fix" }),
+    ]);
+    snapshot.projectActivity = ["/fixture/alpha", worktree, "/fixture/fix"].map((projectId) => (
+      { date: today, provider: "anthropic", projectId, projectName: projectId, tokens: 1_000, cost: 1, sessions: 1, models: [] }));
+    for (const [id, cwd] of [["s1", "/fixture/alpha"], ["s2", worktree], ["s3", "/fixture/fix"]] as const) {
+      seed(id, "claude", cwd, [{ day: today, model: "m", effort: "high", observations: 1, tokens: 400 }]);
+    }
+    for (const project of ["/fixture/alpha", worktree]) {
+      const scope = api.resolveEffortScope(params(`basis=timeline&project=${encodeURIComponent(project)}`));
+      expect(api.buildEffortAggregate(snapshot, scope, "day").rows.map((row) => [row.summary.eligibleTokens, row.summary.attributedTokens])).toEqual([[2_000, 800]]);
+    }
   });
 });
 

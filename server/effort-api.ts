@@ -26,6 +26,7 @@ import { PARSER_VERSION } from "./effort-parse";
 import { effortProgress, isEffortIndexing } from "./effort-index";
 import { familyToken } from "../src/agent-filter";
 import { familyOf } from "../src/model-family";
+import { repositoryGroup } from "../src/project-grouping";
 import { flaggedSessionIds, outlierFlags } from "./insights";
 import { shiftDateKey, validDateKey } from "../src/time-range";
 import {
@@ -54,6 +55,8 @@ export type EffortScope = {
    * same family run by other agents. */
   modelFamilies: string[];
   pathTag: string;
+  /** The key of a project as Projects lists it, so a request that names one checkout covers its
+   * other checkouts and worktrees too. */
   project: string | null;
   model: string | null;
   /** Data-only facet. `value:x` selects sessions containing observed value `x`. */
@@ -92,6 +95,7 @@ export function resolveEffortScope(params: URLSearchParams): EffortScope {
     (!requestedFrom || !requestedTo || requestedFrom <= requestedTo);
   const effort = resolveEffortFacet(params.get("effort"));
   const outliers = params.get("outliers");
+  const project = params.get("project");
   return {
     basis: params.get("basis") === "sessions" ? "sessions" : "timeline",
     rangeDays: Number.isFinite(rangeDays) && rangeDays > 0 ? Math.min(3_650, Math.floor(rangeDays)) : null,
@@ -100,7 +104,7 @@ export function resolveEffortScope(params: URLSearchParams): EffortScope {
     providers: resolveProviders(params.get("providers")),
     modelFamilies: resolveModelFamilies(params.get("modelFamilies")),
     pathTag: params.get("pathTag") ?? "all",
-    project: params.get("project")?.replace(/\/+$/, "") || null,
+    project: project ? repositoryGroup(project).key : null,
     model: params.get("model") || null,
     effort,
     outliers: outliers === "typical" || outliers === "only" ? outliers : "all",
@@ -161,7 +165,7 @@ export function scopedSessions(snapshot: DashboardData, scope: EffortScope) {
   const base = snapshot.sessions.filter((session) => {
     if (!matchesAgentScope(session, scope)) return false;
     if (scope.pathTag !== "all" && !session.pathTags.includes(scope.pathTag)) return false;
-    if (scope.project && (session.cwd ?? "").replace(/\/+$/, "") !== scope.project) return false;
+    if (scope.project && repositoryGroup(session.cwd ?? "").key !== scope.project) return false;
     if (scope.model && !session.modelBreakdowns.some((model) => model.modelName === scope.model)) return false;
     if (from) {
       const date = sessionDate(session, timeZone);
@@ -209,7 +213,6 @@ function effortQuery(group: EffortGroup, scope: EffortScope, sessionIds: string[
     fromDate: scope.basis === "timeline" ? scopeStart(scope, timeZone) : null,
     toDate: scope.basis === "timeline" ? scope.toDate : null,
     agents: agentsFor(scope),
-    project: scope.project,
     model: scope.model,
   };
 }
@@ -234,7 +237,7 @@ function dailyDenominators(snapshot: DashboardData, scope: EffortScope, sessions
     // Project activity already carries the app's authoritative provider/day allocation. Using it
     // avoids assigning a multi-day session's whole denominator to its last-activity day.
     for (const row of snapshot.projectActivity ?? []) {
-      if (row.projectId !== scope.project || (from && row.date < from) || (to && row.date > to)) continue;
+      if (repositoryGroup(row.projectId).key !== scope.project || (from && row.date < from) || (to && row.date > to)) continue;
       if (!wantsProvider(row.provider)) continue;
       totals.set(row.date, (totals.get(row.date) ?? 0) + row.tokens);
     }
@@ -854,7 +857,7 @@ export function buildSessionEffortSummary(snapshot: DashboardData, sessionId: st
   if (!analysisAvailable(status)) return null;
   const session = snapshot.sessions.find((item) => item.sessionId === sessionId);
   if (!session) return null;
-  const rows = queryEffortBySession({ sessionIds: [sessionId], fromDate: null, toDate: null, agents: null, project: null, model: null });
+  const rows = queryEffortBySession({ sessionIds: [sessionId], fromDate: null, toDate: null, agents: null, model: null });
   if (rows.length === 0) return null;
   const known = rows.filter((row) => row.effort !== null).map((row) => ({ effort: row.effort!, observations: row.observations, tokens: row.tokens }));
   const unknownObservations = rows.filter((row) => row.effort === null).reduce((sum, row) => sum + row.observations, 0);
@@ -873,7 +876,7 @@ export function buildSessionEffortSummary(snapshot: DashboardData, sessionId: st
  * rather than dropped: unrecorded activity stays visible next to the recorded kind. */
 export function buildSessionEffortCombos(sessionId: string): SessionEffortCombo[] | null {
   if (!analysisAvailable(buildEffortStatus())) return null;
-  const rows = queryEffortCombosBySession({ sessionIds: [sessionId], fromDate: null, toDate: null, agents: null, project: null, model: null });
+  const rows = queryEffortCombosBySession({ sessionIds: [sessionId], fromDate: null, toDate: null, agents: null, model: null });
   if (rows.length === 0) return null;
   return rows
     .map((row) => ({
@@ -896,7 +899,7 @@ export function buildSessionEffortCombos(sessionId: string): SessionEffortCombo[
 export function sessionsMatchingEffortFacet(snapshot: DashboardData, scope: Pick<EffortScope, "effort">): Set<string> | null {
   if (scope.effort === "all" || !analysisAvailable(buildEffortStatus())) return null;
   const digest = new Map<string, { efforts: Set<string>; combos: Set<string> }>();
-  for (const row of queryEffortCombosBySession({ sessionIds: null, fromDate: null, toDate: null, agents: null, project: null, model: null })) {
+  for (const row of queryEffortCombosBySession({ sessionIds: null, fromDate: null, toDate: null, agents: null, model: null })) {
     const entry = digest.get(row.key) ?? { efforts: new Set<string>(), combos: new Set<string>() };
     if (row.effort !== null) {
       entry.efforts.add(row.effort);

@@ -11,6 +11,10 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 - See your daily token use at a glance on Overview. Brighter tiles mean more tokens, in your accent color. Select a day to inspect it, or select **Full year** for a calendar of the last 12 months. The strip follows your Agent and Path filters.
 
+### Changed
+
+- See a repository as one project. **Projects** now counts Claude Code and T3 Code worktrees toward the repository they belong to, including in its effort chart.
+
 ## [1.46.1] - 2026-12-24
 
 ### Changed
