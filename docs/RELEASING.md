@@ -35,7 +35,7 @@ The review bundle must contain:
 - breaking changes, migrations, and upgrade notes, explicitly saying when there
   are none;
 - the embed check result (see below), naming every resource that forbids
-  framing;
+  framing and every linked resource that can now be embedded;
 - the verification commands and release mutations that execution will perform.
 
 Every release must update `CHANGELOG.md` and the README project-at-a-glance
@@ -74,6 +74,18 @@ choose, per resource, to:
   check. These edits are part of the release and need the usual approval.
 - **Ignore it:** keep the resource and release anyway. Record the accepted
   resource in the review bundle so the choice is visible.
+
+The check also rechecks `BENCHMARK_LINKS`, the pages the app opens in a new
+tab because they refused framing. These never fail the check. `LINK ONLY` needs
+no action, including when the request failed. For each `EMBEDDABLE` one, report
+it and let the user choose to:
+
+- **Embed it:** first confirm that the page renders in a frame, since the check
+  reads headers only. Then move its entry from `BENCHMARK_LINKS` to
+  `BENCHMARK_SITES`, add its origin to `frame-src` in
+  `server/security-headers.ts`, and rerun the check. These edits are part of the
+  release and need the usual approval.
+- **Keep the link:** release as is.
 
 The check reads response headers only. It cannot detect pages that block framing
 with JavaScript, or that refuse requests from scripts but not from browsers, so

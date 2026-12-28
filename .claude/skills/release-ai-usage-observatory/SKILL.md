@@ -22,6 +22,8 @@ remain accurate. Apply them only after approval.
 During preparation, run `bun run check:embeds`. If any embedded third-party page
 forbids framing or cannot be checked, pause and report it first. Let the user
 choose to remove the resource or ignore the finding; do not choose for them.
+If a linked page is reported `EMBEDDABLE`, include it in the review bundle and
+let the user choose whether to embed it.
 
 Treat a new release request or version number as preparation, not approval.
 Execute only after the user explicitly approves the complete review bundle and
