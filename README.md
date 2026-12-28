@@ -261,9 +261,19 @@ Choose **Pin on top** to keep the panel floating above other apps. This works in
 
 Keep the dashboard tab open for live updates. Choose **Dock** to bring the panel back.
 
+[![Quick Quota Overview in Dense mode pinned above other desktop windows](docs/screenshots/16.quick-quota-pinned.png)](docs/screenshots/16.quick-quota-pinned.png)
+
 Choose **Edge strip** to shrink the overview to a slim strip that stays put while the dashboard scrolls. Drag it along any edge of the page, or focus its grip and use the arrow keys. It starts under the top bar, lies flat at the top and bottom, and stands upright at the sides. It shows gauges or the grid, whichever the overview uses. Hover over a balance for its exact reset time.
 
-[![Quick Quota Overview in Dense mode pinned above other desktop windows](docs/screenshots/16.quick-quota-pinned.png)](docs/screenshots/16.quick-quota-pinned.png)
+| [Top edge](docs/screenshots/19.edge-strip-top.png) | [Side edge](docs/screenshots/20.edge-strip-side.png) |
+| --- | --- |
+| [![Gauge strip fixed under the top bar while Overview scrolls](docs/screenshots/19.edge-strip-top.png)](docs/screenshots/19.edge-strip-top.png) | [![Upright gauge strip on the right edge, with the page beside it](docs/screenshots/20.edge-strip-side.png)](docs/screenshots/20.edge-strip-side.png) |
+
+### Where to look first
+
+**Data** opens on your biggest periods, what changed since the previous period, and the hours you work. Select a date, project, or model to open it with those filters.
+
+[![Data page with project and model changes, a working-hours heatmap, and the biggest day, 7 days and 30 days](docs/screenshots/18.data-time.png)](docs/screenshots/18.data-time.png)
 
 ### From a recommendation to the evidence
 
@@ -279,7 +289,7 @@ Cost-only comparisons pair a session from this folder with one from another proj
 
 | [Recurring patterns](docs/screenshots/6.data-intelligence.png) | [Individual sessions](docs/screenshots/12.data-review.png) |
 | --- | --- |
-| [![Allowance capture and paired high-input and typical sessions for Claude and Antigravity](docs/screenshots/6.data-intelligence.png)](docs/screenshots/6.data-intelligence.png) | [![A selected review rule with its criteria, matching Antigravity sessions, and model and effort evidence](docs/screenshots/12.data-review.png)](docs/screenshots/12.data-review.png) |
+| [![Paired high-input and typical sessions for Claude and Antigravity](docs/screenshots/6.data-intelligence.png)](docs/screenshots/6.data-intelligence.png) | [![A selected review rule with its criteria, matching Antigravity sessions, and model and effort evidence](docs/screenshots/12.data-review.png)](docs/screenshots/12.data-review.png) |
 
 ### Explore the rest of the app
 
