@@ -185,7 +185,10 @@ export function useExploration({ dateRange, providers, modelFamilies, pathTag, s
   // What the report answers, which its headings and notes must describe while other filters load.
   const asked = loadedUrl ? new URLSearchParams(loadedUrl.split("?")[1]) : params;
   const range = asked.has("from") ? { from: asked.get("from")!, to: asked.get("to")! } : null;
-  return { report, range, error, retry: load, updating: !error && loadedUrl !== url, view, change,
+  // Tokens and cost describe the same selection, so changing the measure does not outdate a report.
+  const selectionOf = (address: string) => address.replace(/metric=\w+&/, "");
+  const outdated = report !== null && loadedUrl !== null && selectionOf(loadedUrl) !== selectionOf(url);
+  return { report, range, error, retry: load, updating: !error && loadedUrl !== url, outdated, view, change,
     pathTag: asked.get("pathTag")!, agents: asked.has("providers"), models: asked.has("modelFamilies") };
 }
 
@@ -202,12 +205,13 @@ export function MeasureControl({ exploration: { report, updating, view, change }
 }
 
 /** Loading, failure and emptiness, then the panels once there is something to show. `without` stands
- * in for them until then: what needs no report. */
+ * in for them until then: what needs no report. Links keep the page's filters, so while a report
+ * answers other ones they would open something else, and nothing here can be used. */
 export function ExplorationPanels({ exploration, without, children }: { exploration: ExplorationState; without?: ReactNode; children: (report: ExplorationReport) => ReactNode }) {
-  const { report, error, retry, updating, pathTag } = exploration;
+  const { report, error, retry, updating, outdated, pathTag } = exploration;
   const shown = report?.history?.activeDays ? report : null;
   return (
-    <div className="exploration" aria-busy={updating}>
+    <div className="exploration" aria-busy={updating} inert={outdated}>
       {error && (
         <p className="data-empty" role="alert">
           {report ? "These figures could not be updated" : "Your usage history is unavailable"} ({error}).{" "}
@@ -230,15 +234,15 @@ function IndexNotice({ report, onOpenTopic }: { report: ExplorationReport; onOpe
     <>
       {report.detail === "off" && (
         <p className="exploration-notice">
-          Effort indexing is off, so there are no figures by project, session, effort or hour.{" "}
+          Effort indexing is off, so there are no figures by project, session or effort.{" "}
           <TopicLink className="text-link" topic="sources" anchor="effort-index" onOpenTopic={onOpenTopic}>Indexing settings</TopicLink>
         </p>
       )}
-      {report.detail === "failed" && <p className="exploration-notice">The last indexing run failed, so projects and sessions may be out of date.</p>}
-      {report.detail === "indexing" && <p className="exploration-notice">Indexing is still running. Projects and sessions fill in as it finishes.</p>}
+      {report.detail === "failed" && <p className="exploration-notice">The last indexing run failed, so projects, sessions and active hours may be out of date.</p>}
+      {report.detail === "indexing" && <p className="exploration-notice">Indexing is still running. Projects, sessions and active hours fill in as it finishes.</p>}
       {partial.length > 0 && (
         <p className={partial.some(({ placed }) => placed < 0.97) ? "exploration-notice" : "exploration-note"}>
-          A project is known for {partial.map(({ of, placed }) => `${share(placed, 1)} of ${of}`).join(" and ")}. The rest matches no recorded session, or one without a folder.
+          A project is known for {partial.map(({ of, placed }) => `${share(placed, 1)} of ${of}`).join(" and ")}. The rest matches no recorded session, or one without a folder{report.metric === "cost" && ", or is more than ccusage charged the sessions it matches"}.
         </p>
       )}
     </>
@@ -256,18 +260,25 @@ const LinkNote = ({ exploration: { agents, models, pathTag } }: { exploration: E
 
 type TopicProps = Openers & { data: DashboardData; dateRange: DateRange | null; exploration: ExplorationState; onOpenTopic: OpenTopic };
 
+/** Activity is recorded apart from usage, so over all time it can start earlier or end later. */
+function everyDate({ dates, rhythm }: ExplorationReport): DateRange | null {
+  if (!dates || !rhythm) return dates;
+  return { from: rhythm.from < dates.from ? rhythm.from : dates.from, to: rhythm.to > dates.to ? rhythm.to : dates.to };
+}
+
 export function TimeTopic({ data, exploration, onOpenTopic, ...openers }: TopicProps) {
   const { report, range, models } = exploration;
-  const rhythm = report && <WorkingRhythm report={report} timeZone={data.timeZone} wholeDays={models} />;
+  const dates = range ?? (report && everyDate(report));
+  const rhythm = report && <WorkingRhythm report={report} dates={dates} timeZone={data.timeZone} wholeDays={models} />;
   return (
     <>
       <TopicHead controls={<MeasureControl exploration={exploration} />}>When you used the most, what changed, and which hours you work.</TopicHead>
       <ExplorationPanels exploration={exploration}
         // Activity is recorded apart from usage, so it can be there without any.
-        without={report?.rhythm && <SelectedDates range={range ?? report.dates} counts="usage"><div className="measure-grid">{rhythm}</div></SelectedDates>}>{(report) => (
+        without={report?.rhythm && <SelectedDates range={dates} counts="usage"><div className="measure-grid">{rhythm}</div></SelectedDates>}>{(report) => (
         <>
           <IndexNotice report={report} onOpenTopic={onOpenTopic} />
-          <SelectedDates range={range ?? report.dates} counts="usage">
+          <SelectedDates range={dates} counts="usage">
             <div className="measure-grid">
               <WhatChanged report={report} allTime={!range} today={dateKeyInTimeZone(data.collectedAt, data.timeZone)} openers={openers} />
               {rhythm}

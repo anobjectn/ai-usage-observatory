@@ -4,9 +4,9 @@ import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxi
 import { formatCompact, formatDate, formatMoney } from "../../app/format";
 import { chartAxisProps, chartBarCursor, chartSolidGridProps, chartTickCompact, chartTooltipWrapperStyle } from "../../components/chart-theme";
 import { dateRangeLabel, readableDate, shiftDateKey } from "../../time-range";
-import type { ExplorationProject, ExplorationRatePoint, ExplorationReport, ExplorationSession } from "../../types";
+import type { ExplorationDates, ExplorationProject, ExplorationRatePoint, ExplorationReport, ExplorationSession } from "../../types";
 import { datesIn, usageCeiling, usageLevel } from "../../usage-strip";
-import { activeAmount, entryOf, RankedParts, SelectionLink, SessionLink, share, unmeasured, type Openers } from "./exploration-parts";
+import { activeAmount, entryOf, money, RankedParts, SelectionLink, SessionLink, share, unmeasured, type Openers } from "./exploration-parts";
 import { providerLabel } from "./insights";
 import { count, Panel } from "./layout";
 
@@ -18,6 +18,8 @@ function Figure({ label, value, children }: { label: string; value: ReactNode; c
 
 const sessionName = (session: ExplorationSession, openers: Openers) =>
   <SessionLink id={session.sessionId} onOpenSession={openers.onOpenSession}>{session.project}</SessionLink>;
+/** An active tile differs from an idle one even when none of its usage has a price. */
+const activeLevel = (value: number, most: number) => Math.max(1, usageLevel(value, most));
 /** Past a few months of tiles the gaps alone would be wider than the panel. */
 const columns = (tiles: number) => ({ "--usage-columns": tiles, ...(tiles > 90 && { "--usage-gap": 0 }) }) as React.CSSProperties;
 
@@ -59,7 +61,7 @@ function DayTiles({ session, metric }: { session: ExplorationSession; metric: Ex
   return (
     <span className="usage-row" role="img" aria-label={`Active on ${session.days.length} of ${count(dates.length, "day")}`} style={columns(dates.length)}>
       {dates.map((date) => (
-        <i key={date} className="usage-tile" data-level={usageLevel(values.get(date) ?? 0, most)}
+        <i key={date} className="usage-tile" data-level={values.has(date) ? activeLevel(values.get(date)!, most) : 0}
           title={`${readableDate(date)} · ${values.has(date) ? activeAmount(values.get(date)!, metric) : "no usage"}`} />
       ))}
     </span>
@@ -93,7 +95,7 @@ export function LongSessions({ report, openers }: PanelProps) {
   );
 }
 
-const perMillion = (value: number | null) => value === null ? "—" : formatMoney(value);
+const perMillion = (value: number | null) => value === null ? "—" : money(value);
 
 function RateTooltip({ active, payload }: { active?: boolean; payload?: Array<{ payload: ExplorationRatePoint }> }) {
   const point = active ? payload?.[0]?.payload : null;
@@ -102,7 +104,7 @@ function RateTooltip({ active, payload }: { active?: boolean; payload?: Array<{ 
     <div className="exploration-tooltip">
       <b>{dateRangeLabel(point)}</b>
       <span>{perMillion(point.perMillion)} per 1M tokens</span>
-      <span>{formatCompact(point.tokens)} tokens · {formatMoney(point.cost)}</span>
+      <span>{formatCompact(point.tokens)} tokens · {money(point.cost)}</span>
       <span>{share(point.cacheReadShare ?? 0, 1)} cache reads</span>
       {point.topModel && <span>Mostly {point.topModel}</span>}
     </div>
@@ -140,7 +142,7 @@ export function CostRate({ report, openers }: PanelProps) {
                       <th scope="row"><SelectionLink to={{ view: "explorer", range: { from: point.from, to: point.to } }} onOpen={openers.onOpen}>{readableDate(point.from, true)}</SelectionLink></th>
                       <td>{perMillion(point.perMillion)}</td>
                       <td>{formatCompact(point.tokens)}</td>
-                      <td>{formatMoney(point.cost)}</td>
+                      <td>{money(point.cost)}</td>
                       <td>{share(point.cacheReadShare ?? 0, 1)}</td>
                       <td>{point.topModel}</td>
                     </tr>
@@ -163,20 +165,28 @@ const hours = (minutes: number) => `${(minutes / 60).toLocaleString(undefined, {
 
 type RhythmProps = {
   report: ExplorationReport; timeZone: string;
+  /** What the heading above the panel says. */
+  dates: ExplorationDates | null;
   /** With a model selected: records do not say which model was at work. */
   wholeDays: boolean;
+};
+
+const noHours: Record<ExplorationReport["detail"], string> = {
+  off: "Active hours need effort indexing, except Warp’s and, without a model selected, Antigravity’s.",
+  indexing: "No activity in these dates has been read yet. Indexing is still running.",
+  failed: "No activity in these dates has been read. The last indexing run failed, so some may be missing.",
+  ready: "No activity was recorded in these dates.",
 };
 
 export function WorkingRhythm({ report, ...props }: RhythmProps) {
   return (
     <Panel name="rhythm" wide icon={<Clock3 aria-hidden="true" />} overline="WORKING RHYTHM" title="When sessions were active">
-      {report.rhythm ? <Rhythm {...props} rhythm={report.rhythm} dates={report.dates} />
-        : <p>{report.detail === "off" ? "Active hours need effort indexing." : "No activity was recorded in these dates."}</p>}
+      {report.rhythm ? <Rhythm {...props} rhythm={report.rhythm} detail={report.detail} /> : <p>{noHours[report.detail]}</p>}
     </Panel>
   );
 }
 
-function Rhythm({ rhythm, dates, timeZone, wholeDays }: Omit<RhythmProps, "report"> & { rhythm: NonNullable<ExplorationReport["rhythm"]>; dates: ExplorationReport["dates"] }) {
+function Rhythm({ rhythm, detail, dates, timeZone, wholeDays }: Omit<RhythmProps, "report"> & { rhythm: NonNullable<ExplorationReport["rhythm"]>; detail: ExplorationReport["detail"] }) {
   const [inspected, setInspected] = useState<[number, number] | null>(null);
   const cells = rhythm.grid.flatMap((row, day) => row.map((minutes, hour) => ({ day, hour, minutes })));
   const busiest = cells.reduce((best, cell) => cell.minutes > best.minutes ? cell : best);
@@ -230,7 +240,7 @@ function Rhythm({ rhythm, dates, timeZone, wholeDays }: Omit<RhythmProps, "repor
       <footer>
         A session counts as active in each ten minutes it recorded something.
         {wholeDays && " Records do not name a model, so a session counts for the whole of each day it used a selected one."}
-        {dates && rhythm.from < dates.from && ` This includes activity from ${readableDate(rhythm.from, true)}, before the first day with usage.`}
+        {detail === "off" && " With effort indexing off, only Warp and Antigravity count."}
         {late.length > 0 && ` Records begin ${late.map((entry) =>
           `${readableDate(entry.date, true)} for ${entry.provider === "warp" ? "Warp" : providerLabel(entry.provider)}`).join(", ")}.`}
       </footer>
@@ -254,7 +264,7 @@ export function ModelAdoption({ report, openers, controls }: PanelProps & { cont
             </span>
             <span className="usage-row" role="img" aria-label={`Used on ${count(model.activeDays, "day")}, ${dateRangeLabel(model)}`}>
               {model.buckets.map((value, index) => (
-                <i key={adoption.buckets[index]!.from} className="usage-tile" data-level={usageLevel(value ?? 0, ceiling)}
+                <i key={adoption.buckets[index]!.from} className="usage-tile" data-level={value === null ? 0 : activeLevel(value, ceiling)}
                   title={`${dateRangeLabel(adoption.buckets[index]!)} · ${value === null ? "no usage" : activeAmount(value, metric)}`} />
               ))}
             </span>

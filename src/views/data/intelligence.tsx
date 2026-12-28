@@ -6,7 +6,7 @@ import type { OpenTopic } from "../../app/preferences";
 import { useEffortAggregate, useEffortRefreshOnIndexChange } from "../../hooks/use-effort";
 import { repositoryGroup } from "../../project-grouping";
 import { metricRangeLabel, type DateRange, type MetricRange } from "../../time-range";
-import { AgentEffort } from "./agent-effort";
+import { AgentEffort, noWarpEffort } from "./agent-effort";
 import { EfficiencyFindings } from "./efficiency";
 import { ReasoningEffortAnalysis, useReasoningEffort } from "./effort";
 import { ExplorationPanels, MeasureControl, type ExplorationFilters, type ExplorationState } from "./exploration";
@@ -121,7 +121,8 @@ export function ModelsTopic({ data, dateRange, history, analysis, exploration, o
     if (effort.project !== null && !options.has(effort.project)) options.set(effort.project, { id: effort.project, label: effort.project, tokens: 0 });
     return [...options.values()].sort((a, b) => b.tokens - a.tokens);
   }, [data.projects, effort.projectRows, effort.project]);
-  const agentEffort = <AgentEffort aggregate={analysis.agentEffort} status={disabled && effort.status ? { ...effort.status, enabled: false } : effort.status} />;
+  const warpOnly = Boolean(exploration.report?.warpOnly);
+  const agentEffort = <AgentEffort warpOnly={warpOnly} aggregate={analysis.agentEffort} status={disabled && effort.status ? { ...effort.status, enabled: false } : effort.status} />;
   return (
     <>
       <TopicHead>Which models you ran, how much effort they were set to, and what they cost.</TopicHead>
@@ -131,12 +132,12 @@ export function ModelsTopic({ data, dateRange, history, analysis, exploration, o
             <ModelBreakdown insights={insights} />
             <InferenceVolume insights={insights} />
             <CacheComposition insights={insights} />
-            {disabled ? <p className="effort-empty" id="effort-analysis" tabIndex={-1} ref={anchorTarget}>Effort indexing is off.</p>
+            {disabled ? <p className="effort-empty" id="effort-analysis" tabIndex={-1} ref={anchorTarget}>{warpOnly ? noWarpEffort : "Effort indexing is off."}</p>
               : <ReasoningEffortAnalysis effort={effort} projects={projectOptions} />}
           </div>
         )}</AnalysisPanels>
       </SelectedDates>
-      <AllHistory range={history} note="The date, session type and model × effort filters do not change this.">
+      <AllHistory range={exploration.report?.history ?? history} note="The date, session type and model × effort filters do not change this.">
         <ExplorationPanels exploration={exploration} without={<div className="measure-grid">{agentEffort}</div>}>{(report) => (
           <>
             <div className="measure-grid">

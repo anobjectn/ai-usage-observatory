@@ -15,7 +15,7 @@ const session = (overrides: Partial<ExplorationSession> = {}): ExplorationSessio
 });
 const dates = { from: "2026-01-01", to: "2026-01-31", total: 20, activeDays: 2, placed: 1 };
 const report: ExplorationReport = {
-  metric: "tokens", detail: "ready", indexed: true, dates, history: dates, changes: null, periods: [],
+  metric: "tokens", detail: "ready", indexed: true, warpOnly: false, dates, history: dates, changes: null, periods: [],
   concentration: [{ of: "sessions", count: 1, half: 1, topTenth: null }], largestSessions: [session()],
   multiDay: { count: 1, of: 1, share: 1, longest: 2, sessions: [session()] },
   rhythm: null, rate: { bucket: "day", points: [] }, lifecycle: null, adoption: { bucket: "week", buckets: [], models: [], more: 0 },
@@ -24,18 +24,18 @@ type State = ComponentProps<typeof WorkTopic>["exploration"];
 const topic = (Topic: typeof WorkTopic, changed: Partial<ExplorationReport> = {}, state: Partial<State> = {}) => renderToStaticMarkup(createElement(Topic, {
   data: { collectedAt: "2026-01-31T12:00:00.000Z", timeZone: "UTC" } as DashboardData, dateRange: null, onOpenTopic: () => {}, ...openers,
   exploration: {
-    report: { ...report, ...changed }, range: null, error: null, retry: async () => {}, updating: false,
+    report: { ...report, ...changed }, range: null, error: null, retry: async () => {}, updating: false, outdated: false,
     view: { metric: "tokens", by: "project" }, change: () => {}, pathTag: "all", agents: false, models: false, ...state,
   },
 })).replaceAll("&gt;", ">");
 
-const models = (state: Partial<State>) => {
+const models = (state: Partial<State>, changed: Partial<ExplorationReport> = {}, disabled = false) => {
   const analysis = {
-    selection: "All time", insights: null, error: null, facets: {}, onFacets: () => {}, scope: "", disabled: false, withheld: false,
-    agentEffort: { data: null, error: null }, effort: { status: null, projectRows: null, project: null },
+    selection: "All time", insights: null, error: null, facets: {}, onFacets: () => {}, scope: "", disabled, withheld: false,
+    agentEffort: { data: null, error: null }, effort: { status: { enabled: !disabled }, projectRows: null, project: null },
   } as unknown as ComponentProps<typeof ModelsTopic>["analysis"];
   const Models = (props: ComponentProps<typeof WorkTopic>) => ModelsTopic({ ...props, data: { ...props.data, projects: [] }, history: null, analysis });
-  return topic(Models, {}, state);
+  return topic(Models, changed, state);
 };
 
 test("headings and notes keep the dates of the figures below them while other dates load", () => {
@@ -82,16 +82,22 @@ test("usage without a model name still opens every topic", () => {
 
 test("active hours are shown without usage, and say why they are missing", () => {
   const rhythm: ExplorationReport["rhythm"] = {
-    from: "2025-12-30", grid: Array.from({ length: 7 }, () => Array<number>(24).fill(10)), activeMinutes: 1_680, parallelShare: 0, peak: { sessions: 1, at: 0 }, since: [],
+    from: "2025-12-30", to: "2026-02-02", grid: Array.from({ length: 7 }, () => Array<number>(24).fill(10)), activeMinutes: 1_680, parallelShare: 0, peak: { sessions: 1, at: 0 }, since: [],
   };
   const unmatched = topic(TimeTopic, { rhythm, history: { ...dates, activeDays: 0 } });
   expect(unmatched).toContain("No usage matches these filters.");
   expect(unmatched).toContain("28 h");
   expect(unmatched).not.toContain("BIGGEST PERIODS");
-  expect(topic(TimeTopic, { rhythm })).toContain("activity from Dec 30, 2025, before the first day with usage");
+  // The heading covers every hour below it, before and after the days with usage.
+  for (const markup of [unmatched, topic(TimeTopic, { rhythm })]) expect(markup).toContain("<b>Dec 30, 2025–Feb 2, 2026 · 35 days</b>");
   expect(topic(TimeTopic, { rhythm, dates: null }, { range: { from: "2025-12-30", to: "2025-12-30" } })).toContain("28 h");
   expect(topic(TimeTopic)).toContain("No activity was recorded in these dates.");
-  expect(topic(TimeTopic, { detail: "off" })).toContain("Active hours need effort indexing.");
+  expect(topic(TimeTopic, { detail: "off" })).toContain("Active hours need effort indexing, except Warp’s and");
+  expect(topic(TimeTopic, { detail: "off", rhythm })).toContain("only Warp and Antigravity count");
+  for (const detail of ["indexing", "failed"] as const) {
+    expect(topic(TimeTopic, { detail })).toContain("sessions and active hours");
+    expect(topic(TimeTopic, { detail })).not.toContain("No activity was recorded");
+  }
 });
 
 test("missing projects are stated, never read as all active", () => {
@@ -126,7 +132,28 @@ test("the note about linked views follows each part of the Agent filter", () => 
 
 test("all history without collected days is not called unused", () => {
   // Effort by agent comes from the index, so it can have figures when the days do not.
-  expect(models({})).toContain("<h2>All history</h2><b>All time</b>");
+  expect(models({}, { dates: null, history: null })).toContain("<h2>All history</h2><b>All time</b>");
+  // A kept report is headed by its own days, whatever was collected since.
+  expect(models({ error: "503" })).toContain("<h2>All history</h2><b>Jan 1–Jan 31, 2026 · 31 days</b>");
+});
+
+test("Warp alone is not told to turn indexing on", () => {
+  expect(models({}, {}, true)).toContain("Enable transcript-derived effort indexing");
+  const warp = models({}, { warpOnly: true }, true);
+  expect(warp).toContain("Warp does not record effort.");
+  expect(warp).not.toContain("Enable transcript-derived effort indexing");
+});
+
+test("figures of an earlier selection cannot be opened with the next one's filters", () => {
+  expect(topic(TimeTopic, {}, { updating: true, outdated: true })).toContain('inert=""');
+  expect(topic(TimeTopic, {}, { updating: true })).not.toContain("inert");
+});
+
+test("an amount below a cent is not free, and an active day without a price is not idle", () => {
+  const small = topic(WorkTopic, { metric: "cost", multiDay: { ...report.multiDay!, sessions: [session({ value: 4e-7, days: [{ date: "2026-01-01", value: 0 }, { date: "2026-01-02", value: 4e-7 }] })] } });
+  expect(small).toContain("&lt;$0.01");
+  expect(small).not.toContain("$0.00");
+  expect(small).toContain('data-level="1" title="Jan 1 · no price"');
 });
 
 test("a date filter without collected days is named, not called empty", () => {

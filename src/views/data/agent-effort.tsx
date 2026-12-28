@@ -41,7 +41,10 @@ function effortOf(rows: EffortGroupRow[]) {
   };
 }
 
-export function AgentEffort({ aggregate: { data, error, load, current }, status }: {
+export const noWarpEffort = "Warp does not record effort.";
+
+export function AgentEffort({ warpOnly = false, aggregate: { data, error, load, current }, status }: {
+  warpOnly?: boolean;
   aggregate: Pick<ReturnType<typeof useEffortAggregate>, "data" | "error" | "load" | "current">; status: EffortIndexStatus | null;
 }) {
   // The last answer stays loaded while another filter's is on its way. It is not this filter's.
@@ -58,7 +61,7 @@ export function AgentEffort({ aggregate: { data, error, load, current }, status 
           <button type="button" className="text-link" onClick={() => void load()}>Try again</button>
         </p>
       )}
-      {!aggregate && status?.enabled ? !error && <p className="effort-empty" role="status">Reading recorded effort…</p> : <EffortState status={status} summary={agents.length ? aggregate!.total : null}>
+      {warpOnly ? <p className="effort-empty">{noWarpEffort}</p> : !aggregate && status?.enabled ? !error && <p className="effort-empty" role="status">Reading recorded effort…</p> : <EffortState status={status} summary={agents.length ? aggregate!.total : null}>
         {agents.map(({ provider, recorded, summary, combos }) => (
           <section className="agent-effort" key={provider}>
             <h4>

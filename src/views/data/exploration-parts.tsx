@@ -7,8 +7,10 @@ import { plainClick } from "./layout";
 
 export type Openers = { onOpen: OpenSelection; onOpenSession: (sessionId: string) => void };
 
+/** What rounds to no cents is still not free. */
+export const money = (value: number) => value > 0 && value < 0.005 ? "<$0.01" : formatMoney(value);
 export const amount = (value: number, metric: ExplorationMetric) =>
-  metric === "tokens" ? formatCompact(value) : value >= 1000 ? `$${formatCompact(value)}` : formatMoney(value);
+  metric === "tokens" ? formatCompact(value) : value >= 1000 ? `$${formatCompact(value)}` : money(value);
 /** For what is listed because it was active: without a cost, it has no price rather than a price of zero. */
 export const activeAmount = (value: number, metric: ExplorationMetric) => metric === "cost" && value === 0 ? "no price" : amount(value, metric);
 /** Why a figure is empty although there was activity. */

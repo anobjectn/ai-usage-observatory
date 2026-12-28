@@ -782,6 +782,8 @@ export type ExplorationReport = {
   detail: "ready" | "indexing" | "failed" | "off";
   /** Whether the effort index took part. Warp is `ready` without it. */
   indexed: boolean;
+  /** Whether all of this usage is Warp's, which has no index and no effort. */
+  warpOnly: boolean;
   /** Null when the selected dates hold no collected day. */
   dates: ExplorationCoverage | null;
   /** Null before any usage. */
@@ -800,10 +802,11 @@ export type ExplorationReport = {
   concentration: ExplorationConcentration[];
   largestSessions: ExplorationSession[] | null;
   multiDay: { count: number; of: number; share: number | null; longest: number; sessions: ExplorationSession[] } | null;
-  /** Of the selected dates, or of every record: activity can begin before the first day with usage. */
+  /** Of the selected dates, or of every record: activity can start before usage or end after it. */
   rhythm: {
-    /** The first active day counted. */
+    /** The first and last active day counted. */
     from: string;
+    to: string;
     /** Minutes with at least one active session, by weekday from Monday, then hour. */
     grid: number[][];
     activeMinutes: number;

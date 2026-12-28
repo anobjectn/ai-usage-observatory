@@ -244,6 +244,8 @@ await test("starting points open a narrower view, survive Back, and fail apart f
     click(".exploration-controls .segmented button:last-child");
     await waitFor(() => document.querySelector(".exploration")?.getAttribute("aria-busy") === "true", "A pending change is not marked");
     assert(card()!.textContent!.includes("2M") && !card()!.textContent!.includes("$"), "Tokens were shown as cost while loading");
+    const inert = () => document.querySelector<HTMLElement>(".exploration")!.inert;
+    assert(!inert(), "Changing the measure blocked its own control");
     release();
     await waitFor(() => document.querySelector(".exploration")?.getAttribute("aria-busy") === "false" && card()!.textContent!.includes("$"), "Cost did not arrive");
 
@@ -258,8 +260,10 @@ await test("starting points open a narrower view, survive Back, and fail apart f
     };
     days(14);
     await waitFor(() => !document.querySelector(".exploration [role=alert]") && document.querySelector(".exploration")?.getAttribute("aria-busy") === "true", "An earlier failure hides that the next choice loads");
+    assert(Boolean(card()) && inert(), "Figures of the earlier dates can open the next ones");
     release();
     await waitFor(() => document.querySelector(".exploration")?.getAttribute("aria-busy") === "false", "The next choice did not load");
+    assert(!inert(), "The figures cannot be used after they loaded");
     failing = true;
     days(7);
     await waitFor(() => Boolean(document.querySelector(".exploration [role=alert]")), "The second failure is not shown");

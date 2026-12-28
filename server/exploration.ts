@@ -11,6 +11,7 @@ import type {
   ExplorationSession,
   ModelBreakdown,
   ModelRate,
+  Session,
 } from "../src/types";
 import { addOneHourWrites } from "../src/types";
 import { familyToken, familyTokenLabel } from "../src/agent-filter";
@@ -159,7 +160,16 @@ function projectOf(cwd: string | null | undefined): Project | null {
 const folderOf = (fact: Fact) => fact.project?.label ?? "Unknown folder";
 
 /** Warp names a model this when its database does not. */
-const modelName = (name: string) => name === "Unknown model" ? "" : name;
+const unnamedModel = "Unknown model";
+const modelName = (name: string) => name === unnamedModel ? "" : name;
+
+/** The Agent filter, for usage and activity alike. It can select Warp's unnamed model by that name. */
+function selects(scope: ExplorationScope, agent: string, model: string | null) {
+  if (scope.providers.length === 0 && scope.modelFamilies.length === 0) return true;
+  const provider = providerFromAgent(agent);
+  const name = model || (provider === "warp" ? unnamedModel : null);
+  return scope.providers.includes(provider ?? OTHER_PROVIDER) || (name !== null && scope.modelFamilies.includes(familyToken(agent, familyOf(name))));
+}
 
 /** Warp has no index. Its daily rows are its conversations dated by last activity, so the same
  * conversations explain them completely. */
@@ -197,65 +207,96 @@ function dailyCells(data: DashboardData) {
 }
 const cellKey = (agent: string, day: string, model: string) => `${providerFromAgent(agent) ?? agent}\0${day}\0${model}`;
 
-function collectFacts(data: DashboardData, scope: ExplorationScope, evidence: ExplorationEvidence, timeZone: string) {
+function collectFacts(data: DashboardData, scope: ExplorationScope, usage: UsageIndexRow[]) {
   const sessions = new Map(data.sessions.map((session) => [session.sessionId, session]));
   const unpriced = new Set(data.unpricedModels);
-  // The index keeps rows of sessions that have left ccusage's totals, so those explain none of them.
-  const indexed = groupBy([...evidence.usage.filter((row) => sessions.has(row.sessionId)), ...warpUsage(data, timeZone)], (row) => cellKey(row.agent, row.day, row.model));
+  const indexed = groupBy(usage, (row) => cellKey(row.agent, row.day, row.model));
   const projects = new Map<string, Project | null>();
   const projectFor = (row: UsageIndexRow) => {
     const cwd = sessions.get(row.sessionId)!.cwd ?? row.cwd ?? "";
     if (!projects.has(cwd)) projects.set(cwd, projectOf(cwd));
     return projects.get(cwd)!;
   };
-  const everything = scope.providers.length === 0 && scope.modelFamilies.length === 0;
   const shown = scope.cache === "include" ? allTokens : (row: Tokens) => row.inputTokens + row.outputTokens;
-  const cells = [...dailyCells(data)].flatMap(([key, cell]) => {
-    const model = cell.model && familyToken(cell.agent, familyOf(cell.model));
-    const wanted = everything || scope.providers.includes(providerFromAgent(cell.agent) ?? OTHER_PROVIDER) || (model && scope.modelFamilies.includes(model));
-    if (!wanted) return [];
+  const cells = [...dailyCells(data)].filter(([, cell]) => selects(scope, cell.agent, cell.model)).map(([key, cell]) => {
     const rows = indexed.get(key) ?? [];
     const parts = reconcile(cell, rows);
     const missingPrice = Boolean(cell.model && unpriced.has(cell.model));
-    return [{ cell, model, rows, parts, missingPrice, costs: costByType(cell, parts, (cell.model && data.rateCard.models[cell.model]) || null, missingPrice) }];
+    return {
+      cell, rows, parts, missingPrice, costs: costByType(cell, parts, (cell.model && data.rateCard.models[cell.model]) || null, missingPrice),
+      sharers: new Set(parts.flatMap((part, index) => allTokens(part) > 0 ? [rows[index]?.sessionId] : [])).size,
+    };
   });
-  // Elsewhere a session gets no more than what ccusage charged it for the model. That charge covers all
-  // its days, so what the explained ones leave of it is spread over the tokens of the others.
-  const charges = new Map<string, { cost: number; tokens: number; spread: number }>();
-  const chargeOf = (row: UsageIndexRow) => {
-    const key = `${row.sessionId}\0${row.model}`;
-    const own = sessions.get(row.sessionId)!.modelBreakdowns.find((model) => modelName(model.modelName) === row.model);
-    const charge = charges.get(key) ?? { cost: (own?.cost ?? 0) * dollar, tokens: own ? allTokens(own) : 0, spread: 0 };
-    charges.set(key, charge);
-    return charge;
-  };
-  for (const { rows, parts, costs } of cells) rows.forEach((row, index) => {
-    const [charge, tokens] = [chargeOf(row), allTokens(parts[index]!)];
-    if (!costs) charge.spread += tokens;
-    else { charge.cost -= costs[index]!; charge.tokens -= tokens; }
-  });
-  const spreadCharges = (cell: Cell, rows: UsageIndexRow[], parts: Tokens[]) => {
-    const known = rows.map((row, index) => {
-      const { cost, tokens, spread } = chargeOf(row);
-      return spread > 0 ? Math.max(0, cost) * allTokens(parts[index]!) / Math.max(tokens, spread) : 0;
-    });
-    return split(cell.cost, [...known, Math.max(0, Math.round(cell.cost - known.reduce((sum, cost) => sum + cost, 0)))]);
-  };
+  // Who used a day alone pays for all of it, so the days that leave the least doubt come first.
+  cells.sort((a, b) => a.sharers - b.sharers);
+  const chargedCost = sessionCharges(sessions, cells);
   const facts: Fact[] = [];
-  for (const { cell, model, rows, parts, missingPrice, costs } of cells) {
+  for (const { cell, rows, parts, missingPrice, costs } of cells) {
+    const model = cell.model && familyToken(cell.agent, familyOf(cell.model));
     const priced = cell.cost > 0 && !missingPrice && providerFromAgent(cell.agent) !== "warp";
-    const shares = costs ?? spreadCharges(cell, rows, parts);
+    const shares = costs ?? chargedCost(cell, rows, parts);
     parts.forEach((part, index) => {
       const [tokens, cost, row] = [allTokens(part), shares[index]!, rows[index]];
       if (tokens === 0 && cost === 0) return;
       if (scope.pathTag !== "all" && !(row && sessions.get(row.sessionId)!.pathTags.includes(scope.pathTag))) return;
+      // Without the rest of the day, a part whose cost is not matched has no rate. It is not free.
+      const rated = priced && (cost > 0 || costs !== null || scope.pathTag === "all");
       facts.push({
         day: cell.day, agent: cell.agent, model, sessionId: row?.sessionId ?? null, project: row ? projectFor(row) : null, effort: row?.effort ?? null,
-        value: scope.metric === "cost" ? cost : shown(part), tokens, rated: priced ? { tokens, cost, cacheRead: part.cacheReadTokens } : null,
+        value: scope.metric === "cost" ? cost : shown(part), tokens, rated: rated ? { tokens, cost, cacheRead: part.cacheReadTokens } : null,
       });
     });
   }
-  return { facts, needsIndex: cells.some(({ cell }) => (allTokens(cell) > 0 || cell.cost > 0) && providerFromAgent(cell.agent) !== "warp") };
+  const agents = new Set(cells.filter(({ cell }) => allTokens(cell) > 0 || cell.cost > 0).map(({ cell }) => providerFromAgent(cell.agent)));
+  return { facts, warpOnly: agents.size === 1 && agents.has("warp") };
+}
+
+/** Divides the cost of a cell that the rate card does not explain. A session gets no more than what
+ * ccusage charged it for the model. That charge covers all its days: the explained ones use it first,
+ * then each other day takes its share of what is left. Call it once for each cell without `costs`. */
+function sessionCharges(sessions: Map<string, Session>, cells: Array<{ rows: UsageIndexRow[]; parts: Tokens[]; costs: number[] | null }>) {
+  // `counted` is ccusage's token count and `indexed` the index's; both are what no day has used yet.
+  type Charge = { cost: number; counted: number; indexed: number };
+  const charges = new Map<string, Charge>();
+  const chargeOf = (row: UsageIndexRow) => {
+    const key = `${row.sessionId}\0${row.model}`;
+    const own = sessions.get(row.sessionId)!.modelBreakdowns.find((model) => modelName(model.modelName) === row.model);
+    const charge = charges.get(key) ?? { cost: Math.round((own?.cost ?? 0) * dollar), counted: own ? allTokens(own) : 0, indexed: 0 };
+    charges.set(key, charge);
+    return charge;
+  };
+  const use = (charge: Charge, cost: number, tokens: number) => {
+    charge.cost = Math.max(0, charge.cost - cost);
+    charge.counted -= tokens;
+    charge.indexed -= tokens;
+  };
+  for (const { rows, parts } of cells) rows.forEach((row, index) => { chargeOf(row).indexed += allTokens(parts[index]!); });
+  for (const { rows, parts, costs } of cells) if (costs) rows.forEach((row, index) => use(chargeOf(row), costs[index]!, allTokens(parts[index]!)));
+  const add = (values: number[]) => values.reduce((sum, value) => sum + value, 0);
+  const upTo = (amount: number, limits: number[]) => split(Math.min(amount, add(limits)), limits);
+
+  return (cell: Cell, rows: UsageIndexRow[], parts: Tokens[]) => {
+    const tokens = parts.map(allTokens);
+    // One entry for each session that used this day. It has a row for each effort.
+    const used = [...rows.keys()].filter((index) => tokens[index]! > 0);
+    const own = [...groupBy(used, (index) => chargeOf(rows[index]!))].map(([charge, indexes]) => ({ charge, indexes, tokens: add(indexes.map((index) => tokens[index]!)) }));
+    const given = upTo(cell.cost, own.map(({ charge, tokens }) => Math.floor(charge.cost * tokens / Math.max(charge.counted, charge.indexed))));
+    own.forEach(({ charge, tokens }, index) => use(charge, given[index]!, tokens));
+    // One day can cost more per token than the session's others. What the day's unmatched tokens do
+    // not account for belongs to its sessions, as far as their charges go.
+    const spare = cell.cost - add(given) - Math.ceil(cell.cost * tokens.at(-1)! / Math.max(1, add(tokens)));
+    upTo(Math.max(0, spare), own.map(({ charge }) => charge.cost)).forEach((more, index) => { given[index]! += more; use(own[index]!.charge, more, 0); });
+    let left = cell.cost - add(given);
+    // A billionth per session is how ccusage's daily and session costs round, not unmatched cost.
+    if (tokens.at(-1) === 0 && left > 0 && left <= own.length) {
+      given[given.indexOf(Math.max(...given))]! += left;
+      left = 0;
+    }
+    const shares = parts.map(() => 0);
+    shares[rows.length] = left;
+    own.forEach(({ indexes }, index) => split(given[index]!, indexes.map((row) => tokens[row]!)).forEach((share, at) => { shares[indexes[at]!] = share; }));
+    return shares;
+  };
 }
 
 const sumOf = (facts: Fact[]) => facts.reduce((sum, fact) => sum + fact.value, 0);
@@ -320,9 +361,13 @@ function activitySpan(facts: Fact[]) {
 
 export function buildExploration(data: DashboardData, scope: ExplorationScope, evidence: ExplorationEvidence): ExplorationReport {
   const timeZone = data.timeZone || systemTimeZone();
-  const collection = collectFacts(data, scope, evidence, timeZone);
+  // The index keeps rows of sessions that have left ccusage's totals, so those explain none of them.
+  const listed = new Set(data.sessions.map((session) => session.sessionId));
+  const usage = [...evidence.usage.filter((row) => listed.has(row.sessionId)), ...warpUsage(data, timeZone)];
+  const collection = collectFacts(data, scope, usage);
+  const { warpOnly } = collection;
   // Warp's usage is complete without the index, so its state says nothing about Warp alone.
-  const detail = collection.needsIndex ? evidence.detail : "ready";
+  const detail = warpOnly ? "ready" : evidence.detail;
   const known = detail !== "off";
   // A path tag belongs to a session, so without sessions there is nothing honest to total.
   const facts = known || scope.pathTag === "all" ? collection.facts : [];
@@ -407,7 +452,7 @@ export function buildExploration(data: DashboardData, scope: ExplorationScope, e
     };
   };
 
-  const bySession = known ? [...groupBy(inDates.filter((fact) => fact.sessionId !== null), (fact) => fact.sessionId!)] : [];
+  const bySession = known ? heaviest(inDates.filter((fact) => fact.sessionId !== null), (fact) => fact.sessionId!) : [];
   const sessionTotals = totalsBy(inDates, (fact) => fact.sessionId);
   const describe = (sessionId: string, rows: Fact[]): ExplorationSession => {
     const { from, to, days } = activitySpan(rows);
@@ -417,18 +462,18 @@ export function buildExploration(data: DashboardData, scope: ExplorationScope, e
     };
   };
   const multiDay = (): ExplorationReport["multiDay"] => {
-    const long = bySession.map(([id, rows]) => ({ id, rows, days: new Set(rows.map((fact) => fact.day)).size })).filter((row) => row.days > 1);
+    const long = bySession.map((session) => ({ ...session, days: new Set(session.rows.map((fact) => fact.day)).size })).filter((session) => session.days > 1);
     const attributed = [...sessionTotals.values()].reduce((sum, value) => sum + value, 0);
     return {
       count: long.length, of: bySession.length,
-      share: attributed > 0 ? long.reduce((sum, row) => sum + sumOf(row.rows), 0) / attributed : null,
-      longest: Math.max(0, ...long.map((row) => row.days)),
-      sessions: long.sort((a, b) => b.days - a.days || sumOf(b.rows) - sumOf(a.rows)).slice(0, sessionLimit).map((row) => describe(row.id, row.rows)),
+      share: attributed > 0 ? long.reduce((sum, session) => sum + session.value, 0) / attributed : null,
+      longest: Math.max(0, ...long.map((session) => session.days)),
+      sessions: long.sort((a, b) => b.days - a.days).slice(0, sessionLimit).map((session) => describe(session.key, session.rows)),
     };
   };
 
   return {
-    metric: scope.metric, detail, indexed: evidence.detail !== "off",
+    metric: scope.metric, detail, indexed: evidence.detail !== "off", warpOnly,
     dates: dates && covered(dates, inDates),
     history: collected && covered(collected, facts),
 
@@ -441,10 +486,11 @@ export function buildExploration(data: DashboardData, scope: ExplorationScope, e
       ] : []),
     ].filter((row) => row.count > 0),
     largestSessions: known
-      ? bySession.map(([id, rows]) => ({ id, rows, value: sumOf(rows) })).filter((row) => row.value > 0).sort((a, b) => b.value - a.value).slice(0, largestLimit).map((row) => describe(row.id, row.rows))
+      ? bySession.filter((session) => session.value > 0).slice(0, largestLimit).map((session) => describe(session.key, session.rows))
       : null,
     multiDay: known ? multiDay() : null,
-    rhythm: known ? workingRhythm(data, scope, evidence.slots, facts, timeZone) : null,
+    // The slots hold no transcript activity while the index is off, only what is recorded without it.
+    rhythm: collected && workingRhythm(data, scope, evidence.slots, usage, timeZone),
 
     periods,
     rate: ratePoints(facts, collected),
@@ -531,7 +577,7 @@ function modelAdoption(facts: Fact[], collected: ExplorationDates | null, inMetr
 }
 
 function workingRhythm(
-  data: DashboardData, scope: ExplorationScope, slots: ActivitySlot[], facts: Fact[], timeZone: string,
+  data: DashboardData, scope: ExplorationScope, slots: ActivitySlot[], usage: UsageIndexRow[], timeZone: string,
 ): ExplorationReport["rhythm"] {
   const sessions = new Map(data.sessions.map((session) => [session.sessionId, session]));
   const days = new Map<number, string>();
@@ -541,10 +587,10 @@ function workingRhythm(
   };
   // As with usage, a session that has left ccusage's totals counts nowhere.
   const recorded = slots.filter((slot) => sessions.has(slot.sessionId));
-  // Records name no model, so a model keeps the days on which a session used it. Warp's usage has no
-  // days of its own: it is all dated by the conversation's last one.
-  const dayKey = (sessionId: string | null, provider: string | null, day: string) => provider === "warp" ? sessionId : `${sessionId}\0${day}`;
-  const used = new Set(facts.map((fact) => dayKey(fact.sessionId, providerFromAgent(fact.agent), fact.day)));
+  // Records name no model, so a model keeps the days on which a session used it: from the index, not
+  // from ccusage's days, which can lack it. Warp's usage is all dated by the conversation's last day.
+  const dayKey = (sessionId: string, provider: string | null, day: string) => provider === "warp" ? sessionId : `${sessionId}\0${day}`;
+  const used = new Set(usage.filter((row) => selects(scope, row.agent, row.model)).map((row) => dayKey(row.sessionId, providerFromAgent(row.agent), row.day)));
   const everyAgent = scope.providers.length === 0 && scope.modelFamilies.length === 0;
   const own = recorded.filter((slot) => (scope.pathTag === "all" || sessions.get(slot.sessionId)!.pathTags.includes(scope.pathTag))
     && (everyAgent || scope.providers.includes(slot.provider) || used.has(dayKey(slot.sessionId, slot.provider, dayOf(slot.startAt)))));
@@ -553,7 +599,7 @@ function workingRhythm(
   const first = new Map<ActivitySlot["provider"], number>(own.map((slot) => [slot.provider, slot.startAt]));
   for (const { provider, startAt } of recorded) if (startAt < (first.get(provider) ?? -Infinity)) first.set(provider, startAt);
   const grid = Array.from({ length: 7 }, () => Array<number>(24).fill(0));
-  let [active, parallel, peak, from] = [0, 0, { sessions: 0, at: 0 }, ""];
+  let [active, parallel, peak, from, to] = [0, 0, { sessions: 0, at: 0 }, "", ""];
   for (const [startAt, together] of [...groupBy(own, (slot) => slot.startAt)].sort((a, b) => a[0] - b[0])) {
     const [day, hour] = [dayOf(startAt), hourInTimeZone(new Date(startAt), timeZone)];
     // Activity has its own days: Warp dates a whole conversation's usage by the last of them.
@@ -562,13 +608,14 @@ function workingRhythm(
     const running = new Set(together.map((slot) => slot.sessionId)).size;
     active += 1;
     from ||= day;
+    to = day;
     if (running > 1) parallel += 1;
     if (running > peak.sessions) peak = { sessions: running, at: startAt };
     grid[weekdayRow(day)]![hour]! += slotMs / 60_000;
   }
   if (!active) return null;
   return {
-    from, grid, activeMinutes: active * slotMs / 60_000, parallelShare: parallel / active, peak,
+    from, to, grid, activeMinutes: active * slotMs / 60_000, parallelShare: parallel / active, peak,
     since: [...first].map(([provider, at]) => ({ provider, date: dayOf(at) })).sort((a, b) => a.date.localeCompare(b.date)),
   };
 }

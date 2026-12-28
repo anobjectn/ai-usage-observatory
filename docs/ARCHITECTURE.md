@@ -372,13 +372,20 @@ session, day, model and effort, and only says how to split a total. For each age
 - Rows of a session that ccusage no longer reports are left out, because its totals no longer count
   that session. The index can outlive a transcript, or a folder that is no longer configured.
 - Cost is ccusage's cost. Where the rate card explains it (`decomposeModelRow` in
-  `src/token-types.ts`), each token type carries its own share. Elsewhere a session gets no more than
-  what ccusage charged it for that model: what the explained days leave of that charge is spread over
-  its other days by tokens. The rest is not matched. No price is invented.
+  `src/token-types.ts`), each token type carries its own share. Elsewhere the split is an estimate from
+  what ccusage charged each session for that model over all its days. The explained days use up their
+  part of that charge first. Each other day then takes a share of what is left by tokens, and more when
+  the day cost more than its sessions' shares. Days with the fewest sessions go first. This split
+  gives no session more than its charge, and cost beyond the charges is not matched, even where the
+  tokens are. In simulated histories with every token indexed and no rates, that was under 1% of the
+  cost.
 - Warp has no index. Its daily rows are its conversations, so those split them.
 
 A daily row's own totals hold in the same way over its model rows. What those leave has no model.
-Amounts are whole billionths of a dollar, so no part is lost to rounding.
+Where the two disagree, only the total is certain, and its split is an estimate.
+Amounts are whole billionths of a dollar, so no part is lost to rounding. A difference of a billionth
+for each session in a day is rounding, not unmatched cost. A path filter gives no rate to usage whose
+cost is not matched.
 Usage also counts as activity when it has no price, or is only cache while cache is hidden, so panels
 that list activity show it and the others say why they are empty.
 
@@ -393,12 +400,18 @@ million, project lifecycle and model adoption. When all time is selected, **What
 the latest 30 days with the 30 before. With indexing off, only model and agent splits remain, and a
 Path filter returns nothing because path tags belong to sessions. A selection of Warp alone keeps its
 projects, sessions and working rhythm whatever the index is doing, because those never come from it.
+It has no effort, so the effort panels say that instead of asking for the index. Antigravity needs the
+index for all but working rhythm.
 
-Working rhythm reads session activity in ten-minute slots, and needs no matching usage. It keeps its
-own dates: every slot in the selection, or every slot when all time is selected, even before the
-first day with usage. Subagents count as their parent session, so they never look like parallel
-work. A slot does not name a model, so selecting one keeps every slot of the days on which a session
-used it.
+Working rhythm reads session activity in ten-minute slots, and needs no matching usage, only one
+collected day. It keeps its own dates: every slot in the selection, or every slot when all time is
+selected. The heading above it then covers both the usage and the activity. Subagents count as their
+parent session, so they never look like parallel work. A slot does not name a model, so selecting one
+keeps every slot of the days on which the index has a session using it. With indexing off, only Warp
+and Antigravity record activity.
+
+While another selection loads, Data keeps the last figures under their own dates. They cannot be used
+until it arrives, because their links would carry the new filters.
 
 ## Efficiency Signal
 
@@ -494,7 +507,8 @@ A combo's `projects` and a contrast's `project` name repositories, not checkouts
 
 `/api/effort?group=agentModel` returns one row for each agent and model, keyed `<agent> <model>`. Only
 this group narrows its rows to the Agent filter. The others select whole sessions, so a session that
-also ran another model brings it along.
+also ran another model brings it along. `total` covers whole sessions for every group, so for
+`agentModel` it can exceed its rows.
 
 The session digest is version 2 and carries family and effort as separate indexes plus a per-session
 combo bitmask, so the Sessions table can render, sort, search, and filter by dominant combo. "Mixed
