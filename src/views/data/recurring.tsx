@@ -3,7 +3,7 @@ import { quotaResourceApplies } from "../../app/analytics";
 import { SessionQuotaContextPanel, SessionVerdictControl } from "../../components/session-detail";
 import { quotaContextVersion, useSessionQuotaContexts } from "../../hooks/use-session-quota-contexts";
 import type { DashboardData, PatternExample, PatternReport, Session } from "../../types";
-import { compactTokens, percent, sessionHref } from "./insights";
+import { anchorTarget, compactTokens, percent, sessionHref } from "./insights";
 import type { DateRange, MetricRange } from "../../time-range";
 import { exampleLabel } from "./investigation";
 import { AgentFollowUp } from "./agent-follow-up";
@@ -127,7 +127,7 @@ export function RecurringPatterns({ report, data, onOpenSession, onRated, onWide
   const sessions = useMemo(() => new Map(data.sessions.map(s => [s.sessionId, s])), [data.sessions]);
   const { patterns, coverage } = report;
   return (
-    <section className="data-section patterns" id="patterns" tabIndex={-1}>
+    <section className="data-section patterns" id="patterns" tabIndex={-1} ref={anchorTarget}>
       <header className="data-section__head">
         <div><span className="overline">EFFICIENCY SIGNAL</span><h3>Recurring patterns</h3></div>
         <p>Compare tasks with the same goal. Check the result and any extra work.

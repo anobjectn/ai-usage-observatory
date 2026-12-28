@@ -133,6 +133,7 @@ test("repositoryPath folds agent worktrees and leaves other folders alone", () =
   expect(repositoryPath("/work/app/.claude/worktrees/fix-login")).toBe("/work/app");
   expect(projectGroup(repositoryPath("/Users/me/.t3/worktrees/app/fix-login")).key).toBe("app");
   expect(repositoryPath("/work/worktrees/app")).toBe("/work/worktrees/app");
+  expect(repositoryPath("/Users/me/.t3/worktrees/app/fix-login/.claude/worktrees/try")).toBe("app");
 });
 
 test("mergeProjectSummaries folds a repository's worktrees into it", () => {

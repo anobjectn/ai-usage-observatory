@@ -34,7 +34,8 @@ Rolling periods end on the latest collected usage day. All time spans the select
 usage, quota readings, limit reaches and applied resets. A provider with no matching quota
 history contributes no quota dates. An empty Agent filter includes every provider.
 
-The usage strip on Overview shows total tokens per day, including cache. `src/usage-strip.ts` sets
+The usage strip on Overview shows total tokens per day, with cache reads and writes while **Show
+cache** is on. `src/usage-strip.ts` sets
 each day's level from the square root of its tokens, up to the 98th percentile of active days in
 the year shown. `src/accent-ramp.ts` keeps the accent's hue and gives the five levels fixed OKLCH
 lightness, so a level looks equally bright in every accent.

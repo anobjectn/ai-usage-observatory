@@ -868,6 +868,12 @@ export function Projects({
     setQueryText(next);
     forgetProjectInUrl();
   };
+  // Browser history can go from one linked project to another while this view stays open.
+  useEffect(() => {
+    const follow = () => setQueryText(projectFromUrl());
+    window.addEventListener("popstate", follow);
+    return () => window.removeEventListener("popstate", follow);
+  }, []);
   const [sort, setSort] = useState("tokens-desc");
   const [projectPage, setProjectPage] = useState(1);
   const projectPageSize = 12;

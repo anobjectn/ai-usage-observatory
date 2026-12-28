@@ -40,10 +40,9 @@ export function projectGroup(projectPath: string): ProjectGroupInfo {
  * two layouts that hide it: Claude Code's `<repo>/.claude/worktrees/<branch>` and T3 Code's
  * `.t3/worktrees/<repo>/<branch>`. A path that is not a worktree comes back unchanged. */
 export function repositoryPath(projectPath: string) {
-  const claude = projectPath.match(/^(.+)\/\.claude\/worktrees\/[^/]+/);
-  if (claude) return claude[1]!;
-  const t3 = projectPath.match(/\/\.t3\/worktrees\/([^/]+)\/[^/]+/);
-  return t3 ? t3[1]! : projectPath;
+  // A T3 Code worktree can hold Claude Code worktrees of its own.
+  const checkout = projectPath.match(/^(.+?)\/\.claude\/worktrees\/[^/]+/)?.[1] ?? projectPath;
+  return checkout.match(/\/\.t3\/worktrees\/([^/]+)\/[^/]+/)?.[1] ?? checkout;
 }
 
 /** The project a folder counts toward: `projectGroup`, with worktrees under their repository. */

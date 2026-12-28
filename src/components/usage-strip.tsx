@@ -117,7 +117,8 @@ export function UsageStrip({ rows, collected, range, previousRange, returnLabel,
   const selectedDay = range.from === range.to ? range.from : null;
   const base = stripRange(range, previousRange, collected.to);
   const fitted = fitRange(base, Math.max(7, Math.floor(width / tilePitch)), selectedDay);
-  const year = yearRange(range, collected.to);
+  const page = useRef<DateRange | null>(null);
+  const year = page.current = yearRange(range, collected.to, page.current);
   const byDate = useMemo(() => new Map(rows.map((row) => [row.period, row])), [rows]);
   const describe = useCallback((date: string): Day => {
     const row = byDate.get(date);
@@ -130,8 +131,12 @@ export function UsageStrip({ rows, collected, range, previousRange, returnLabel,
   }, [byDate, collected.from, collected.to]);
   const stripDays = useMemo(() => datesIn(fitted).map(describe), [describe, fitted.from, fitted.to]);
   const yearDays = useMemo(() => datesIn(year).map(describe), [describe, year.from, year.to]);
-  // Both views share the year's scale, so a day keeps its color when the strip expands.
-  const ceiling = useMemo(() => usageCeiling(yearDays.map((day) => day.tokens)), [yearDays]);
+  // Both views share the year's scale, so a day keeps its color when the strip expands. A period can
+  // reach back past the year; its own days set the scale when the year has no usage.
+  const ceiling = useMemo(() => {
+    const [byYear, byStrip] = [yearDays, stripDays].map((days) => usageCeiling(days.map((day) => day.tokens)));
+    return byYear || byStrip;
+  }, [yearDays, stripDays]);
 
   const weeks = Math.ceil((weekdayRow(year.from) + yearDays.length) / 7);
   const weekOf = (date: string) => Math.floor((weekdayRow(year.from) + rangeLength({ from: year.from, to: date }) - 1) / 7);
@@ -214,14 +219,14 @@ export function UsageStrip({ rows, collected, range, previousRange, returnLabel,
         <p>
           {reading ? <><b>{dayName(reading)}</b> · {contains(collected, reading) ? dayUsage(describe(reading)) : "no data collected"}</>
             : busiest ? <>Busiest day: <b>{readableDate(busiest.date)}</b> · {formatCompact(busiest.tokens)} tokens{clipped && ` · ${clipped}`}</>
-              : "No usage in this period"}
+              : clipped ? `No usage in the latest days · ${clipped}` : "No usage in this period"}
         </p>
         {selectedDay && (
           <button type="button" className="usage-strip__return" onClick={onReturn}>Back to {returnLabel}</button>
         )}
         {ceiling > 0 && (
           <div className="usage-strip__legend" role="img"
-            aria-label={`Brighter tiles mean more tokens. The brightest start at ${formatCompact(usageLevelFloor(5, ceiling))}.`}>
+            aria-label={`Brighter tiles mean more tokens. The brightest are over ${formatCompact(usageLevelFloor(5, ceiling))}.`}>
             <span>0</span>
             {levels.map((level) => (
               <i key={level} className="usage-tile" data-level={level}
@@ -229,7 +234,7 @@ export function UsageStrip({ rows, collected, range, previousRange, returnLabel,
                   : level === 5 ? `Over ${formatCompact(usageLevelFloor(5, ceiling))} tokens`
                     : `Up to ${formatCompact(usageLevelFloor(level + 1, ceiling))} tokens`} />
             ))}
-            <span>{formatCompact(usageLevelFloor(5, ceiling))}+</span>
+            <span>&gt;{formatCompact(usageLevelFloor(5, ceiling))}</span>
           </div>
         )}
         <button type="button" className="usage-strip__toggle" aria-expanded={open}

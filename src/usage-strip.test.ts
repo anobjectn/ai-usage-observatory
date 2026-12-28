@@ -45,6 +45,8 @@ describe("strip range", () => {
     expect(fitRange(long, 30, "2026-12-01")).toEqual(month);
     expect(fitRange(long, 30, "2026-10-31")).toEqual({ from: "2026-10-02", to: "2026-10-31" });
     expect(fitRange(long, 30, "2025-10-31")).toEqual(month);
+    // Near the start of the range, it fills the row from there instead of showing days before it.
+    expect(fitRange(long, 30, "2026-09-01")).toEqual({ from: "2026-08-27", to: "2026-09-25" });
   });
 });
 
@@ -56,8 +58,11 @@ describe("year grid", () => {
     expect(older.from <= "2025-06-01" && older.to >= "2025-06-01").toBe(true);
     expect(rangeLength(older)).toBe(365);
     expect(weekdayRow(older.to)).toBe(weekdayRow(latest));
-    // Selecting any day in the page leaves the page in place.
-    expect(yearRange(day(older.to), latest)).toEqual(older);
+    // Selecting any day in the page leaves the page in place, also the day it shares with the next.
+    const newest = yearRange(month, latest);
+    for (const page of [older, newest]) for (const date of [page.from, page.to]) expect(yearRange(day(date), latest, page)).toEqual(page);
+    expect(yearRange(month, latest, older)).toEqual(newest);
+    expect(yearRange(month, "2026-12-25", newest).to).toBe("2026-12-25");
     // A calendar month can end after the latest collected day.
     expect(yearRange({ from: "2026-12-01", to: "2026-12-31" }, latest).to).toBe(latest);
   });

@@ -113,7 +113,7 @@ export function useEffortAggregate(group: EffortGroup, scope: EffortScopeInput, 
   const { load } = aggregate;
   const indexVersion = aggregate.data?.status.indexVersion ?? null;
   useEffect(() => { void load(); }, [load]);
-  return { ...aggregate, indexVersion };
+  return { ...aggregate, indexVersion, current: aggregate.loadedUrl === url };
 }
 
 /** Model × effort by day. Deliberately not an `EffortGroup`: `denominators()` handles only `day`

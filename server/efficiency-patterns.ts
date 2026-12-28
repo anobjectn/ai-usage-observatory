@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { posix, win32 } from "node:path";
 import { comboKind } from "../src/combo";
 import { familyOf } from "../src/model-family";
-import { projectGroup, repositoryGroup } from "../src/project-grouping";
+import { repositoryGroup } from "../src/project-grouping";
 import { summarizeTokenTypes } from "../src/token-types";
 import type { DashboardData, PatternReport, Session } from "../src/types";
 
@@ -258,7 +258,7 @@ export function efficiencyPatterns(sessions: Source[], prices: Prices, events: R
     if (peers === null) coverage.missingPeerPrices++;
     const cost = costEvidence(rows, peers);
     if (!input && !cost) return [];
-    const project = projectGroup(comparisonDirectory(cwd));
+    const project = repositoryGroup(comparisonDirectory(cwd));
     return [{
       id: createHash("sha256").update(key).digest("hex").slice(0, 16),
       project: project.label, automation: project.automation, provider, family,

@@ -46,13 +46,17 @@ export function stripRange(selected: DateRange, previous: DateRange | null, late
 export function fitRange(range: DateRange, maxDays: number, selectedDay: string | null): DateRange {
   if (rangeLength(range) <= maxDays) return range;
   const latestFrom = shiftDateKey(range.to, 1 - maxDays);
-  const to = selectedDay && contains(range, selectedDay) && selectedDay < latestFrom ? selectedDay : range.to;
-  return { from: shiftDateKey(to, 1 - maxDays), to };
+  if (!selectedDay || !contains(range, selectedDay) || selectedDay >= latestFrom) return { from: latestFrom, to: range.to };
+  const from = shiftDateKey(selectedDay, 1 - maxDays);
+  return from >= range.from ? { from, to: selectedDay } : { from: range.from, to: shiftDateKey(range.from, maxDays - 1) };
 }
 
 /** The 365 days to draw: up to the latest collected day, or an earlier page when the range ended
- * before that. Pages step back by whole weeks, so choosing a day never moves the grid under it. */
-export function yearRange(range: DateRange, latest: string): DateRange {
+ * before that. Pages step back by whole weeks, so two pages share a day. `shown` is the page on
+ * screen: it stays while it holds the range's end, so choosing a day never moves the grid under it. */
+export function yearRange(range: DateRange, latest: string, shown: DateRange | null = null): DateRange {
+  const onPage = shown && contains(shown, range.to) && (rangeLength({ from: shown.to, to: latest }) - 1) % 364 === 0;
+  if (onPage) return shown;
   const daysBack = Math.max(0, rangeLength({ from: range.to, to: latest }) - 1);
   const to = shiftDateKey(latest, -364 * Math.floor(daysBack / 364));
   return { from: shiftDateKey(to, 1 - yearDays), to };

@@ -1,19 +1,24 @@
 import { SlidersHorizontal } from "lucide-react";
-import { ComboPill, EFFORT_COMBO_AGENT, EffortStack, EffortState, sharePercent } from "../../components/effort";
+import { ComboPill, EffortStack, EffortState, sharePercent } from "../../components/effort";
 import { foldEffort } from "../../effort-model";
 import { familyOf } from "../../model-family";
-import { modelGroup } from "../../provider";
-import type { EffortAggregate, EffortGroupRow, EffortIndexStatus } from "../../types";
+import { providerFromAgent } from "../../provider";
+import type { useEffortAggregate } from "../../hooks/use-effort";
+import type { EffortGroupRow, EffortIndexStatus } from "../../types";
 import { compactTokens, percent, type Provider, providerColor, providerLabel } from "./insights";
 import { Panel } from "./layout";
 
 const providers: Provider[] = ["anthropic", "codex", "antigravity"];
 
+/** The parts of an `agentModel` key. */
+const agentOf = (row: EffortGroupRow) => row.key.slice(0, row.key.indexOf(" "));
+const modelOf = (row: EffortGroupRow) => row.key.slice(row.key.indexOf(" ") + 1);
+
 function effortOf(rows: EffortGroupRow[]) {
   const levels = new Map<string, { effort: string; observations: number; tokens: number }>();
   const combos = new Map<string, { family: string; effort: string; tokens: number }>();
   for (const row of rows) {
-    const family = familyOf(row.key);
+    const family = familyOf(modelOf(row));
     for (const { effort, observations, tokens } of row.summary.levels) {
       const level = levels.get(effort) ?? { effort, observations: 0, tokens: 0 };
       levels.set(effort, { effort, observations: level.observations + observations, tokens: level.tokens + tokens });
@@ -24,7 +29,8 @@ function effortOf(rows: EffortGroupRow[]) {
   const recorded = [...levels.values()].reduce((sum, level) => sum + level.tokens, 0);
   return {
     recorded,
-    // Shares are of the tokens with a recorded effort, so there is no unknown part to draw.
+    // Shares are of the tokens with a recorded effort, as the index counted them, so there is no
+    // unknown part to draw and nothing to reconcile with ccusage's totals.
     summary: foldEffort([...levels.values()], {
       eligibleTokens: recorded,
       unknownObservations: rows.reduce((sum, row) => sum + row.summary.unknownObservations, 0),
@@ -35,15 +41,24 @@ function effortOf(rows: EffortGroupRow[]) {
   };
 }
 
-export function AgentEffort({ aggregate, status }: { aggregate: EffortAggregate | null; status: EffortIndexStatus | null }) {
-  // Model rows carry no agent; only Antigravity writes Gemini effort rows, so its row reads them.
+export function AgentEffort({ aggregate: { data, error, load, current }, status }: {
+  aggregate: Pick<ReturnType<typeof useEffortAggregate>, "data" | "error" | "load" | "current">; status: EffortIndexStatus | null;
+}) {
+  // The last answer stays loaded while another filter's is on its way. It is not this filter's.
+  const aggregate = current ? data : null;
   const agents = providers.flatMap((provider) => {
-    const effort = effortOf((aggregate?.rows ?? []).filter((row) => modelGroup(row.key, EFFORT_COMBO_AGENT) === provider));
+    const effort = effortOf((aggregate?.rows ?? []).filter((row) => providerFromAgent(agentOf(row)) === provider));
     return effort.recorded > 0 ? [{ provider, ...effort }] : [];
   });
   return (
     <Panel name="agent-effort" icon={<SlidersHorizontal aria-hidden="true" />} overline="REASONING EFFORT" title="How much effort each agent was set to">
-      <EffortState status={status} summary={agents.length ? aggregate!.total : null}>
+      {error && (
+        <p className="data-empty" role="alert">
+          {aggregate ? "These figures could not be updated" : "Effort by agent is unavailable"} ({error}).{" "}
+          <button type="button" className="text-link" onClick={() => void load()}>Try again</button>
+        </p>
+      )}
+      {!aggregate && status?.enabled ? !error && <p className="effort-empty" role="status">Reading recorded effort…</p> : <EffortState status={status} summary={agents.length ? aggregate!.total : null}>
         {agents.map(({ provider, recorded, summary, combos }) => (
           <section className="agent-effort" key={provider}>
             <h4>
@@ -56,8 +71,8 @@ export function AgentEffort({ aggregate, status }: { aggregate: EffortAggregate 
             </div>
           </section>
         ))}
-      </EffortState>
-      <footer>Shares of the tokens with a recorded effort. The labels are each agent’s three largest model × effort pairs.</footer>
+      </EffortState>}
+      <footer>Shares of the tokens with a recorded effort, as the index counted them. The labels are each agent’s three largest model × effort pairs.</footer>
     </Panel>
   );
 }

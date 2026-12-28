@@ -489,12 +489,16 @@ export type DataTopic = (typeof dataTopics)[number]["id"];
 /** `anchor` names the panel to scroll to once it is on the page. */
 export type OpenTopic = (topic: DataTopic, anchor?: string) => void;
 
+/** Links from before Data had topics name a panel by its anchor alone. */
+const anchorTopics: Record<string, DataTopic> = { "#model-breakdown": "models", "#effort-analysis": "models", "#patterns": "review" };
+
 export function dataTopicFromUrl(): DataTopic {
   const params = new URLSearchParams(window.location.search);
   if (params.get("view") === "limits") return "allowance";
   const wanted = params.get("topic");
+  const { hash } = window.location;
   // Overview links to a comparison by its anchor alone.
-  return dataTopics.find((topic) => topic.id === wanted)?.id ?? (window.location.hash.startsWith("#pattern-") ? "review" : "time");
+  return dataTopics.find((topic) => topic.id === wanted)?.id ?? (hash.startsWith("#pattern-") ? "review" : anchorTopics[hash] ?? "time");
 }
 
 export function dataHref(topic: DataTopic, anchor?: string) {

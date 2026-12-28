@@ -116,6 +116,14 @@ describe("scope validation", () => {
 });
 
 describe("scoped denominators", () => {
+  test("one model that two agents ran stays apart by agent", () => {
+    const snapshot = snapshotOf([session({ sessionId: "s1" }), session({ sessionId: "s2", agent: "antigravity" })]);
+    seed("s1", "claude", "/fixture/alpha", [{ day: today, model: "claude-opus-5", effort: "high", observations: 1, tokens: 700 }]);
+    seed("s2", "antigravity", "/fixture/alpha", [{ day: today, model: "claude-opus-5", effort: "low", observations: 1, tokens: 300 }]);
+    expect(api.buildEffortAggregate(snapshot, api.resolveEffortScope(params("")), "agentModel").rows.map((row) => [row.key, row.summary.attributedTokens, row.summary.eligibleTokens]))
+      .toEqual([["claude claude-opus-5", 700, 1_000], ["antigravity claude-opus-5", 300, 1_000]]);
+  });
+
   test("known plus unknown equals the eligible total", () => {
     const snapshot = snapshotOf([session({ sessionId: "s1" })]);
     seed("s1", "claude", "/fixture/alpha", [
@@ -548,6 +556,18 @@ describe("the combo scoreboard", () => {
     expect(row.medianTokensPerLedSession).toBeNull();
     expect(row.medianCostPerLedSession).toBeNull();
     expect(row.flagRate).toBeNull();
+  });
+
+  test("a repository is one cohort with its worktrees", () => {
+    const cwd = (index: number) => index < 5 ? "/fixture/Alpha" : "/fixture/Alpha/.claude/worktrees/fix";
+    const sessions = Array.from({ length: 10 }, (_, index) => session({ sessionId: `w${index}`, cwd: cwd(index), totalCost: index < 5 ? 1 : 9 }));
+    for (const [index, item] of sessions.entries()) {
+      seed(item.sessionId, "claude", cwd(index), [{ day: today, model: "claude-opus-5", effort: index < 5 ? "low" : "high", observations: 1, tokens: 1_000 }]);
+    }
+    expect(board(snapshotOf(sessions)).contrasts).toMatchObject([
+      { project: "Alpha", effort: "low", baselineSessions: 10, cohortValue: 1, baselineValue: 5 },
+      { project: "Alpha", effort: "high", baselineSessions: 10, cohortValue: 9, baselineValue: 5 },
+    ]);
   });
 
   test("top projects follow this combo's own attributed tokens", () => {

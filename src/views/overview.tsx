@@ -87,6 +87,7 @@ export function Overview({
   pathTag,
   metricRange,
   customRange,
+  widerRange,
   dateRange,
   availableRange,
   onMetricRangeChange,
@@ -108,6 +109,8 @@ export function Overview({
   pathTag: string;
   metricRange: MetricRange;
   customRange: DateRange | null;
+  /** What the strip goes back to after a single day. */
+  widerRange: { range: MetricRange; customRange: DateRange | null };
   dateRange: DateRange | null;
   availableRange: DateRange | null;
   onMetricRangeChange: (range: MetricRange, customRange?: DateRange) => void;
@@ -290,13 +293,7 @@ export function Overview({
     () => selectedDailyRows(data.daily, windowSessions, pathTag, agent, data.timeZone),
     [data.daily, windowSessions, pathTag, agent, data.timeZone],
   );
-  // Choosing a day in the strip narrows the global range. This is the period to go back to.
-  const [stripReturn, setStripReturn] = useState<{ range: MetricRange; customRange: DateRange | null }>({ range: "30", customRange: null });
-  const selectStripDay = (date: string) => {
-    if (spanDays !== 1) setStripReturn({ range: metricRange, customRange });
-    onMetricRangeChange("custom", { from: date, to: date });
-  };
-  const returnLabel = metricRangeLabel(stripReturn.range, stripReturn.customRange);
+  const returnLabel = metricRangeLabel(widerRange.range, widerRange.customRange);
   const periodLabel = daily.length
     ? `${daily.length} active ${daily.length === 1 ? "day" : "days"}`
     : "No activity in this span";
@@ -355,10 +352,10 @@ export function Overview({
             rows={stripRows}
             collected={collectedRange}
             range={dateRange ?? collectedRange}
-            previousRange={resolvedDateRange(data.daily, stripReturn.range, stripReturn.customRange)}
-            returnLabel={stripReturn.range === "custom" ? returnLabel : returnLabel.toLowerCase()}
-            onSelectDay={selectStripDay}
-            onReturn={() => onMetricRangeChange(stripReturn.range, stripReturn.customRange ?? undefined)}
+            previousRange={resolvedDateRange(data.daily, widerRange.range, widerRange.customRange)}
+            returnLabel={widerRange.range === "custom" ? returnLabel : returnLabel.toLowerCase()}
+            onSelectDay={(date) => onMetricRangeChange("custom", { from: date, to: date })}
+            onReturn={() => onMetricRangeChange(widerRange.range, widerRange.customRange ?? undefined)}
           />
         )}
         <div className="metric-grid" id="usage-summary-cards" data-averages={showAverages}>

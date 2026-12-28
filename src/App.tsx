@@ -44,6 +44,7 @@ import { activityDates, activityQuotaHistory, quotaScope } from "./activity-time
 import { familyOf } from "./model-family";
 import {
   metricRangeRows,
+  metricRangeSpanDays,
   resolvedDateRange,
   type DateRange,
   type MetricRange,
@@ -163,6 +164,10 @@ export function App() {
   const [agent, setAgent] = useState<AgentSelection>(initialFilters.agent);
   const [days, setDays] = useState<MetricRange>(initialFilters.range);
   const [customRange, setCustomRange] = useState<DateRange | null>(initialFilters.customRange);
+  // The last range longer than a day. Overview's strip returns to it after a single day.
+  const [widerRange, setWiderRange] = useState<{ range: MetricRange; customRange: DateRange | null }>({ range: "30", customRange: null });
+  if (metricRangeSpanDays(days, customRange) !== 1 && (widerRange.range !== days || widerRange.customRange !== customRange))
+    setWiderRange({ range: days, customRange });
   const [pathTag, setPathTag] = useState(initialFilters.pathTag);
   const [metric, setMetric] = useState<Metric>("totalTokens");
   const [sidebar, setSidebar] = useState(false);
@@ -568,6 +573,7 @@ export function App() {
     window.scrollTo(0, 0);
   };
   const openTopic: OpenTopic = (topic, anchor) => {
+    if (view === "sources" && topic === dataTopic && !anchor) return;
     window.history.pushState({ view: "sources" }, "", dataHref(topic, anchor));
     followUrl();
   };
@@ -921,6 +927,7 @@ export function App() {
               pathTag={pathTag}
               metricRange={days}
               customRange={customRange}
+              widerRange={widerRange}
               dateRange={activeDateRange}
               availableRange={availableRange}
               onMetricRangeChange={changeTimeRange}

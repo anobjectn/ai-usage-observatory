@@ -313,13 +313,14 @@ function WarpLedger({ data }: { data: DashboardData }) {
 export function AllowanceTopic({ data, analysis, onUpdateWebCredits }: { data: DashboardData; analysis: Analysis; onUpdateWebCredits: () => void }) {
   const { insights, error, facets, onFacets, updatingPolicy } = analysis;
   const { history } = data.quotas;
-  const today = dateKeyInTimeZone(data.collectedAt, data.timeZone);
-  const since = history?.trackingSince ? dateKeyInTimeZone(new Date(history.trackingSince), data.timeZone) : null;
+  // Quotas refresh apart from usage, so the last reading says where this history ends.
+  const tracked = history?.trackingSince ? [history.trackingSince, (history.series ?? []).reduce((last, reading) => Math.max(last, reading.capturedAt), history.trackingSince)] : null;
+  const [since, until] = (tracked ?? []).map((at) => dateKeyInTimeZone(new Date(at), data.timeZone));
   const warpDays = data.warp.daily.filter((day) => day.credits > 0 || day.sessions > 0).map((day) => day.date).sort();
   return (
     <>
       <TopicHead>How much of each subscription you used, and where each reading comes from. The date, Agent and Path filters do not apply here.</TopicHead>
-      <DateBand title="Quota history" dates={since && today ? rangeText({ from: since, to: today }) : "No readings yet"} note="Every quota reading recorded on this machine.">
+      <DateBand title="Quota history" dates={since && until ? rangeText({ from: since, to: until }) : "No readings yet"} note="Every quota reading recorded on this machine.">
         {error ? <p className="data-empty" role="alert">{error}</p>
           : !insights ? <p role="status">Reading your quota history…</p>
             : <AllowanceProfiles updating={updatingPolicy} profiles={insights.profiles} policy={facets.policy} onPolicyChange={(policy) => onFacets({ policy })} />}

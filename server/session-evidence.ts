@@ -120,8 +120,11 @@ export function getEpisodesOverlapping(from: number, to: number): Array<{
 export type ActivitySlot = { sessionId: string; provider: EvidenceProvider; startAt: number };
 
 /** Every session's activity rounded down to fixed slots: enough to say when work happened and how
- * many sessions ran together, without assuming what a gap between two events was. */
-export function getActivitySlots(slotMs: number): ActivitySlot[] {
-  return db.query(`SELECT DISTINCT session_id AS sessionId, provider, (occurred_at / $slot) * $slot AS startAt
-    FROM session_activity_events WHERE ${visibleActivity}`).all({ $slot: slotMs }) as ActivitySlot[];
+ * many sessions ran together, without assuming what a gap between two events was. Slots line up
+ * with the hour in `timeZone`, also where its offset is not a whole number of slots, so none
+ * crosses midnight. */
+export function getActivitySlots(slotMs: number, timeZone: string): ActivitySlot[] {
+  const pastHour = Number(new Intl.DateTimeFormat("en-US", { timeZone, minute: "numeric" }).format(Date.UTC(2026, 0, 1))) * 60_000;
+  return db.query(`SELECT DISTINCT session_id AS sessionId, provider, ((occurred_at + $shift) / $slot) * $slot - $shift AS startAt
+    FROM session_activity_events WHERE ${visibleActivity}`).all({ $slot: slotMs, $shift: pastHour % slotMs }) as ActivitySlot[];
 }

@@ -64,7 +64,7 @@ export type EffortScope = {
   outliers: "all" | "typical" | "only";
 };
 
-const groups: EffortGroup[] = ["total", "day", "project", "model", "provider"];
+const groups: EffortGroup[] = ["total", "day", "project", "model", "agentModel", "provider"];
 
 export function resolveEffortGroup(value: string | null): EffortGroup {
   return groups.includes(value as EffortGroup) ? (value as EffortGroup) : "total";
@@ -281,7 +281,9 @@ function denominators(group: EffortGroup, snapshot: DashboardData, scope: Effort
   for (const session of sessions) {
     if (group === "project") add((session.cwd ?? "").replace(/\/+$/, ""), sessionTokens(session));
     else if (group === "provider") add(providerGroupKey(session.agent), sessionTokens(session));
-    else for (const model of session.modelBreakdowns) add(model.modelName, modelTokens(model));
+    else for (const model of session.modelBreakdowns) {
+      add(group === "agentModel" ? `${providerGroupKey(session.agent)} ${model.modelName}` : model.modelName, modelTokens(model));
+    }
   }
   return totals;
 }
@@ -580,6 +582,7 @@ const comparable = (row: BoardAccumulator) => row.kind === "interactive" && row.
  * that ran a model ccusage could not price has an absent cost, and its zero would drag a median
  * toward free. */
 type ProjectCohort = {
+  label: string;
   sessions: number;
   costs: number[];
   combos: Map<string, { sessions: number; costs: number[] }>;
@@ -590,14 +593,14 @@ type ProjectCohort = {
  * Cost uses a log ratio so "twice as much" and "half as much" are equally strong. */
 function buildContrasts(byProject: Map<string, ProjectCohort>): EffortComboContrast[] {
   const contrasts: Array<EffortComboContrast & { strength: number }> = [];
-  for (const [projectId, cohort] of byProject) {
+  for (const cohort of byProject.values()) {
     if (cohort.sessions < LED_SESSION_FLOOR) continue;
     const baselineCost = median(cohort.costs);
     for (const [key, combo] of cohort.combos) {
       if (combo.sessions < LED_SESSION_FLOOR) continue;
       const parsed = parseComboKey(key);
       if (!parsed) continue;
-      const shared = { projectId, ...parsed, cohortSessions: combo.sessions, baselineSessions: cohort.sessions };
+      const shared = { project: cohort.label, ...parsed, cohortSessions: combo.sessions, baselineSessions: cohort.sessions };
       const cohortCost = median(combo.costs);
       if (cohortCost !== null && baselineCost !== null && combo.costs.length >= LED_SESSION_FLOOR && cohort.costs.length >= LED_SESSION_FLOOR && cohortCost > 0 && baselineCost > 0) {
         contrasts.push({
@@ -614,7 +617,7 @@ function buildContrasts(byProject: Map<string, ProjectCohort>): EffortComboContr
     }
   }
   return contrasts
-    .sort((a, b) => b.strength - a.strength || a.projectId.localeCompare(b.projectId))
+    .sort((a, b) => b.strength - a.strength || a.project.localeCompare(b.project))
     .slice(0, 3)
     .map(({ strength: _strength, ...contrast }) => contrast);
 }
@@ -695,14 +698,15 @@ export function buildEffortComboBoard(snapshot: DashboardData, scope: EffortScop
         if (priced) entry.ledCosts.push(session.totalCost);
         if (flagged.has(session.sessionId)) entry.ledFlagged += 1;
         if (project && bucket.kind === "interactive") {
-          const cohort: ProjectCohort = byProject.get(project) ?? { sessions: 0, costs: [], combos: new Map() };
+          const { key: repository, label } = repositoryGroup(project);
+          const cohort: ProjectCohort = byProject.get(repository) ?? { label, sessions: 0, costs: [], combos: new Map() };
           cohort.sessions += 1;
           if (priced) cohort.costs.push(session.totalCost);
           const combo = cohort.combos.get(key) ?? { sessions: 0, costs: [] };
           combo.sessions += 1;
           if (priced) combo.costs.push(session.totalCost);
           cohort.combos.set(key, combo);
-          byProject.set(project, cohort);
+          byProject.set(repository, cohort);
         }
         const verdict = session.annotation?.verdict;
         if (verdict) entry.verdicts[verdict] += 1;

@@ -13,7 +13,7 @@ import {
 import { comboKey, encodeComboFacet, type Combo } from "./combo";
 import { EffortCoverage, effortColor, effortLabel, familyColor, familyLabel, sharePercent } from "./components/effort";
 import { buildEffortDaySeries, effortRank, foldEffort } from "./effort-model";
-import type { EffortComboBoardRow, EffortSessionDigest } from "./types";
+import type { EffortAggregate, EffortComboBoardRow, EffortSessionDigest } from "./types";
 
 describe("effort scope params", () => {
   test("omits defaults and preserves the facet", () => {
@@ -249,19 +249,31 @@ describe("effort by agent and the board", () => {
     progress: null, parseErrors: 0, contextGaps: 0, skippedBytes: 0,
   } as const;
   const summary = foldEffort([{ effort: "high", observations: 4, tokens: 1_000 }], { eligibleTokens: 1_000, unknownObservations: 0, quality: "ok" });
-  const aggregate = { group: "model" as const, rows: [{ key: "gemini-4-neon", label: "gemini-4-neon", summary }], total: summary, status };
+  const aggregate = { group: "agentModel" as const, rows: [{ key: "antigravity gemini-4-neon", label: "gemini-4-neon", summary }], total: summary, status };
 
-  test("Antigravity's row counts Gemini model rows, and agents without effort are left out", async () => {
+  const loaded = (data: EffortAggregate, current = true, error: string | null = null) => ({ data, error, current, load: async () => {} });
+
+  test("effort counts toward the agent that ran the model, and agents without effort are left out", async () => {
     const { AgentEffort } = await import("./views/data/agent-effort");
-    const markup = renderToStaticMarkup(createElement(AgentEffort, { aggregate, status }));
-    expect(markup).toContain("Antigravity<span>1K tokens · recorded in 100% of 4 observations");
+    const claude = { key: "antigravity claude-opus-5-5", label: "claude-opus-5-5", summary };
+    const markup = renderToStaticMarkup(createElement(AgentEffort, { aggregate: loaded({ ...aggregate, rows: [...aggregate.rows, claude] }), status }));
+    expect(markup).toContain("Antigravity<span>2K tokens · recorded in 100% of 8 observations");
+    expect(markup).not.toContain("Claude<span>");
     expect(markup).not.toContain("Codex");
+  });
+
+  test("another filter's effort is not shown as this filter's", async () => {
+    const { AgentEffort } = await import("./views/data/agent-effort");
+    const markup = (error: string | null) => renderToStaticMarkup(createElement(AgentEffort, { aggregate: loaded(aggregate, false, error), status }));
+    expect(markup(null)).toContain("Reading recorded effort…");
+    expect(markup("Server returned 503")).toContain("Effort by agent is unavailable (Server returned 503)");
+    for (const error of [null, "Server returned 503"]) expect(markup(error)).not.toContain("Antigravity");
   });
 
   test("a disabled index hides effort that was already loaded", async () => {
     const { AgentEffort } = await import("./views/data/agent-effort");
     const disabled = { ...status, enabled: false, phase: "disabled" as const, quality: "stale" as const };
-    const markup = renderToStaticMarkup(createElement(AgentEffort, { aggregate, status: disabled }));
+    const markup = renderToStaticMarkup(createElement(AgentEffort, { aggregate: loaded(aggregate), status: disabled }));
     expect(markup).toContain("Enable transcript-derived effort indexing in Data, under Sources.");
     expect(markup).not.toContain("Antigravity");
   });

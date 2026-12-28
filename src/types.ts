@@ -233,7 +233,8 @@ export type EffortSummary = EffortCoverageFields & {
 
 export type EffortReasoningEvidence = { outputTokens: number; reasoningOutputTokens: number; reportedEvents: number };
 
-export type EffortGroup = "total" | "day" | "project" | "model" | "provider";
+/** An `agentModel` key is the agent, a space, and the model that agent ran. */
+export type EffortGroup = "total" | "day" | "project" | "model" | "agentModel" | "provider";
 
 export type EffortGroupRow = { key: string; label: string; summary: EffortSummary };
 
@@ -313,7 +314,8 @@ export type EffortComboBoardRow = {
  * It is recorded evidence, never a recommendation: nothing here controls for task difficulty, and
  * the copy that renders it must not say "best", "better", or "use". */
 export type EffortComboContrast = {
-  projectId: string;
+  /** A repository, with its other checkouts and worktrees. */
+  project: string;
   family: string;
   effort: string;
   metric: "cost";
@@ -705,14 +707,15 @@ export type DashboardData = {
 export type ExplorationMetric = "tokens" | "cost";
 export type ExplorationDates = { from: string; to: string };
 export type ExplorationDimension = "project" | "model" | "session" | "effort";
-export type ExplorationPart = { key: string; label: string; detail?: string; value: number };
+/** `listed` is given for sessions, as in `ExplorationSession`. */
+export type ExplorationPart = { key: string; label: string; detail?: string; value: number; listed?: boolean };
 export type ExplorationBreakdown = {
   /** Distinct projects, models, sessions or effort levels, including those past `parts`. */
   count: number;
   parts: ExplorationPart[];
   /** Everything identified but past `parts`. */
   rest: number;
-  /** Usage ccusage counted that no indexed session explains. */
+  /** Usage without a known project, model or session. */
   unmatched: number;
 };
 export type ExplorationPeriod = ExplorationDates & {
@@ -723,6 +726,7 @@ export type ExplorationPeriod = ExplorationDates & {
   /** The next largest spans that share no day with this one or each other. */
   next: Array<ExplorationDates & { value: number }>;
 };
+/** The empty key holds usage without a known project or model. */
 export type ExplorationChange = { key: string; label: string; previous: number; current: number };
 export type ExplorationSession = ExplorationDates & {
   sessionId: string;
@@ -737,8 +741,8 @@ export type ExplorationSession = ExplorationDates & {
 export type ExplorationConcentration = {
   of: "days" | "sessions" | "projects";
   count: number;
-  /** The fewest that together hold half of the usage. */
-  half: number;
+  /** The fewest that together hold half of all usage; null when those known hold less. */
+  half: number | null;
   /** Share held by the largest tenth; null below ten entries. */
   topTenth: number | null;
 };
@@ -755,8 +759,8 @@ export type ExplorationModelUse = ExplorationDates & {
   label: string;
   value: number;
   activeDays: number;
-  /** Aligned with `adoption.buckets`. */
-  buckets: number[];
+  /** Aligned with `adoption.buckets`; null without use, zero for use without a price. */
+  buckets: Array<number | null>;
   /** For a model out of use: the same agent's most used model in the 30 days that followed. */
   next: string | null;
 };
@@ -771,7 +775,7 @@ export type ExplorationCoverage = ExplorationDates & {
 export type ExplorationReport = {
   metric: ExplorationMetric;
   /** Whether sessions, projects and effort can be told apart. */
-  detail: "ready" | "indexing" | "off";
+  detail: "ready" | "indexing" | "failed" | "off";
   /** Whether the effort index took part. Warp is `ready` without it. */
   indexed: boolean;
   /** Null when the selected dates hold no collected day. */

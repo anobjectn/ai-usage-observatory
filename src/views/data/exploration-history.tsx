@@ -6,7 +6,7 @@ import { chartAxisProps, chartBarCursor, chartSolidGridProps, chartTickCompact, 
 import { dateRangeLabel, readableDate, shiftDateKey } from "../../time-range";
 import type { ExplorationProject, ExplorationRatePoint, ExplorationReport, ExplorationSession } from "../../types";
 import { datesIn, usageCeiling, usageLevel } from "../../usage-strip";
-import { amount, entryOf, RankedParts, SelectionLink, SessionLink, share, type Openers } from "./exploration";
+import { activeAmount, entryOf, RankedParts, SelectionLink, SessionLink, share, type Openers } from "./exploration";
 import { providerLabel } from "./insights";
 import { count, Panel } from "./layout";
 
@@ -27,8 +27,8 @@ export function ActivityConcentration({ report, openers }: PanelProps) {
     <Panel name="concentration" icon={<Layers2 aria-hidden="true" />} overline="CONCENTRATION" title={`What half of your ${metric === "tokens" ? "tokens" : "cost"} came from`}>
       <div className="measure-headline">
         {report.concentration.map((row) => (
-          <Figure key={row.of} label={heldBy[row.of]} value={row.half.toLocaleString()}>
-            of {row.count.toLocaleString()} made half
+          <Figure key={row.of} label={heldBy[row.of]} value={row.half?.toLocaleString() ?? "—"}>
+            {row.half === null ? <>half is not matched to {heldBy[row.of]}</> : <>of {row.count.toLocaleString()} made half</>}
             {row.topTenth !== null && <>; the top tenth made {share(row.topTenth, 1)}</>}
           </Figure>
         ))}
@@ -52,12 +52,13 @@ function DayTiles({ session, metric }: { session: ExplorationSession; metric: Ex
   const values = new Map(session.days.map((day) => [day.date, day.value]));
   const most = Math.max(...values.values());
   const dates = datesIn(session);
+  // Past a few months the gaps alone would be wider than the panel.
+  const style = { "--usage-columns": dates.length, ...(dates.length > 90 && { "--usage-gap": 0 }) } as React.CSSProperties;
   return (
-    <span className="usage-row" role="img" aria-label={`Active on ${session.days.length} of ${count(dates.length, "day")}`}
-      style={{ "--usage-columns": dates.length } as React.CSSProperties}>
+    <span className="usage-row" role="img" aria-label={`Active on ${session.days.length} of ${count(dates.length, "day")}`} style={style}>
       {dates.map((date) => (
         <i key={date} className="usage-tile" data-level={usageLevel(values.get(date) ?? 0, most)}
-          title={`${readableDate(date)} · ${values.has(date) ? amount(values.get(date)!, metric) : "no usage"}`} />
+          title={`${readableDate(date)} · ${values.has(date) ? activeAmount(values.get(date)!, metric) : "no usage"}`} />
       ))}
     </span>
   );
@@ -78,7 +79,7 @@ export function LongSessions({ report, openers }: PanelProps) {
           {sessions.map((session) => (
             <li key={session.sessionId}>
               <span className="ranked-parts__name">{sessionName(session, openers)}<small>{session.model}</small></span>
-              <span className="ranked-parts__value"><b>{count(session.days.length, "day")}</b> {amount(session.value, metric)}</span>
+              <span className="ranked-parts__value"><b>{count(session.days.length, "day")}</b> {activeAmount(session.value, metric)}</span>
               <DayTiles session={session} metric={metric} />
               <small>{dateRangeLabel(session)}</small>
             </li>
@@ -191,6 +192,22 @@ export function WorkingRhythm({ rhythm, from, timeZone }: { rhythm: NonNullable<
             <div className="rhythm__hours"><span />{[0, 6, 12, 18].map((hour) => <span key={hour} style={{ gridColumn: `${hour + 2} / span 6` }}>{hourName(hour)}</span>)}</div>
           </div>
           <p className="exploration-note" aria-hidden="true">{inspected ? "" : "Busiest: "}{dayName(shown.day, "long")}, {hourName(shown.hour)} · {hours(shown.minutes)} active</p>
+          <details className="exploration-table">
+            <summary>Show the figures</summary>
+            <div className="measure-scroll">
+              <table className="measure-table" aria-label="Hours active, by weekday and hour of the day">
+                <thead><tr><th scope="col">Day</th>{rhythm.grid[0]!.map((_, hour) => <th key={hour} scope="col">{hourName(hour)}</th>)}</tr></thead>
+                <tbody>
+                  {rhythm.grid.map((row, day) => (
+                    <tr key={day}>
+                      <th scope="row">{dayName(day, "long")}</th>
+                      {row.map((minutes, hour) => <td key={hour}>{minutes ? hours(minutes) : "—"}</td>)}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </details>
         </div>
       </div>
       <footer>
@@ -204,7 +221,7 @@ export function WorkingRhythm({ rhythm, from, timeZone }: { rhythm: NonNullable<
 
 export function ModelAdoption({ report, openers, controls }: PanelProps & { controls: ReactNode }) {
   const { metric, adoption, history } = report;
-  const ceiling = usageCeiling(adoption.models.flatMap((model) => model.buckets));
+  const ceiling = usageCeiling(adoption.models.flatMap((model) => model.buckets.map(Number)));
   const recent = history ? shiftDateKey(history.to, -29) : "";
   return (
     <Panel name="adoption" wide controls={controls} icon={<Shuffle aria-hidden="true" />} overline="MODEL ADOPTION" title="When each model came into use, and what followed it">
@@ -217,11 +234,11 @@ export function ModelAdoption({ report, openers, controls }: PanelProps & { cont
             </span>
             <span className="usage-row" role="img" aria-label={`Used on ${count(model.activeDays, "day")}, ${dateRangeLabel(model)}`}>
               {model.buckets.map((value, index) => (
-                <i key={adoption.buckets[index]!.from} className="usage-tile" data-level={usageLevel(value, ceiling)}
-                  title={`${dateRangeLabel(adoption.buckets[index]!)} · ${value > 0 ? amount(value, metric) : "no usage"}`} />
+                <i key={adoption.buckets[index]!.from} className="usage-tile" data-level={usageLevel(value ?? 0, ceiling)}
+                  title={`${dateRangeLabel(adoption.buckets[index]!)} · ${value === null ? "no usage" : activeAmount(value, metric)}`} />
               ))}
             </span>
-            <span className="adoption__value"><b>{amount(model.value, metric)}</b><small>{model.next ? `then ${model.next}` : count(model.activeDays, "active day")}</small></span>
+            <span className="adoption__value"><b>{activeAmount(model.value, metric)}</b><small>{model.next ? `then ${model.next}` : count(model.activeDays, "active day")}</small></span>
           </li>
         ))}
       </ol>
@@ -245,7 +262,7 @@ function ProjectSpans({ title, projects, metric, openers, empty }: { title: stri
                 {project.key ? <SelectionLink to={{ view: "projects", range: { from: project.from, to: project.to }, project: project.label }} onOpen={openers.onOpen}>{project.label}</SelectionLink> : project.label}
                 <small>{dateRangeLabel(project)} · {count(project.activeDays, "active day")}</small>
               </span>
-              <b>{amount(project.value, metric)}</b>
+              <b>{activeAmount(project.value, metric)}</b>
             </li>
           ))}
         </ol>

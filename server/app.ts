@@ -107,7 +107,7 @@ async function api(request: Request, url: URL, services: Services) {
     const status = buildEffortStatus();
     const etag = effortEtag([path, snapshot.collectedAt, comparisonPricingKey(snapshot.rateCard, snapshot.unpricedModels), status.indexVersion, status.phase, JSON.stringify(scope)]);
     return conditionalBody(request, etag, () => memoizedBody(etag, () =>
-      buildExploration(snapshot as unknown as import("../src/types").DashboardData, scope, explorationEvidence(status.phase))));
+      buildExploration(snapshot as unknown as import("../src/types").DashboardData, scope, explorationEvidence(status.phase, snapshot.timeZone || undefined))));
   }
   if (request.method === "GET" && path === "/api/effort/status") {
     const status = buildEffortStatus();

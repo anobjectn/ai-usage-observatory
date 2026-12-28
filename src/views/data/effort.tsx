@@ -93,9 +93,9 @@ export function useReasoningEffort({
   }), [days, dateRange, facets.effort, facets.outliers, pathTag, providerKey, familyKey]);
   // A local project selector combines with the global path-tag scope rather than replacing it,
   // so one control never silently overrides the other.
-  const [project, setProject] = useState<string>("all");
+  const [project, setProject] = useState<string | null>(null);
   const boardScope = useMemo<EffortScopeInput>(
-    () => ({ ...scope, project: project === "all" ? null : project }),
+    () => ({ ...scope, project }),
     [scope, project],
   );
   const board = useEffortComboBoard(boardScope, wantsBoard);
@@ -150,7 +150,6 @@ export function useReasoningEffort({
 const compactNumber = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
 const money = (value: number) => `$${value < 10 ? value.toFixed(2) : Math.round(value)}`;
 const percentOf = (value: number | null) => (value === null ? "—" : `${Math.round(value * 100)}%`);
-const projectName = (projectId: string) => projectId.split("/").filter(Boolean).at(-1) ?? projectId;
 
 /** Every session-level column measures whole sessions, so every one of them carries this. */
 const OUTCOME_HELP = "Whole-session statistic over sessions this combo uniquely led; observational, not causal.";
@@ -218,7 +217,7 @@ function VerdictCell({ row }: { row: EffortComboBoardRow }) {
  * deliberately never says "best", "better", or "use". */
 function contrastSentence(contrast: EffortComboContrast) {
   const combo = `${familyLabel(contrast.family)} · ${effortLabel(contrast.effort)}`;
-  const where = `In ${projectName(contrast.projectId)}, ${combo} led ${contrast.cohortSessions} of ${contrast.baselineSessions} attributed sessions`;
+  const where = `In ${contrast.project}, ${combo} led ${contrast.cohortSessions} of ${contrast.baselineSessions} attributed sessions`;
   const ratio = contrast.value >= 10 ? contrast.value.toFixed(0) : contrast.value >= 1 ? contrast.value.toFixed(1) : contrast.value.toFixed(2);
   return `${where}. Median session cost was ${ratio}× the project median (${money(contrast.cohortValue)} against ${money(contrast.baselineValue)}).`;
 }
@@ -241,7 +240,7 @@ export function ReasoningEffortAnalysis({
   const sortBy = (key: SortKey) =>
     setSort((current) => (current.key === key ? { key, direction: current.direction === "desc" ? "asc" : "desc" } : { key, direction: "desc" }));
 
-  const narrowing = [...(project === "all" ? [] : [projects.find((option) => option.id === project)?.label ?? project]), ...filters];
+  const narrowing = [...(project === null ? [] : [projects.find((option) => option.id === project)?.label ?? project]), ...filters];
 
   const emptyMessage = narrowing.length > 0
     ? `No model × effort evidence matches ${narrowing.join(" · ")}. Widen the range or clear a filter to see more.`
@@ -253,8 +252,8 @@ export function ReasoningEffortAnalysis({
       controls={(
         <label className="effort-board__project">
           <span>Project</span>
-          <select value={project} onChange={(event) => setProject(event.target.value)}>
-            <option value="all">All projects</option>
+          <select value={project ?? ""} onChange={(event) => setProject(event.target.value || null)}>
+            <option value="">All projects</option>
             {projects.map((option) => (
               <option key={option.id} value={option.id}>{option.label}</option>
             ))}
@@ -327,7 +326,7 @@ export function ReasoningEffortAnalysis({
                 <span className="overline">RECORDED DEVIATIONS</span>
                 <ul>
                   {data!.contrasts.map((contrast) => (
-                    <li key={`${contrast.projectId}\u0000${contrast.family}\u0000${contrast.effort}\u0000${contrast.metric}`}>
+                    <li key={`${contrast.project}\u0000${contrast.family}\u0000${contrast.effort}\u0000${contrast.metric}`}>
                       {contrastSentence(contrast)}
                     </li>
                   ))}

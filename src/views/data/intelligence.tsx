@@ -12,7 +12,7 @@ import { ReasoningEffortAnalysis, useReasoningEffort } from "./effort";
 import { ExplorationPanels, MeasureControl, type ExplorationFilters, type ExplorationState, type Openers } from "./exploration";
 import { CostRate, ModelAdoption } from "./exploration-history";
 import { FacetBar } from "./facets";
-import { type DataFacets, type Insights, useInsights } from "./insights";
+import { anchorTarget, type DataFacets, type Insights, useInsights } from "./insights";
 import { AllHistory, SelectedDates, TopicHead } from "./layout";
 import { OutlierSessions } from "./outliers";
 import { RecurringPatterns } from "./recurring";
@@ -44,7 +44,7 @@ export function useAnalysis({ data, days, dateRange, providers, modelFamilies, p
     facets,
     uses.insights,
   );
-  const agentEffort = useEffortAggregate("model", { providers, modelFamilies, pathTag }, uses.models);
+  const agentEffort = useEffortAggregate("agentModel", { providers, modelFamilies, pathTag }, uses.models);
   useEffortRefreshOnIndexChange(effort.status?.indexVersion, [agentEffort.load]);
   // A second tab can disable indexing before this tab's status poll succeeds.
   // Never expose retained analysis while either response reports a disabled index.
@@ -52,7 +52,7 @@ export function useAnalysis({ data, days, dateRange, providers, modelFamilies, p
   return {
     ...state, insights, effort, facets, onFacets, withheld,
     disabled: withheld || effort.status?.enabled === false,
-    agentEffort: agentEffort.data,
+    agentEffort,
     scope: [summary, pathTag === "all" ? "all path tags" : pathTag, showCache ? "cache included" : "cache excluded"].join(" · "),
   };
 }
@@ -82,7 +82,7 @@ function AnalysisPanels({ analysis, children }: { analysis: Analysis; children: 
     <>
       <FacetBar effortDisabled={disabled} changingScope={changingScope} facets={facets} onChange={onFacets} insights={insights} scope={scope} />
       {changingScope ? <p role="status">Updating results for these filters…</p> : disabled && facets.effort !== "all" ? (
-        <p role="status" id="patterns" tabIndex={-1}>
+        <p role="status" id="patterns" tabIndex={-1} ref={anchorTarget}>
           Effort indexing is off. We can’t match sessions to the selected effort.{" "}
           <button type="button" className="text-link" onClick={() => onFacets({ effort: "all", findingPage: 1 })}>
             Clear effort filter
@@ -113,9 +113,10 @@ export function ModelsTopic({ data, dateRange, history, analysis, exploration, o
       options.set(key, { ...option, tokens: option.tokens + summary.eligibleTokens });
     }
     // A selection that falls out of scope stays listed, so the picker never misstates the board.
-    if (effort.project !== "all" && !options.has(effort.project)) options.set(effort.project, { id: effort.project, label: effort.project, tokens: 0 });
+    if (effort.project !== null && !options.has(effort.project)) options.set(effort.project, { id: effort.project, label: effort.project, tokens: 0 });
     return [...options.values()].sort((a, b) => b.tokens - a.tokens);
   }, [data.projects, effort.projectRows, effort.project]);
+  const agentEffort = <AgentEffort aggregate={analysis.agentEffort} status={disabled && effort.status ? { ...effort.status, enabled: false } : effort.status} />;
   return (
     <>
       <TopicHead>Which models you ran, how much effort they were set to, and what they cost.</TopicHead>
@@ -125,17 +126,17 @@ export function ModelsTopic({ data, dateRange, history, analysis, exploration, o
             <ModelBreakdown insights={insights} />
             <InferenceVolume insights={insights} />
             <CacheComposition insights={insights} />
-            {disabled ? <p className="effort-empty" id="effort-analysis" tabIndex={-1}>Effort indexing is off.</p>
+            {disabled ? <p className="effort-empty" id="effort-analysis" tabIndex={-1} ref={anchorTarget}>Effort indexing is off.</p>
               : <ReasoningEffortAnalysis effort={effort} projects={projectOptions} />}
           </div>
         )}</AnalysisPanels>
       </SelectedDates>
       <AllHistory range={history} note="The date, session type and model × effort filters do not change this.">
-        <ExplorationPanels exploration={exploration}>{(report) => (
+        <ExplorationPanels exploration={exploration} without={<div className="measure-grid">{agentEffort}</div>}>{(report) => (
           <div className="measure-grid">
             <ModelAdoption report={report} openers={openers} controls={<MeasureControl exploration={exploration} />} />
             <CostRate report={report} openers={openers} />
-            <AgentEffort aggregate={disabled ? null : analysis.agentEffort} status={disabled && effort.status ? { ...effort.status, enabled: false } : effort.status} />
+            {agentEffort}
           </div>
         )}</ExplorationPanels>
       </AllHistory>

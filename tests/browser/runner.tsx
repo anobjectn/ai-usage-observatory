@@ -144,6 +144,11 @@ await test("the usage strip narrows Overview to a day, returns, and remembers th
     await waitFor(() => range().get("from") === quiet && range().get("to") === quiet, "Selecting a day did not set the range");
     assert(tiles().length === 7 && tile(quiet).getAttribute("aria-pressed") === "true", "The strip lost the period it came from");
     assert(document.querySelector(".usage-strip__return")?.textContent === "Back to last 7 days", "Wrong return label");
+    click('aside nav button[aria-label="Explorer"]');
+    await waitFor(() => Boolean(document.querySelector(".explorer-main")), "Explorer did not open");
+    click('aside nav button[aria-label="Overview"]');
+    await waitFor(() => tiles().length > 0, "The strip did not come back");
+    assert(document.querySelector(".usage-strip__return")?.textContent === "Back to last 7 days", "Another view made the strip forget its range");
     tile(quiet).click();
     await waitFor(() => range().get("range") === "7" && !range().has("from"), "Selecting the day again did not return");
 
@@ -262,6 +267,10 @@ await test("Data shows one topic at a time and states the dates of each group", 
     await waitFor(() => bands().join() === "Selected dates,All history", "Time did not open with both groups");
     assert(open() === "Time" && dates()[0]!.endsWith("7 days"), `The selection is not stated: ${dates()[0]}`);
     const history7 = dates()[1];
+    // A new entry would replace this state. The history length can stay the same when it drops forward entries.
+    history.replaceState({ entry: "open topic" }, "");
+    click(topicLink("time"));
+    assert(history.state.entry === "open topic", "The open topic was added to the history again");
 
     click(topicLink("models"));
     await waitFor(() => Boolean(document.querySelector('[data-panel="adoption"]')?.textContent?.includes("gpt-fixture") && document.querySelector("#model-breakdown")), "Models & cost did not load");
@@ -280,6 +289,17 @@ await test("Data shows one topic at a time and states the dates of each group", 
     history.replaceState(null, "", "?view=limits&range=7");
     window.dispatchEvent(new PopStateEvent("popstate"));
     await waitFor(() => open() === "Allowance" && params().get("view") === "sources", "The old limits address opens another topic");
+    history.replaceState(null, "", "?view=sources&range=7#model-breakdown");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    await waitFor(() => open() === "Models & cost" && document.activeElement?.id === "model-breakdown", "An old anchor does not reach its panel");
+
+    const search = () => document.querySelector<HTMLInputElement>(".project-controls .search input")?.value;
+    history.replaceState(null, "", "?view=projects&project=first");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    await waitFor(() => search() === "first", "The linked project was not searched for");
+    history.pushState(null, "", "?view=projects&project=second");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    await waitFor(() => search() === "second", "Projects kept the project it opened with");
   } finally {
     appRoot.unmount();
     history.replaceState(null, "", originalUrl);
@@ -2614,7 +2634,10 @@ await test("disabled insights clear open quota details before the status poll", 
     click(topicLink("models"));
     await waitFor(() => Boolean(document.querySelector('[data-panel="agent-effort"]')?.textContent?.includes("Enable transcript-derived effort indexing")), "Wrong disabled state");
     assert(!document.querySelector(".agent-effort, .effort-board tbody tr"), "Old effort evidence survived");
-    assert(document.querySelector("#effort-analysis")?.getAttribute("tabindex") === "-1", "Disabled effort target cannot take focus");
+    click(topicLink("review"));
+    await waitFor(() => Boolean(document.querySelector('a[href*="#effort-analysis"]')), "Missing link to model × effort");
+    click('a[href*="#effort-analysis"]');
+    await waitFor(() => document.activeElement?.id === "effort-analysis" && !location.hash, "The link does not reach the disabled panel");
     click(topicLink("sources"));
     await waitFor(() => Boolean(document.querySelector(".source-list")), "Sources did not open");
     assert(!document.querySelector(".effort-index-actions") && document.body.textContent?.includes("Waiting for the latest privacy settings."),

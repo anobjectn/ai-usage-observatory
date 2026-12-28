@@ -112,6 +112,11 @@ describe("recurring input", () => {
     expect(result.patterns[0].project).toBe("demo");
   });
 
+  test("a worktree's pattern names its repository", () => {
+    const rows = group().map((row) => ({ ...row, cwd: "/work/my-app/.claude/worktrees/fix-login" }));
+    expect(efficiencyPatterns(rows, prices, events).patterns[0].project).toBe("my-app");
+  });
+
   test("disabled indexing never presents unrestricted sessions as effort matches", () => {
     const snapshot = { ...data, ...prices, sessions: group() };
     const report = (effort: string) => buildInsights(snapshot, resolveScope(new URLSearchParams({ range: "all", effort })));

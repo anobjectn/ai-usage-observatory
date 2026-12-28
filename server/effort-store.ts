@@ -1,6 +1,7 @@
 import { db } from "./store";
 import { getSessionFamilies } from "./path-indexer";
 import type { EffortUsageRow, EmbeddedQuotaObservation } from "./effort-parse";
+import type { EffortGroup } from "../src/types";
 
 /** This module is the only place internal empty-string sentinels ('' date / '' model / ''
  * effort) become typed nulls. Nothing above it should ever compare against ''. */
@@ -36,8 +37,6 @@ export type EffortMeta = {
   indexedAt: string | null;
   lastError: string | null;
 };
-
-export type EffortGroup = "total" | "day" | "project" | "model" | "provider";
 
 export type EffortQuery = {
   group: EffortGroup;
@@ -345,6 +344,7 @@ const groupExpressions: Record<EffortGroup, string> = {
   day: "u.occurred_on",
   project: "rtrim(COALESCE(p.cwd, ''), '/')",
   model: "u.model",
+  agentModel: "p.agent || ' ' || u.model",
   provider: "p.agent",
 };
 
