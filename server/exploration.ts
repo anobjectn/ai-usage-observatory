@@ -143,13 +143,11 @@ function reconcile(whole: Tokens, rows: Tokens[]) {
 
 const costTypes = { inputTokens: "input", outputTokens: "output", cacheReadTokens: "cacheRead", cacheCreationTokens: "cacheWrite" } as const;
 
-/** Divides ccusage's cost of a cell between its `reconcile` parts; nothing is priced here. Where the
- * rate card explains that cost, each token type carries its own share. Elsewhere a part gets no more
- * than what ccusage charged its session for those tokens (`charged`), and the last part what is left. */
-function splitCost(cell: Cell, parts: Tokens[], rate: ModelRate | null, unpriced: boolean, charged: number[]) {
+/** Divides ccusage's cost of a cell between its `reconcile` parts, each token type with its own share.
+ * Null where the rate card does not explain that cost; nothing is priced here. */
+function costByType(cell: Cell, parts: Tokens[], rate: ModelRate | null, unpriced: boolean) {
   const { costs } = decomposeModelRow({ ...cell, modelName: cell.model ?? "", cost: cell.cost / dollar }, rate, unpriced);
-  if (costs) return split(cell.cost, parts.map((part) => buckets.reduce((sum, bucket) => cell[bucket] > 0 ? sum + costs[costTypes[bucket]] * part[bucket] / cell[bucket] : sum, 0)));
-  return split(cell.cost, [...charged, Math.max(0, Math.round(cell.cost - charged.reduce((sum, cost) => sum + cost, 0)))]);
+  return costs && split(cell.cost, parts.map((part) => buckets.reduce((sum, bucket) => cell[bucket] > 0 ? sum + costs[costTypes[bucket]] * part[bucket] / cell[bucket] : sum, 0)));
 }
 
 function projectOf(cwd: string | null | undefined): Project | null {
@@ -215,25 +213,40 @@ function collectFacts(data: DashboardData, scope: ExplorationScope, evidence: Ex
   const cells = [...dailyCells(data)].flatMap(([key, cell]) => {
     const model = cell.model && familyToken(cell.agent, familyOf(cell.model));
     const wanted = everything || scope.providers.includes(providerFromAgent(cell.agent) ?? OTHER_PROVIDER) || (model && scope.modelFamilies.includes(model));
+    if (!wanted) return [];
     const rows = indexed.get(key) ?? [];
-    return wanted ? [{ cell, model, rows, parts: reconcile(cell, rows) }] : [];
+    const parts = reconcile(cell, rows);
+    const missingPrice = Boolean(cell.model && unpriced.has(cell.model));
+    return [{ cell, model, rows, parts, missingPrice, costs: costByType(cell, parts, (cell.model && data.rateCard.models[cell.model]) || null, missingPrice) }];
   });
-  // What ccusage charged a session for a model covers all its days, so it is spread over their tokens.
-  const chargeKey = (row: UsageIndexRow) => `${row.sessionId}\0${row.model}`;
-  const spread = new Map<string, number>();
-  for (const { rows, parts } of cells) rows.forEach((row, index) => spread.set(chargeKey(row), (spread.get(chargeKey(row)) ?? 0) + allTokens(parts[index]!)));
-  const chargeOf = (row: UsageIndexRow, part: Tokens) => {
+  // Elsewhere a session gets no more than what ccusage charged it for the model. That charge covers all
+  // its days, so what the explained ones leave of it is spread over the tokens of the others.
+  const charges = new Map<string, { cost: number; tokens: number; spread: number }>();
+  const chargeOf = (row: UsageIndexRow) => {
+    const key = `${row.sessionId}\0${row.model}`;
     const own = sessions.get(row.sessionId)!.modelBreakdowns.find((model) => modelName(model.modelName) === row.model);
-    const tokens = own ? Math.max(allTokens(own), spread.get(chargeKey(row))!) : 0;
-    return tokens > 0 ? own!.cost * dollar * allTokens(part) / tokens : 0;
+    const charge = charges.get(key) ?? { cost: (own?.cost ?? 0) * dollar, tokens: own ? allTokens(own) : 0, spread: 0 };
+    charges.set(key, charge);
+    return charge;
+  };
+  for (const { rows, parts, costs } of cells) rows.forEach((row, index) => {
+    const [charge, tokens] = [chargeOf(row), allTokens(parts[index]!)];
+    if (!costs) charge.spread += tokens;
+    else { charge.cost -= costs[index]!; charge.tokens -= tokens; }
+  });
+  const spreadCharges = (cell: Cell, rows: UsageIndexRow[], parts: Tokens[]) => {
+    const known = rows.map((row, index) => {
+      const { cost, tokens, spread } = chargeOf(row);
+      return spread > 0 ? Math.max(0, cost) * allTokens(parts[index]!) / Math.max(tokens, spread) : 0;
+    });
+    return split(cell.cost, [...known, Math.max(0, Math.round(cell.cost - known.reduce((sum, cost) => sum + cost, 0)))]);
   };
   const facts: Fact[] = [];
-  for (const { cell, model, rows, parts } of cells) {
-    const missingPrice = Boolean(cell.model && unpriced.has(cell.model));
+  for (const { cell, model, rows, parts, missingPrice, costs } of cells) {
     const priced = cell.cost > 0 && !missingPrice && providerFromAgent(cell.agent) !== "warp";
-    const costs = splitCost(cell, parts, (cell.model && data.rateCard.models[cell.model]) || null, missingPrice, rows.map((row, index) => chargeOf(row, parts[index]!)));
+    const shares = costs ?? spreadCharges(cell, rows, parts);
     parts.forEach((part, index) => {
-      const [tokens, cost, row] = [allTokens(part), costs[index]!, rows[index]];
+      const [tokens, cost, row] = [allTokens(part), shares[index]!, rows[index]];
       if (tokens === 0 && cost === 0) return;
       if (scope.pathTag !== "all" && !(row && sessions.get(row.sessionId)!.pathTags.includes(scope.pathTag))) return;
       facts.push({

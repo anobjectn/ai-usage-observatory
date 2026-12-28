@@ -155,6 +155,14 @@ describe("splitting ccusage's totals", () => {
     evidence.usage.push({ ...evidence.usage[2]!, effort: "high" });
     expect(costs()[0]).toEqual(["short", 5]);
   });
+  test("a day the rates explain uses up its part of a session's charge", () => {
+    const { data, report } = history([
+      { day: "2026-02-01", session: "long", tokens: 1_000_000, output: 1_000_000, cost: 5 },
+      { day: "2026-02-02", session: "long", tokens: 99_000_000, cacheRead: 99_000_000, cost: 20 }, { day: "2026-02-02", session: "short", tokens: 1_000_000, cost: 10 },
+    ], year);
+    data.rateCard.models = { "claude-opus-5": { input: 1e-6, output: 5e-6, cacheRead: 1e-7, cacheWrite5m: 1.25e-6, cacheWrite1h: 2e-6 } } as unknown as DashboardData["rateCard"]["models"];
+    expect(report({ metric: "cost" }).largestSessions!.map((session) => [session.sessionId, session.value])).toEqual([["long", 25], ["short", 10]]);
+  });
   test("cost of a session ccusage has not charged for the model stays unmatched", () => {
     const { data, report } = history([{ day: "2026-02-01", session: "a", tokens: 10, cost: 1 }, { day: "2026-02-01", session: "b", tokens: 10, cost: 5 }], year);
     data.sessions[1]!.modelBreakdowns = [];

@@ -372,9 +372,9 @@ session, day, model and effort, and only says how to split a total. For each age
 - Rows of a session that ccusage no longer reports are left out, because its totals no longer count
   that session. The index can outlive a transcript, or a folder that is no longer configured.
 - Cost is ccusage's cost. Where the rate card explains it (`decomposeModelRow` in
-  `src/token-types.ts`), each token type carries its own share. Elsewhere what ccusage charged a
-  session for that model is spread over the session's days by tokens. A session never gets more than
-  that charge, and what is left is not matched to one. No price is invented.
+  `src/token-types.ts`), each token type carries its own share. Elsewhere a session gets no more than
+  what ccusage charged it for that model: what the explained days leave of that charge is spread over
+  its other days by tokens. The rest is not matched. No price is invented.
 - Warp has no index. Its daily rows are its conversations, so those split them.
 
 A daily row's own totals hold in the same way over its model rows. What those leave has no model.
