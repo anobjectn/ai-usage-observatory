@@ -15,7 +15,7 @@ const session = (overrides: Partial<ExplorationSession> = {}): ExplorationSessio
 });
 const dates = { from: "2026-01-01", to: "2026-01-31", total: 20, activeDays: 2, placed: 1 };
 const report: ExplorationReport = {
-  metric: "tokens", detail: "ready", indexed: true, warpOnly: false, dates, history: dates, changes: null, periods: [],
+  metric: "tokens", detail: "ready", indexed: true, dates, history: dates, changes: null, periods: [],
   concentration: [{ of: "sessions", count: 1, half: 1, topTenth: null }], largestSessions: [session()],
   multiDay: { count: 1, of: 1, share: 1, longest: 2, sessions: [session()] },
   rhythm: null, rate: { bucket: "day", points: [] }, lifecycle: null, adoption: { bucket: "week", buckets: [], models: [], more: 0 },
@@ -29,8 +29,9 @@ const topic = (Topic: typeof WorkTopic, changed: Partial<ExplorationReport> = {}
   },
 })).replaceAll("&gt;", ">");
 
-const models = (state: Partial<State>, changed: Partial<ExplorationReport> = {}, disabled = false) => {
+const models = (state: Partial<State>, changed: Partial<ExplorationReport> = {}, disabled = false, warpOnly = false) => {
   const analysis = {
+    warpOnly,
     selection: "All time", insights: null, error: null, facets: {}, onFacets: () => {}, scope: "", disabled, withheld: false,
     agentEffort: { data: null, error: null }, effort: { status: { enabled: !disabled }, projectRows: null, project: null },
   } as unknown as ComponentProps<typeof ModelsTopic>["analysis"];
@@ -63,8 +64,8 @@ test("usage without a price is shown as activity, not as free or as nothing", ()
     changes: { current: { from: "2026-01-02", to: "2026-01-31", value: 0 }, previous: { from: "2025-12-03", to: "2026-01-01", value: 0 }, previousComplete: false, projects: [], models: [] },
   };
   const work = topic(WorkTopic, unpriced);
-  expect(work).toContain("<b>2 days</b> no price");
-  expect(work).toContain("None of this usage has a price.");
+  expect(work).toContain("<b>2 days</b> cost unknown");
+  expect(work).toContain("None of this usage has a known cost.");
   expect(work).not.toContain("No usage");
   const time = topic(TimeTopic, unpriced);
   expect(time).toContain("Neither period has any cost.");
@@ -94,6 +95,10 @@ test("active hours are shown without usage, and say why they are missing", () =>
   expect(topic(TimeTopic)).toContain("No activity was recorded in these dates.");
   expect(topic(TimeTopic, { detail: "off" })).toContain("Active hours need effort indexing, except Warp’s and");
   expect(topic(TimeTopic, { detail: "off", rhythm })).toContain("only Warp and Antigravity count");
+  expect(topic(TimeTopic, { detail: "off", rhythm }, { models: true })).toContain("only Warp counts");
+  for (const [detail, said] of [["indexing", "still running"], ["failed", "run failed"]] as const) {
+    expect(topic(TimeTopic, { detail, rhythm, history: { ...dates, activeDays: 0 } })).toContain(said);
+  }
   for (const detail of ["indexing", "failed"] as const) {
     expect(topic(TimeTopic, { detail })).toContain("sessions and active hours");
     expect(topic(TimeTopic, { detail })).not.toContain("No activity was recorded");
@@ -139,7 +144,7 @@ test("all history without collected days is not called unused", () => {
 
 test("Warp alone is not told to turn indexing on", () => {
   expect(models({}, {}, true)).toContain("Enable transcript-derived effort indexing");
-  const warp = models({}, { warpOnly: true }, true);
+  const warp = models({}, {}, true, true);
   expect(warp).toContain("Warp does not record effort.");
   expect(warp).not.toContain("Enable transcript-derived effort indexing");
 });
@@ -153,7 +158,7 @@ test("an amount below a cent is not free, and an active day without a price is n
   const small = topic(WorkTopic, { metric: "cost", multiDay: { ...report.multiDay!, sessions: [session({ value: 4e-7, days: [{ date: "2026-01-01", value: 0 }, { date: "2026-01-02", value: 4e-7 }] })] } });
   expect(small).toContain("&lt;$0.01");
   expect(small).not.toContain("$0.00");
-  expect(small).toContain('data-level="1" title="Jan 1 · no price"');
+  expect(small).toContain('data-level="1" title="Jan 1 · cost unknown"');
 });
 
 test("a date filter without collected days is named, not called empty", () => {
@@ -172,4 +177,14 @@ test("quota history ends on its last record of any kind", () => {
   const data = { timeZone: "UTC", quotas: { available: false, history }, warp: { daily: [], available: false } } as unknown as DashboardData;
   const analysis = { insights: null, error: null, facets: {}, onFacets: () => {} } as unknown as ComponentProps<typeof AllowanceTopic>["analysis"];
   expect(renderToStaticMarkup(createElement(AllowanceTopic, { data, analysis, onUpdateWebCredits: () => {} }))).toContain("76 days</b>");
+});
+
+test("the measure can be switched back after a failed read", () => {
+  expect(models({ report: null, error: "503" })).toContain('aria-label="Measure"');
+  expect(models({}).match(/aria-label="Measure"/g)).toHaveLength(1);
+});
+
+test("an estimated cost split is called an estimate", () => {
+  expect(topic(WorkTopic, { metric: "cost" })).toContain("is an estimate");
+  expect(topic(WorkTopic)).not.toContain("is an estimate");
 });

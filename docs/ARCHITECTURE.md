@@ -382,10 +382,11 @@ session, day, model and effort, and only says how to split a total. For each age
 - Warp has no index. Its daily rows are its conversations, so those split them.
 
 A daily row's own totals hold in the same way over its model rows. What those leave has no model.
-Where the two disagree, only the total is certain, and its split is an estimate.
+Where the two disagree, only the total is certain, and its split is an estimate. A row that lists
+agents counts as their sum, as ccusage reports it; this does not check that they agree.
 Amounts are whole billionths of a dollar, so no part is lost to rounding. A difference of a billionth
-for each session in a day is rounding, not unmatched cost. A path filter gives no rate to usage whose
-cost is not matched.
+for each session in a day is rounding, not unmatched cost. Under a path filter the rate covers matched
+cost only, and usage without any has no rate.
 Usage also counts as activity when it has no price, or is only cache while cache is hidden, so panels
 that list activity show it and the others say why they are empty.
 
@@ -412,6 +413,10 @@ and Antigravity record activity.
 
 While another selection loads, Data keeps the last figures under their own dates. They cannot be used
 until it arrives, because their links would carry the new filters.
+
+When another tab turns indexing off, an open tab learns it from its next successful insights request or
+status poll, and that indexing is back on from the status poll. Until then, effort by agent and
+model × effort can still show what the index supplied, or stay empty.
 
 ## Efficiency Signal
 

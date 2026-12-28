@@ -9,7 +9,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Added
 
-- Find where to look first in your history. **Data** now shows your biggest day, 7 days, and 30 days, broken up by project, model, session, or effort. It also shows what changed since the previous period, how few days, sessions, and projects made up half of your use, sessions that ran over several days, cost per 1M tokens over time, your working hours, when each model came into use, and which projects are new or have gone quiet. Select a date, project, model, or session to open it with those filters. Projects, sessions, effort, and working hours need effort indexing, except for Warp, which supplies all but effort without it.
+- Find where to look first in your history. **Data** now shows your biggest day, 7 days, and 30 days, broken up by project, model, session, or effort. It also shows what changed since the previous period, how few days, sessions, and projects made up half of your use, sessions that ran over several days, cost per 1M tokens over time, your working hours, when each model came into use, and which projects are new or have gone quiet. Select a date, project, model, or session to open it with those filters. Projects, sessions, effort, and working hours need effort indexing. Without it, Warp and Antigravity still supply some of them.
 - See your daily token use at a glance on Overview. Brighter tiles mean more tokens, in your accent color. Select a day to inspect it, or select **Full year** for a calendar of the last 12 months. The strip follows your Agent and Path filters.
 
 ### Changed

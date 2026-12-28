@@ -476,6 +476,8 @@ test("model adoption names what its main agent used next, once that is known", (
   expect(bucket).toBe("week");
   expect(models[0]).toMatchObject({ label: "claude-opus-5", from: "2026-01-05", to: "2026-01-06", next: "claude-opus-6" });
   expect(models.find((model) => model.label === "claude-opus-6")).toMatchObject({ activeDays: 2, next: null });
+  // What followed it is the same when the Agent filter leaves that model out.
+  expect(report({ modelFamilies: ["claude-opus-5"] }).adoption.models).toMatchObject([{ next: "claude-opus-6" }]);
   expect(models[0]!.buckets).toHaveLength(buckets.length);
 });
 
@@ -538,7 +540,7 @@ test("working rhythm counts recorded activity on days without matching usage", (
 test("working rhythm needs a collected day, but not the index for what records its own activity", () => {
   const { data, report } = history([{ day: "2026-02-02", session: "g", agent: "antigravity", tokens: 1 }], year);
   const slots = [{ sessionId: "g", provider: "antigravity" as const, startAt: Date.parse("2026-02-02T09:00Z") }];
-  expect(report({ providers: ["antigravity"] }, { detail: "off", usage: [], slots })).toMatchObject({ detail: "off", warpOnly: false, rhythm: { activeMinutes: 10 } });
+  expect(report({ providers: ["antigravity"] }, { detail: "off", usage: [], slots })).toMatchObject({ detail: "off", rhythm: { activeMinutes: 10 } });
   data.daily = [];
   expect(report({}, { slots }).rhythm).toBeNull();
 });

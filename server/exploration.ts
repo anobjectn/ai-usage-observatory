@@ -473,7 +473,7 @@ export function buildExploration(data: DashboardData, scope: ExplorationScope, e
   };
 
   return {
-    metric: scope.metric, detail, indexed: evidence.detail !== "off", warpOnly,
+    metric: scope.metric, detail, indexed: evidence.detail !== "off",
     dates: dates && covered(dates, inDates),
     history: collected && covered(collected, facts),
 
@@ -495,7 +495,8 @@ export function buildExploration(data: DashboardData, scope: ExplorationScope, e
     periods,
     rate: ratePoints(facts, collected),
     lifecycle: known && collected ? projectLifecycle(facts, collected, inMetric) : null,
-    adoption: modelAdoption(facts, collected, inMetric),
+    // A model filter can leave out what followed a model.
+    adoption: modelAdoption(facts, scope.modelFamilies.length ? collectFacts(data, { ...scope, providers: [], modelFamilies: [] }, usage).facts : facts, collected, inMetric),
   };
 }
 
@@ -550,7 +551,7 @@ function projectLifecycle(facts: Fact[], collected: ExplorationDates, inMetric: 
   };
 }
 
-function modelAdoption(facts: Fact[], collected: ExplorationDates | null, inMetric: (value: number) => number): ExplorationReport["adoption"] {
+function modelAdoption(facts: Fact[], everyModel: Fact[], collected: ExplorationDates | null, inMetric: (value: number) => number): ExplorationReport["adoption"] {
   if (!collected) return { bucket: "week", buckets: [], models: [], more: 0 };
   // Past about a year and a half, week columns are too narrow to see.
   const bucket = rangeLength(collected) <= 560 ? "week" : "month";
@@ -562,7 +563,7 @@ function modelAdoption(facts: Fact[], collected: ExplorationDates | null, inMetr
     const following = { from: shiftDateKey(to, 1), to: shiftDateKey(to, recentDays) };
     const retired = following.to <= collected.to;
     const next = retired
-      ? topModel(facts.filter((fact) => fact.agent === mainAgent && contains(following, fact.day)), byTokens)
+      ? topModel(everyModel.filter((fact) => fact.agent === mainAgent && contains(following, fact.day)), byTokens)
       : undefined;
     return {
       key, label: familyTokenLabel(key), from, to, activeDays: days.length, value: inMetric(value),

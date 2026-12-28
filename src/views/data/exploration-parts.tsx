@@ -8,14 +8,14 @@ import { plainClick } from "./layout";
 export type Openers = { onOpen: OpenSelection; onOpenSession: (sessionId: string) => void };
 
 /** What rounds to no cents is still not free. */
-export const money = (value: number) => value > 0 && value < 0.005 ? "<$0.01" : formatMoney(value);
+export const money = (value: number) => value > 0 && value < 0.01 ? "<$0.01" : formatMoney(value);
 export const amount = (value: number, metric: ExplorationMetric) =>
   metric === "tokens" ? formatCompact(value) : value >= 1000 ? `$${formatCompact(value)}` : money(value);
-/** For what is listed because it was active: without a cost, it has no price rather than a price of zero. */
-export const activeAmount = (value: number, metric: ExplorationMetric) => metric === "cost" && value === 0 ? "no price" : amount(value, metric);
+/** For what is listed because it was active: a cost of zero means no price, or a cost that was not matched. */
+export const activeAmount = (value: number, metric: ExplorationMetric) => metric === "cost" && value === 0 ? "cost unknown" : amount(value, metric);
 /** Why a figure is empty although there was activity. */
 export const unmeasured = (metric: ExplorationMetric) =>
-  metric === "cost" ? "None of this usage has a price." : "None of this usage has tokens outside the cache, which is hidden.";
+  metric === "cost" ? "None of this usage has a known cost." : "None of this usage has tokens outside the cache, which is hidden.";
 export const share = (part: number, whole: number) => {
   const percent = whole > 0 ? part / whole * 100 : 0;
   return percent > 0 && percent < 1 ? "<1%" : percent > 99 && percent < 100 ? ">99%" : `${Math.round(percent)}%`;

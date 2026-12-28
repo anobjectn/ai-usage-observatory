@@ -57,6 +57,8 @@ export function useAnalysis({ data, days, dateRange, providers, modelFamilies, p
   return {
     ...state, insights, effort, facets, onFacets, withheld,
     disabled, agentEffort,
+    /** Warp has no index and no effort. */
+    warpOnly: providers.join() === "warp" && modelFamilies.length === 0,
     selection: metricRangeLabel(days, dateRange),
     scope: [summary, pathTag === "all" ? "all path tags" : pathTag, showCache ? "cache included" : "cache excluded"].join(" · "),
   };
@@ -101,7 +103,7 @@ function AnalysisPanels({ analysis, children }: { analysis: Analysis; children: 
 type TopicProps = { data: DashboardData; dateRange: DateRange | null; history: DateRange | null; analysis: Analysis; onOpenTopic: OpenTopic };
 
 export function ModelsTopic({ data, dateRange, history, analysis, exploration, onOpenTopic: _, ...openers }: TopicProps & Openers & { exploration: ExplorationState }) {
-  const { effort, disabled } = analysis;
+  const { effort, disabled, warpOnly } = analysis;
   // Only projects with effort evidence in the current scope, ordered by in-scope volume so the
   // projects worth comparing are first. The dashboard's project list is all-time and ignores the
   // range, agent, and path-tag filters, so most of its entries would open an empty board.
@@ -121,7 +123,6 @@ export function ModelsTopic({ data, dateRange, history, analysis, exploration, o
     if (effort.project !== null && !options.has(effort.project)) options.set(effort.project, { id: effort.project, label: effort.project, tokens: 0 });
     return [...options.values()].sort((a, b) => b.tokens - a.tokens);
   }, [data.projects, effort.projectRows, effort.project]);
-  const warpOnly = Boolean(exploration.report?.warpOnly);
   const agentEffort = <AgentEffort warpOnly={warpOnly} aggregate={analysis.agentEffort} status={disabled && effort.status ? { ...effort.status, enabled: false } : effort.status} />;
   return (
     <>
@@ -138,7 +139,7 @@ export function ModelsTopic({ data, dateRange, history, analysis, exploration, o
         )}</AnalysisPanels>
       </SelectedDates>
       <AllHistory range={exploration.report?.history ?? history} note="The date, session type and model × effort filters do not change this.">
-        <ExplorationPanels exploration={exploration} without={<div className="measure-grid">{agentEffort}</div>}>{(report) => (
+        <ExplorationPanels exploration={exploration} without={<>{exploration.error && <MeasureControl exploration={exploration} />}<div className="measure-grid">{agentEffort}</div></>}>{(report) => (
           <>
             <div className="measure-grid">
               <ModelAdoption report={report} openers={openers} controls={<MeasureControl exploration={exploration} />} />

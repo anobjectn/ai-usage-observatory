@@ -118,7 +118,7 @@ export function CostRate({ report, openers }: PanelProps) {
     ? new Date(`${from}T12:00:00`).toLocaleDateString(undefined, { month: "short" }) : readableDate(from);
   return (
     <Panel name="rate" icon={<Coins aria-hidden="true" />} overline="COST PER 1M TOKENS" title={`What a million tokens cost, by ${bucket}`}>
-      {priced.length === 0 ? <p>None of this usage has a price.</p> : (
+      {priced.length === 0 ? <p>{unmeasured("cost")}</p> : (
         <>
           <div className="exploration-chart" role="img" aria-label={`Cost per million tokens by ${bucket}, from ${perMillion(Math.min(...priced.map((point) => point.perMillion!)))} to ${perMillion(Math.max(...priced.map((point) => point.perMillion!)))}. The table below has every value.`}>
             <ResponsiveContainer width="100%" height="100%">
@@ -240,7 +240,7 @@ function Rhythm({ rhythm, detail, dates, timeZone, wholeDays }: Omit<RhythmProps
       <footer>
         A session counts as active in each ten minutes it recorded something.
         {wholeDays && " Records do not name a model, so a session counts for the whole of each day it used a selected one."}
-        {detail === "off" && " With effort indexing off, only Warp and Antigravity count."}
+        {detail === "off" && ` With effort indexing off, only Warp ${wholeDays ? "counts" : "and Antigravity count"}.`}
         {late.length > 0 && ` Records begin ${late.map((entry) =>
           `${readableDate(entry.date, true)} for ${entry.provider === "warp" ? "Warp" : providerLabel(entry.provider)}`).join(", ")}.`}
       </footer>

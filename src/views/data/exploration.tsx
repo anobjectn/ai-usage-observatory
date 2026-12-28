@@ -204,6 +204,11 @@ export function MeasureControl({ exploration: { report, updating, view, change }
   );
 }
 
+const unfinished: Partial<Record<ExplorationReport["detail"], string>> = {
+  indexing: " Indexing is still running, so some may be missing.",
+  failed: " The last indexing run failed, so some may be missing.",
+};
+
 /** Loading, failure and emptiness, then the panels once there is something to show. `without` stands
  * in for them until then: what needs no report. Links keep the page's filters, so while a report
  * answers other ones they would open something else, and nothing here can be used. */
@@ -219,7 +224,7 @@ export function ExplorationPanels({ exploration, without, children }: { explorat
         </p>
       )}
       {!report && !error && <div className="exploration-loading"><Activity className="spin" aria-hidden="true" /> Reading your usage history…</div>}
-      {report && !shown && <p className="data-empty">{report.detail === "off" && pathTag !== "all" ? "The Path filter needs effort indexing here." : "No usage matches these filters."}</p>}
+      {report && !shown && <p className="data-empty">{report.detail === "off" && pathTag !== "all" ? "The Path filter needs effort indexing here." : <>No usage matches these filters.{unfinished[report.detail]}</>}</p>}
       {shown ? children(shown) : without}
     </div>
   );
@@ -240,6 +245,7 @@ function IndexNotice({ report, onOpenTopic }: { report: ExplorationReport; onOpe
       )}
       {report.detail === "failed" && <p className="exploration-notice">The last indexing run failed, so projects, sessions and active hours may be out of date.</p>}
       {report.detail === "indexing" && <p className="exploration-notice">Indexing is still running. Projects, sessions and active hours fill in as it finishes.</p>}
+      {report.metric === "cost" && report.detail !== "off" && <p className="exploration-note">Where a model’s rates do not explain its cost, the split between projects and sessions is an estimate.</p>}
       {partial.length > 0 && (
         <p className={partial.some(({ placed }) => placed < 0.97) ? "exploration-notice" : "exploration-note"}>
           A project is known for {partial.map(({ of, placed }) => `${share(placed, 1)} of ${of}`).join(" and ")}. The rest matches no recorded session, or one without a folder{report.metric === "cost" && ", or is more than ccusage charged the sessions it matches"}.

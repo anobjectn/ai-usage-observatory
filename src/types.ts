@@ -782,8 +782,6 @@ export type ExplorationReport = {
   detail: "ready" | "indexing" | "failed" | "off";
   /** Whether the effort index took part. Warp is `ready` without it. */
   indexed: boolean;
-  /** Whether all of this usage is Warp's, which has no index and no effort. */
-  warpOnly: boolean;
   /** Null when the selected dates hold no collected day. */
   dates: ExplorationCoverage | null;
   /** Null before any usage. */
