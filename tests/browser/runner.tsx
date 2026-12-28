@@ -2927,12 +2927,12 @@ await test("efficiency signal opens a focused comparison and preserves filters",
     failStatus = false;
     const indexToggle = ".effort-index-actions button:first-child";
     // The index controls stand with the other sources; the filter they affect is on the review.
-    const setIndexing = async (next: "Enable" | "Disable") => {
+    const setIndexing = async (next: "Enable" | "Disable", then: "review" | "time" = "review") => {
       click(topicLink("sources"));
       await waitFor(() => Boolean(document.querySelector(indexToggle)?.textContent?.includes(`${next} indexing`)), `Index cannot be set to ${next}`);
       click(indexToggle);
       await waitFor(() => Boolean(document.querySelector(indexToggle)?.textContent?.includes(`${next === "Enable" ? "Disable" : "Enable"} indexing`)), "Index toggle did not settle");
-      click(topicLink("review"));
+      click(topicLink(then));
     };
     await setIndexing("Disable");
     await waitFor(() => Boolean(document.querySelector("#patterns button")) && selector().disabled, "Disabled index left an active effort filter");
@@ -2945,7 +2945,17 @@ await test("efficiency signal opens a focused comparison and preserves filters",
     await waitFor(() => Boolean(document.querySelector("#patterns button")) && selector().disabled, "Could not disable indexing again");
     click("#patterns button");
     await waitFor(() => selector().value === "all" && Boolean(document.querySelector(".pattern")), "Clearing effort did not restore comparisons");
-    await setIndexing("Enable");
+    // Time does not read insights: the last answer, from before indexing came back, must not hold its panels.
+    holdFilter = new Promise(resolve => { releaseFilter = resolve; });
+    try {
+      await setIndexing("Enable", "time");
+      await waitFor(() => Boolean(document.querySelector('[data-topic="time"] .exploration')) &&
+        !document.querySelector('[data-topic="time"]')?.textContent?.includes("Reading your usage history"), "Old insights kept Time from loading");
+    } finally {
+      releaseFilter();
+      holdFilter = undefined;
+    }
+    click(topicLink("review"));
     await waitFor(() => Boolean(document.querySelector(".pattern")?.textContent?.includes("Try a checkpoint")), "Activity did not return");
     // Even with a stale status poll and delayed insights, delete must remove activity immediately.
     failStatus = true;

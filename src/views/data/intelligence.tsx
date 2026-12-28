@@ -47,8 +47,9 @@ export function useAnalysis({ data, days, dateRange, providers, modelFamilies, p
   const agentEffort = useEffortAggregate("agentModel", { providers, modelFamilies, pathTag }, uses.models);
   useEffortRefreshOnIndexChange(effort.status?.indexVersion, [agentEffort.load]);
   // A second tab can disable indexing before this tab's status poll succeeds.
-  // Never expose retained analysis while either response reports a disabled index.
-  const withheld = insights?.facets.effortAvailable === false;
+  // Never expose retained analysis while either response reports a disabled index. Only a status that
+  // is newer than the insights can say that indexing is back: not every topic reads them again.
+  const withheld = insights?.facets.effortAvailable === false && parseInt(insights.facets.indexKey) >= (effort.status?.indexVersion ?? 0);
   const disabled = withheld || effort.status?.enabled === false;
   const { drop } = agentEffort;
   useEffect(() => { if (disabled) drop(); }, [disabled, drop]);
