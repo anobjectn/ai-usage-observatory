@@ -1,5 +1,6 @@
 import { createRoot } from "react-dom/client";
 import { useCallback } from "react";
+import { useExploration } from "../../src/views/data/exploration";
 import { useInsights } from "../../src/views/data/insights";
 import { App } from "../../src/App";
 import { withoutCacheMetricRow } from "../../src/app/analytics";
@@ -188,10 +189,10 @@ await test("starting points open a narrower view, survive Back, and fail apart f
   let hold: Promise<void> | null = null;
   window.fetch = (async (input, init) => {
     if (String(input).startsWith("/api/dashboard")) {
-      // A second project whose name contains the linked one's.
+      // Other projects whose name contains the linked one's.
       const body = await (await originalFetch(input, { ...init, headers: {} })).json() as DashboardData;
       const trend = body.daily.map((row) => ({ ...row, date: row.period }));
-      const projects = ["/fixture/project", "/fixture/project-two"].map((name) => ({ name, tokens: 1, cost: 1, sessions: 1, models: ["gpt-fixture"], trend }));
+      const projects = ["/fixture/project", "/fixture/project-two", "/fixture/project "].map((name) => ({ name, tokens: 1, cost: 1, sessions: 1, models: ["gpt-fixture"], trend }));
       return Response.json({ ...body, projects } satisfies DashboardData);
     }
     if (!String(input).startsWith("/api/exploration")) return originalFetch(input, init);
@@ -220,6 +221,9 @@ await test("starting points open a narrower view, survive Back, and fail apart f
     const search = document.querySelector<HTMLInputElement>(".project-controls .search input")!;
     const listed = () => [...document.querySelectorAll(".project-card h3")].map((name) => name.textContent).join();
     assert(search.value === "project" && listed() === "project", `The link opened other projects: ${listed()}`);
+    history.replaceState(history.state, "", location.href.replace("project=project", "project=project+"));
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    await waitFor(() => listed() === "project ", `A name that ends in a space opened ${listed()}`);
     enter(".project-controls .search input", "projec");
     await waitFor(() => listed().includes("project-two"), "Typing did not search project names");
     enter(".project-controls .search input", "other");
@@ -246,6 +250,19 @@ await test("starting points open a narrower view, survive Back, and fail apart f
     failing = true;
     click(".exploration-controls .segmented button:first-child");
     await waitFor(() => Boolean(document.querySelector(".exploration [role=alert]")), "The failure is not shown");
+    failing = false;
+    hold = new Promise((resolve) => { release = resolve; });
+    const days = (range: number) => {
+      history.replaceState(history.state, "", location.href.replace(/range=\d+/, `range=${range}`));
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    };
+    days(14);
+    await waitFor(() => !document.querySelector(".exploration [role=alert]") && document.querySelector(".exploration")?.getAttribute("aria-busy") === "true", "An earlier failure hides that the next choice loads");
+    release();
+    await waitFor(() => document.querySelector(".exploration")?.getAttribute("aria-busy") === "false", "The next choice did not load");
+    failing = true;
+    days(7);
+    await waitFor(() => Boolean(document.querySelector(".exploration [role=alert]")), "The second failure is not shown");
     click(topicLink("models"));
     await waitFor(() => Boolean(document.querySelector("#model-breakdown") && document.querySelector(".exploration [role=alert]")), "A failure took the session figures with it");
     history.back();
@@ -2568,6 +2585,41 @@ await test("insights retry a failed read when the index advances again", async (
   }
 });
 
+await test("starting points follow new rates, and describe their own filters while others load", async () => {
+  const originalFetch = window.fetch;
+  const probe = createRoot(rootElement);
+  const data = dashboardFixture() as DashboardData;
+  let requests = 0;
+  let release!: () => void;
+  window.fetch = (async (_input: RequestInfo | URL) => {
+    requests++;
+    if (requests === 3) await new Promise<void>((resolve) => { release = resolve; });
+    return Response.json({ indexed: true });
+  }) as typeof window.fetch;
+  function Probe({ rateCard = data.rateCard, agent }: { rateCard?: DashboardData["rateCard"]; agent?: string }) {
+    const filters = { dateRange: null, providers: agent ? [agent] : [], modelFamilies: [], pathTag: agent ? "work" : "all", showCache: true };
+    const { report, updating, agents, pathTag } = useExploration(filters, { ...data, rateCard }, { disabled: false }, true);
+    return <span>{report ? [updating ? "loading" : "loaded", agents, pathTag].join(" ") : ""}</span>;
+  }
+  try {
+    probe.render(<Probe />);
+    await waitFor(() => rootElement.textContent === "loaded false all", "Missing the first report");
+    probe.render(<Probe rateCard={{ ...data.rateCard }} />);
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    assert(requests === 1, "The same rates were read again");
+    const rateCard = { ...data.rateCard, models: { ...data.rateCard.models, "late-model": null } };
+    probe.render(<Probe rateCard={rateCard} />);
+    await waitFor(() => requests === 2, "New rates for the same snapshot were ignored");
+    probe.render(<Probe rateCard={rateCard} agent="codex" />);
+    await waitFor(() => requests === 3 && rootElement.textContent === "loading false all", "The kept report took the next filters' notes");
+    release();
+    await waitFor(() => rootElement.textContent === "loaded true work", "The next report did not load");
+  } finally {
+    probe.unmount();
+    window.fetch = originalFetch;
+  }
+});
+
 await test("Antigravity cache guides stay tied to contributors when Show cache changes", async () => {
   const previousUrl = location.href;
   const appRoot = createRoot(rootElement);
@@ -2689,6 +2741,7 @@ await test("efficiency signal opens a focused comparison and preserves filters",
   let releaseFilter!: () => void;
   let overviewRequests = 0;
   let failStatus = false;
+  let failEvidence = false;
   let quotaRequests = 0;
   let failQuota = false;
   let inspectionOnly = false;
@@ -2697,6 +2750,7 @@ await test("efficiency signal opens a focused comparison and preserves filters",
   history.replaceState({}, "", "?range=7&cache=0");
   window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     if (failStatus && input === "/api/effort/status") return new Response(null, { status: 503 });
+    if (failEvidence && /^\/api\/effort(\?|\/combos|\/sessions)/.test(String(input))) return new Response(null, { status: 503 });
     if (input === "/api/session-quota-contexts") {
       quotaRequests++;
       if (failQuota) return new Response(null, { status: 503 });
@@ -2927,7 +2981,7 @@ await test("efficiency signal opens a focused comparison and preserves filters",
     failStatus = false;
     const indexToggle = ".effort-index-actions button:first-child";
     // The index controls stand with the other sources; the filter they affect is on the review.
-    const setIndexing = async (next: "Enable" | "Disable", then: "review" | "time" = "review") => {
+    const setIndexing = async (next: "Enable" | "Disable", then: "review" | "time" | "models" = "review") => {
       click(topicLink("sources"));
       await waitFor(() => Boolean(document.querySelector(indexToggle)?.textContent?.includes(`${next} indexing`)), `Index cannot be set to ${next}`);
       click(indexToggle);
@@ -2957,6 +3011,9 @@ await test("efficiency signal opens a focused comparison and preserves filters",
     }
     click(topicLink("review"));
     await waitFor(() => Boolean(document.querySelector(".pattern")?.textContent?.includes("Try a checkpoint")), "Activity did not return");
+    const evidence = () => document.querySelectorAll(".effort-board tbody tr, .agent-effort").length;
+    click(topicLink("models"));
+    await waitFor(() => evidence() > 1, "Missing effort evidence before deleting");
     // Even with a stale status poll and delayed insights, delete must remove activity immediately.
     failStatus = true;
     holdFilter = new Promise(resolve => { releaseFilter = resolve; });
@@ -2978,6 +3035,13 @@ await test("efficiency signal opens a focused comparison and preserves filters",
     await waitFor(() => selector().disabled && Boolean(document.querySelector(".pattern")), "Delete lost neutral comparison");
     assert(!document.querySelector(".pattern")?.textContent?.includes("Try a checkpoint"), "Deleted events survived");
     failStatus = false;
+    // The first read after indexing comes back can fail. What was deleted must not stand in for it.
+    failEvidence = true;
+    await setIndexing("Enable", "models");
+    await waitFor(() => Boolean(document.querySelector("#effort-analysis.measure-panel")), "Models & cost did not open");
+    assert(evidence() === 0, "Deleted evidence came back");
+    failEvidence = false;
+    await setIndexing("Disable");
     history.replaceState({}, "", "?view=sources&range=3" + target);
     window.dispatchEvent(new PopStateEvent("popstate"));
     await waitFor(() => Boolean(document.querySelector(".patterns [role=status]")), "Stale pattern did not fall back");

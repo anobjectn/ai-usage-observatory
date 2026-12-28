@@ -367,7 +367,7 @@ export function sessionDate(session: Session, timeZone = systemTimeZone()) {
 }
 
 function withoutCacheBreakdown(model: ModelBreakdown): ModelBreakdown {
-  return { ...model, cacheReadTokens: 0, cacheCreationTokens: 0 };
+  return { ...model, cacheReadTokens: 0, cacheCreationTokens: 0, ...(model.cacheReadTokens + model.cacheCreationTokens > 0 && { cacheHidden: true as const }) };
 }
 
 export function withoutCacheMetricRow<T extends MetricRow>(row: T): T {
@@ -647,6 +647,7 @@ function combineMetricRows(
         current.cacheReadTokens += model.cacheReadTokens;
         current.cacheCreationTokens += model.cacheCreationTokens;
         addOneHourWrites(current, model);
+        if (model.cacheHidden) current.cacheHidden = true;
         current.cost += model.cost;
         models.set(model.modelName, current);
       });

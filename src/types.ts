@@ -14,7 +14,9 @@ export type MetricRow = {
 };
 /** `cacheCreation1hTokens` is the 1-hour-TTL part of `cacheCreationTokens`, reported by ccusage
  * 20.0.49 and later. Absent when any contributor to the row did not report it. */
-export type ModelBreakdown = { modelName: string; inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheCreationTokens: number; cacheCreation1hTokens?: number; cost: number };
+export type ModelBreakdown = { modelName: string; inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheCreationTokens: number; cacheCreation1hTokens?: number; cost: number;
+  /** Set where the row had cache tokens that the Show cache control left out. */
+  cacheHidden?: true };
 
 /** Adds `entry`'s 1-hour cache writes into `current`. A row whose contributors did not all
  * report the split loses it, so a partial sum is never read as the whole. Start `current` at 0. */
@@ -776,7 +778,7 @@ export type ExplorationCoverage = ExplorationDates & {
  * collected day, and `dates` is the part of it the date filter selects. */
 export type ExplorationReport = {
   metric: ExplorationMetric;
-  /** Whether sessions, projects and effort can be told apart. */
+  /** Whether sessions, projects, effort and hours can be told apart. */
   detail: "ready" | "indexing" | "failed" | "off";
   /** Whether the effort index took part. Warp is `ready` without it. */
   indexed: boolean;
@@ -798,7 +800,10 @@ export type ExplorationReport = {
   concentration: ExplorationConcentration[];
   largestSessions: ExplorationSession[] | null;
   multiDay: { count: number; of: number; share: number | null; longest: number; sessions: ExplorationSession[] } | null;
+  /** Of the selected dates, or of every record: activity can begin before the first day with usage. */
   rhythm: {
+    /** The first active day counted. */
+    from: string;
     /** Minutes with at least one active session, by weekday from Monday, then hour. */
     grid: number[][];
     activeMinutes: number;

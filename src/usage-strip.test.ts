@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { withoutCacheMetricRow } from "./app/analytics";
+import { selectedDailyRows, withoutCacheMetricRow } from "./app/analytics";
 import { UsageStrip } from "./components/usage-strip";
 import type { MetricRow } from "./types";
 import {
@@ -108,5 +108,8 @@ describe("the strip on a history of one day", () => {
     expect(hidden).toContain("only cache use · $2.00");
     expect(hidden).toContain("Only cache use in the latest days");
     expect(strip([], null)).toContain("No usage in the latest days");
+    const model = { modelName: "claude-a", inputTokens: 0, outputTokens: 0, cacheReadTokens: 1_000, cacheCreationTokens: 0, cost: 2 };
+    const byModel = selectedDailyRows([withoutCacheMetricRow({ ...row, modelBreakdowns: [model] })], [], "all", ["model:claude-a"], "UTC");
+    expect(strip(byModel, null)).toContain("only cache use · $2.00");
   });
 });

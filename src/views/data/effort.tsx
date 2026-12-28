@@ -144,7 +144,15 @@ export function useReasoningEffort({
     }
   };
 
-  return { status, board, filters, projectRows: status?.enabled === false ? null : projectEvidence.data?.rows ?? null, decoded, busy, actionError, toggle, remove, project, setProject };
+  /** For an index that is off: what it supplied must not come back, even if the next reads fail. */
+  const drop = () => {
+    digest.drop();
+    projectEvidence.drop();
+    // The board's own answer can be what says that the index is off.
+    if (board.data?.status.enabled !== false) board.drop();
+  };
+
+  return { drop, status, board, filters, projectRows: status?.enabled === false ? null : projectEvidence.data?.rows ?? null, decoded, busy, actionError, toggle, remove, project, setProject };
 }
 
 const compactNumber = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });

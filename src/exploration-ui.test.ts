@@ -5,6 +5,7 @@ import type { DashboardData, ExplorationReport, ExplorationSession, QuotaHistory
 import { AllowanceTopic } from "./views/data/allowance";
 import { TimeTopic, WorkTopic } from "./views/data/exploration";
 import { LongSessions, ModelAdoption } from "./views/data/exploration-history";
+import { ModelsTopic } from "./views/data/intelligence";
 import { SelectedDates } from "./views/data/layout";
 
 const openers = { onOpen: () => {}, onOpenSession: () => {} };
@@ -27,6 +28,15 @@ const topic = (Topic: typeof WorkTopic, changed: Partial<ExplorationReport> = {}
     view: { metric: "tokens", by: "project" }, change: () => {}, pathTag: "all", agents: false, models: false, ...state,
   },
 })).replaceAll("&gt;", ">");
+
+const models = (state: Partial<State>) => {
+  const analysis = {
+    selection: "All time", insights: null, error: null, facets: {}, onFacets: () => {}, scope: "", disabled: false, withheld: false,
+    agentEffort: { data: null, error: null }, effort: { status: null, projectRows: null, project: null },
+  } as unknown as ComponentProps<typeof ModelsTopic>["analysis"];
+  const Models = (props: ComponentProps<typeof WorkTopic>) => ModelsTopic({ ...props, data: { ...props.data, projects: [] }, history: null, analysis });
+  return topic(Models, {}, state);
+};
 
 test("headings and notes keep the dates of the figures below them while other dates load", () => {
   const selected = { from: "2026-01-01", to: "2026-01-31" };
@@ -70,6 +80,20 @@ test("usage without a model name still opens every topic", () => {
   expect(topic(WorkTopic, { history: { ...dates, activeDays: 0 } })).toContain("No usage matches these filters.");
 });
 
+test("active hours are shown without usage, and say why they are missing", () => {
+  const rhythm: ExplorationReport["rhythm"] = {
+    from: "2025-12-30", grid: Array.from({ length: 7 }, () => Array<number>(24).fill(10)), activeMinutes: 1_680, parallelShare: 0, peak: { sessions: 1, at: 0 }, since: [],
+  };
+  const unmatched = topic(TimeTopic, { rhythm, history: { ...dates, activeDays: 0 } });
+  expect(unmatched).toContain("No usage matches these filters.");
+  expect(unmatched).toContain("28 h");
+  expect(unmatched).not.toContain("BIGGEST PERIODS");
+  expect(topic(TimeTopic, { rhythm })).toContain("activity from Dec 30, 2025, before the first day with usage");
+  expect(topic(TimeTopic, { rhythm, dates: null }, { range: { from: "2025-12-30", to: "2025-12-30" } })).toContain("28 h");
+  expect(topic(TimeTopic)).toContain("No activity was recorded in these dates.");
+  expect(topic(TimeTopic, { detail: "off" })).toContain("Active hours need effort indexing.");
+});
+
 test("missing projects are stated, never read as all active", () => {
   const none = { total: 0, oneDay: 0, quiet: 0, fresh: 0, quietest: [], freshest: [] };
   const markup = topic(WorkTopic, { lifecycle: none, history: { ...dates, placed: 0 } });
@@ -96,6 +120,13 @@ test("the note about linked views follows each part of the Agent filter", () => 
   expect(topic(WorkTopic, {}, { models: true })).toContain(projects);
   expect(topic(WorkTopic, {}, { models: true })).not.toContain(everyAgent);
   expect(topic(WorkTopic, {}, { agents: true })).toContain(everyAgent);
+  expect(models({ agents: true })).toContain(everyAgent);
+  expect(models({})).not.toContain(everyAgent);
+});
+
+test("all history without collected days is not called unused", () => {
+  // Effort by agent comes from the index, so it can have figures when the days do not.
+  expect(models({})).toContain("<h2>All history</h2><b>All time</b>");
 });
 
 test("a date filter without collected days is named, not called empty", () => {

@@ -64,7 +64,7 @@ export function SelectedDates({ range, selection, counts, children }: { range: D
 }
 
 export function AllHistory({ range, note = "The date filter does not change this.", children }: { range: DateRange | null; note?: string; children: ReactNode }) {
-  return <DateBand title="All history" dates={rangeText(range)} note={note}>{children}</DateBand>;
+  return <DateBand title="All history" dates={range ? rangeText(range) : "All time"} note={note}>{children}</DateBand>;
 }
 
 /** A flat measurement panel. Graded cards look different, so a grade is never mistaken for a reading. */

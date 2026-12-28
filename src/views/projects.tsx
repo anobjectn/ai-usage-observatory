@@ -908,7 +908,7 @@ export function Projects({
       "asc" | "desc",
     ];
     const wanted = query.trim().toLowerCase();
-    const matches = scopedProjects.filter((project) => linked && wanted ? project.key === wanted
+    const matches = scopedProjects.filter((project) => linked && query ? project.key === query.toLowerCase()
       : `${project.label} ${project.models.join(" ")}`.toLowerCase().includes(wanted));
     return [...matches].sort((left, right) => {
       const value = (project: GroupedProjectSummary): string | number =>

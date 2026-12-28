@@ -130,7 +130,7 @@ export function UsageStrip({ rows, collected, range, selectedDay, previousRange,
       collected: contains(collected, date),
       tokens: row?.totalTokens ?? 0,
       cost: row?.totalCost ?? 0,
-      cached: Boolean(row && row.cacheReadTokens + row.cacheCreationTokens > 0),
+      cached: Boolean(row && (row.cacheReadTokens + row.cacheCreationTokens > 0 || row.modelBreakdowns.some((model) => model.cacheHidden))),
     };
   }, [byDate, collected.from, collected.to]);
   const stripDays = useMemo(() => datesIn(fitted).map(describe), [describe, fitted.from, fitted.to]);

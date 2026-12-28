@@ -6,7 +6,7 @@ import { chartAxisProps, chartBarCursor, chartSolidGridProps, chartTickCompact, 
 import { dateRangeLabel, readableDate, shiftDateKey } from "../../time-range";
 import type { ExplorationProject, ExplorationRatePoint, ExplorationReport, ExplorationSession } from "../../types";
 import { datesIn, usageCeiling, usageLevel } from "../../usage-strip";
-import { activeAmount, entryOf, RankedParts, SelectionLink, SessionLink, share, unmeasured, type Openers } from "./exploration";
+import { activeAmount, entryOf, RankedParts, SelectionLink, SessionLink, share, unmeasured, type Openers } from "./exploration-parts";
 import { providerLabel } from "./insights";
 import { count, Panel } from "./layout";
 
@@ -161,20 +161,31 @@ const hourName = (hour: number) => new Date(2024, 0, 1, hour).toLocaleTimeString
 const dayName = (row: number, weekday: "short" | "long") => new Date(`${shiftDateKey("2024-01-01", row)}T12:00:00`).toLocaleDateString(undefined, { weekday });
 const hours = (minutes: number) => `${(minutes / 60).toLocaleString(undefined, { maximumFractionDigits: minutes < 600 ? 1 : 0 })} h`;
 
-export function WorkingRhythm({ rhythm, from, timeZone, wholeDays }: {
-  rhythm: NonNullable<ExplorationReport["rhythm"]>; from: string; timeZone: string;
+type RhythmProps = {
+  report: ExplorationReport; timeZone: string;
   /** With a model selected: records do not say which model was at work. */
   wholeDays: boolean;
-}) {
+};
+
+export function WorkingRhythm({ report, ...props }: RhythmProps) {
+  return (
+    <Panel name="rhythm" wide icon={<Clock3 aria-hidden="true" />} overline="WORKING RHYTHM" title="When sessions were active">
+      {report.rhythm ? <Rhythm {...props} rhythm={report.rhythm} dates={report.dates} />
+        : <p>{report.detail === "off" ? "Active hours need effort indexing." : "No activity was recorded in these dates."}</p>}
+    </Panel>
+  );
+}
+
+function Rhythm({ rhythm, dates, timeZone, wholeDays }: Omit<RhythmProps, "report"> & { rhythm: NonNullable<ExplorationReport["rhythm"]>; dates: ExplorationReport["dates"] }) {
   const [inspected, setInspected] = useState<[number, number] | null>(null);
   const cells = rhythm.grid.flatMap((row, day) => row.map((minutes, hour) => ({ day, hour, minutes })));
   const busiest = cells.reduce((best, cell) => cell.minutes > best.minutes ? cell : best);
   // Hours differ far less than daily tokens do, so even steps separate them better than usageLevel's square root.
   const level = (minutes: number) => Math.ceil(5 * minutes / busiest.minutes);
-  const late = rhythm.since.filter((entry) => entry.date > from);
+  const late = dates ? rhythm.since.filter((entry) => entry.date > dates.from) : [];
   const shown = inspected ? cells.find((cell) => cell.day === inspected[0] && cell.hour === inspected[1])! : busiest;
   return (
-    <Panel name="rhythm" wide icon={<Clock3 aria-hidden="true" />} overline="WORKING RHYTHM" title="When sessions were active">
+    <>
       <div className="rhythm-columns">
         <div className="measure-headline">
           <Figure label="Active time" value={hours(rhythm.activeMinutes)}>with at least one session</Figure>
@@ -219,10 +230,11 @@ export function WorkingRhythm({ rhythm, from, timeZone, wholeDays }: {
       <footer>
         A session counts as active in each ten minutes it recorded something.
         {wholeDays && " Records do not name a model, so a session counts for the whole of each day it used a selected one."}
+        {dates && rhythm.from < dates.from && ` This includes activity from ${readableDate(rhythm.from, true)}, before the first day with usage.`}
         {late.length > 0 && ` Records begin ${late.map((entry) =>
           `${readableDate(entry.date, true)} for ${entry.provider === "warp" ? "Warp" : providerLabel(entry.provider)}`).join(", ")}.`}
       </footer>
-    </Panel>
+    </>
   );
 }
 

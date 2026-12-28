@@ -1,5 +1,5 @@
 import { Activity, AlertTriangle } from "lucide-react";
-import { useEffect, useMemo, useRef, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, type ReactNode } from "react";
 import type { DashboardData } from "../../types";
 import { familyTokenLabel } from "../../agent-filter";
 import type { OpenTopic } from "../../app/preferences";
@@ -9,8 +9,9 @@ import { metricRangeLabel, type DateRange, type MetricRange } from "../../time-r
 import { AgentEffort } from "./agent-effort";
 import { EfficiencyFindings } from "./efficiency";
 import { ReasoningEffortAnalysis, useReasoningEffort } from "./effort";
-import { ExplorationPanels, MeasureControl, type ExplorationFilters, type ExplorationState, type Openers } from "./exploration";
+import { ExplorationPanels, MeasureControl, type ExplorationFilters, type ExplorationState } from "./exploration";
 import { CostRate, ModelAdoption } from "./exploration-history";
+import { everyAgent, type Openers } from "./exploration-parts";
 import { FacetBar } from "./facets";
 import { anchorTarget, type DataFacets, type Insights, useInsights } from "./insights";
 import { AllHistory, SelectedDates, TopicHead } from "./layout";
@@ -51,8 +52,8 @@ export function useAnalysis({ data, days, dateRange, providers, modelFamilies, p
   // is newer than the insights can say that indexing is back: not every topic reads them again.
   const withheld = insights?.facets.effortAvailable === false && parseInt(insights.facets.indexKey) >= (effort.status?.indexVersion ?? 0);
   const disabled = withheld || effort.status?.enabled === false;
-  const { drop } = agentEffort;
-  useEffect(() => { if (disabled) drop(); }, [disabled, drop]);
+  const drop = useEffectEvent(() => { agentEffort.drop(); effort.drop(); });
+  useEffect(() => { if (disabled) drop(); }, [disabled]);
   return {
     ...state, insights, effort, facets, onFacets, withheld,
     disabled, agentEffort,
@@ -137,11 +138,14 @@ export function ModelsTopic({ data, dateRange, history, analysis, exploration, o
       </SelectedDates>
       <AllHistory range={history} note="The date, session type and model × effort filters do not change this.">
         <ExplorationPanels exploration={exploration} without={<div className="measure-grid">{agentEffort}</div>}>{(report) => (
-          <div className="measure-grid">
-            <ModelAdoption report={report} openers={openers} controls={<MeasureControl exploration={exploration} />} />
-            <CostRate report={report} openers={openers} />
-            {agentEffort}
-          </div>
+          <>
+            <div className="measure-grid">
+              <ModelAdoption report={report} openers={openers} controls={<MeasureControl exploration={exploration} />} />
+              <CostRate report={report} openers={openers} />
+              {agentEffort}
+            </div>
+            {exploration.agents && <p className="exploration-note">{everyAgent}</p>}
+          </>
         )}</ExplorationPanels>
       </AllHistory>
     </>

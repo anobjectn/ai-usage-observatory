@@ -1,73 +1,18 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Activity, ArrowLeftRight, Trophy } from "lucide-react";
-import { modelEntry, type AgentEntry } from "../../agent-filter";
-import { formatCompact, formatMoney } from "../../app/format";
-import {
-  savedExplorationView, saveExplorationView, selectionHref, sessionHref,
-  type ExplorationView, type OpenSelection, type OpenTopic, type Selection,
-} from "../../app/preferences";
+import { savedExplorationView, saveExplorationView, type ExplorationView, type OpenTopic } from "../../app/preferences";
 import { useConditional } from "../../hooks/use-effort";
 import { dateKeyInTimeZone } from "../../reporting-time";
 import { dateRangeLabel, type DateRange } from "../../time-range";
+import { comparisonPricingKey } from "../../token-types";
 import type {
   DashboardData, ExplorationBreakdown, ExplorationChange, ExplorationDimension, ExplorationMetric, ExplorationPart, ExplorationPeriod,
   ExplorationReport,
 } from "../../types";
 import { Segmented } from "../chrome";
 import { ActivityConcentration, LongSessions, ProjectLifecycle, WorkingRhythm } from "./exploration-history";
-import { AllHistory, count, Panel, plainClick, SelectedDates, TopicHead, TopicLink } from "./layout";
-
-export type Openers = { onOpen: OpenSelection; onOpenSession: (sessionId: string) => void };
-
-export const amount = (value: number, metric: ExplorationMetric) =>
-  metric === "tokens" ? formatCompact(value) : value >= 1000 ? `$${formatCompact(value)}` : formatMoney(value);
-/** For what is listed because it was active: without a cost, it has no price rather than a price of zero. */
-export const activeAmount = (value: number, metric: ExplorationMetric) => metric === "cost" && value === 0 ? "no price" : amount(value, metric);
-/** Why a figure is empty although there was activity. */
-export const unmeasured = (metric: ExplorationMetric) =>
-  metric === "cost" ? "None of this usage has a price." : "None of this usage has tokens outside the cache, which is hidden.";
-export const share = (part: number, whole: number) => {
-  const percent = whole > 0 ? part / whole * 100 : 0;
-  return percent > 0 && percent < 1 ? "<1%" : percent > 99 && percent < 100 ? ">99%" : `${Math.round(percent)}%`;
-};
-/** The Agent filter entry behind a model key. Only Antigravity's Gemini has one of its own. */
-export const entryOf = (key: string) => key.startsWith("antigravity:") ? key as AgentEntry : modelEntry(key);
-
-export function SelectionLink({ to, onOpen, children }: { to: Selection; onOpen: OpenSelection; children: ReactNode }) {
-  return (
-    <a href={selectionHref(to)} onClick={(event) => { if (plainClick(event)) { event.preventDefault(); onOpen(to); } }}>{children}</a>
-  );
-}
-
-export function SessionLink({ id, onOpenSession, children }: { id: string; onOpenSession: (id: string) => void; children: ReactNode }) {
-  return (
-    <a href={sessionHref(id)} onClick={(event) => { if (plainClick(event)) { event.preventDefault(); onOpenSession(id); } }}>{children}</a>
-  );
-}
-
-/** Parts of a whole as labelled bars. One hue: the label names the part, the bar only sizes it. */
-export function RankedParts({ parts, whole, metric, nameOf, note }: {
-  parts: ExplorationPart[];
-  whole: number;
-  metric: ExplorationMetric;
-  nameOf: (part: ExplorationPart) => ReactNode;
-  note?: ReactNode;
-}) {
-  return (
-    <>
-      <ol className="ranked-parts">
-        {parts.map((part) => (
-          <li key={part.key}>
-            <span className="ranked-parts__name">{nameOf(part)}{part.detail && <small>{part.detail}</small>}</span>
-            <span className="ranked-parts__value"><b>{share(part.value, whole)}</b> {amount(part.value, metric)}</span>
-            <i style={{ width: `${whole > 0 ? Math.min(100, part.value / whole * 100) : 0}%` }} />
-          </li>
-        ))}
-      </ol>
-      {note && <p className="exploration-note">{note}</p>}
-    </>
-  );
-}
+import { amount, entryOf, everyAgent, RankedParts, SelectionLink, SessionLink, share, unmeasured, type Openers } from "./exploration-parts";
+import { AllHistory, count, Panel, SelectedDates, TopicHead, TopicLink } from "./layout";
 
 const dimensionNames: Record<ExplorationDimension, [one: string, many: string]> = {
   project: ["project", "projects"], model: ["model", "models"], session: ["session", "sessions"], effort: ["effort level", "effort levels"],
@@ -232,13 +177,16 @@ export function useExploration({ dateRange, providers, modelFamilies, pathTag, s
   // read fails or indexing comes back first. This must run before that read.
   const revoked = index.disabled && loaded?.indexed;
   useEffect(() => { if (revoked) drop(); }, [revoked, drop]);
-  useEffect(() => { void load(); }, [load, data.collectedAt, index.version, index.phase, index.disabled]);
+  // Rates can arrive after the snapshot they price, and change how its costs split.
+  const pricing = useMemo(() => comparisonPricingKey(data.rateCard, data.unpricedModels), [data.rateCard, data.unpricedModels]);
+  useEffect(() => { void load(); }, [load, data.collectedAt, pricing, index.version, index.phase, index.disabled]);
   // Another selection's report stays while this one's loads, but not once that has failed.
   const report = revoked || (error && loadedUrl !== url) ? null : loaded;
-  // The dates the report answers.
-  const asked = new URLSearchParams(loadedUrl?.split("?")[1]);
+  // What the report answers, which its headings and notes must describe while other filters load.
+  const asked = loadedUrl ? new URLSearchParams(loadedUrl.split("?")[1]) : params;
   const range = asked.has("from") ? { from: asked.get("from")!, to: asked.get("to")! } : null;
-  return { report, range, error, retry: load, updating: !error && loadedUrl !== url, view, change, pathTag, agents: providers.length > 0, models: modelFamilies.length > 0 };
+  return { report, range, error, retry: load, updating: !error && loadedUrl !== url, view, change,
+    pathTag: asked.get("pathTag")!, agents: asked.has("providers"), models: asked.has("modelFamilies") };
 }
 
 export type ExplorationState = ReturnType<typeof useExploration>;
@@ -282,7 +230,7 @@ function IndexNotice({ report, onOpenTopic }: { report: ExplorationReport; onOpe
     <>
       {report.detail === "off" && (
         <p className="exploration-notice">
-          Effort indexing is off, so projects, sessions and effort cannot be told apart.{" "}
+          Effort indexing is off, so there are no figures by project, session, effort or hour.{" "}
           <TopicLink className="text-link" topic="sources" anchor="effort-index" onOpenTopic={onOpenTopic}>Indexing settings</TopicLink>
         </p>
       )}
@@ -302,23 +250,27 @@ const LinkNote = ({ exploration: { agents, models, pathTag } }: { exploration: E
   <p className="exploration-note">
     Projects, and project lists in Explorer, date a whole session by its last day, so their daily figures can differ.
     {(agents || models || pathTag !== "all") && " Projects ignores the Agent and Path filters."}
-    {agents && " A model opens for every agent that ran it."}
+    {agents && ` ${everyAgent}`}
   </p>
 );
 
 type TopicProps = Openers & { data: DashboardData; dateRange: DateRange | null; exploration: ExplorationState; onOpenTopic: OpenTopic };
 
 export function TimeTopic({ data, exploration, onOpenTopic, ...openers }: TopicProps) {
+  const { report, range, models } = exploration;
+  const rhythm = report && <WorkingRhythm report={report} timeZone={data.timeZone} wholeDays={models} />;
   return (
     <>
       <TopicHead controls={<MeasureControl exploration={exploration} />}>When you used the most, what changed, and which hours you work.</TopicHead>
-      <ExplorationPanels exploration={exploration}>{(report) => (
+      <ExplorationPanels exploration={exploration}
+        // Activity is recorded apart from usage, so it can be there without any.
+        without={report?.rhythm && <SelectedDates range={range ?? report.dates} counts="usage"><div className="measure-grid">{rhythm}</div></SelectedDates>}>{(report) => (
         <>
           <IndexNotice report={report} onOpenTopic={onOpenTopic} />
-          <SelectedDates range={exploration.range ?? report.dates} counts="usage">
+          <SelectedDates range={range ?? report.dates} counts="usage">
             <div className="measure-grid">
-              <WhatChanged report={report} allTime={!exploration.range} today={dateKeyInTimeZone(data.collectedAt, data.timeZone)} openers={openers} />
-              {report.rhythm && <WorkingRhythm rhythm={report.rhythm} from={report.dates!.from} timeZone={data.timeZone} wholeDays={exploration.models} />}
+              <WhatChanged report={report} allTime={!range} today={dateKeyInTimeZone(data.collectedAt, data.timeZone)} openers={openers} />
+              {rhythm}
             </div>
           </SelectedDates>
           <AllHistory range={report.history}>

@@ -39,7 +39,7 @@ export function effortScopeParams(scope: EffortScopeInput) {
  * `loadedUrl` says which request `data` answers, since it stays while the next one loads. */
 export function useConditional<T>(url: string | null) {
   const [{ data, loadedUrl }, setLoaded] = useState<{ data: T | null; loadedUrl: string | null }>({ data: null, loadedUrl: null });
-  const [error, setError] = useState<string | null>(null);
+  const [failed, setFailed] = useState<{ url: string; message: string } | null>(null);
   const etag = useRef<string | null>(null);
   const lastUrl = useRef<string | null>(null);
   const inFlight = useRef<AbortController | null>(null);
@@ -60,16 +60,16 @@ export function useConditional<T>(url: string | null) {
         signal: controller.signal,
       });
       if (obsolete()) return;
-      if (response.status === 304) { setError(null); return; }
+      if (response.status === 304) { setFailed(null); return; }
       if (!response.ok) throw new Error(`Server returned ${response.status}`);
       const body = await response.json() as T;
       if (obsolete()) return;
       etag.current = response.headers.get("ETag");
       setLoaded({ data: body, loadedUrl: url });
-      setError(null);
+      setFailed(null);
     } catch (reason) {
       if (obsolete()) return;
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setFailed({ url, message: reason instanceof Error ? reason.message : String(reason) });
     }
   }, [url]);
 
@@ -82,7 +82,7 @@ export function useConditional<T>(url: string | null) {
     inFlight.current = null;
     etag.current = null;
     setLoaded({ data: body, loadedUrl: url });
-    setError(null);
+    setFailed(null);
   }, [url]);
   /** For data that must not come back, even if the next read fails. */
   const drop = useCallback(() => {
@@ -91,7 +91,8 @@ export function useConditional<T>(url: string | null) {
     etag.current = null;
     setLoaded({ data: null, loadedUrl: null });
   }, []);
-  return { data, error, load, accept, drop, loadedUrl };
+  // An earlier request's failure says nothing about this one, which is still loading.
+  return { data, error: failed?.url === url ? failed.message : null, load, accept, drop, loadedUrl };
 }
 
 const STATUS_POLL_MS = 5_000;

@@ -372,11 +372,13 @@ session, day, model and effort, and only says how to split a total. For each age
 - Rows of a session that ccusage no longer reports are left out, because its totals no longer count
   that session. The index can outlive a transcript, or a folder that is no longer configured.
 - Cost is ccusage's cost. Where the rate card explains it (`decomposeModelRow` in
-  `src/token-types.ts`), each token type carries its own share. Elsewhere a session gets what ccusage
-  charged it for that model, by tokens, and what is left is not matched. No price is invented.
+  `src/token-types.ts`), each token type carries its own share. Elsewhere what ccusage charged a
+  session for that model is spread over the session's days by tokens. A session never gets more than
+  that charge, and what is left is not matched to one. No price is invented.
 - Warp has no index. Its daily rows are its conversations, so those split them.
 
 A daily row's own totals hold in the same way over its model rows. What those leave has no model.
+Amounts are whole billionths of a dollar, so no part is lost to rounding.
 Usage also counts as activity when it has no price, or is only cache while cache is hidden, so panels
 that list activity show it and the others say why they are empty.
 
@@ -390,11 +392,13 @@ sessions and working rhythm. `history` is all collected days, for the biggest pe
 million, project lifecycle and model adoption. When all time is selected, **What changed** compares
 the latest 30 days with the 30 before. With indexing off, only model and agent splits remain, and a
 Path filter returns nothing because path tags belong to sessions. A selection of Warp alone keeps its
-projects and sessions, because those never come from the index.
+projects, sessions and working rhythm whatever the index is doing, because those never come from it.
 
-Working rhythm reads session activity in ten-minute slots. Subagents count as their parent session,
-so they never look like parallel work. A slot does not name a model, so selecting one keeps every slot
-of the days on which a session used it.
+Working rhythm reads session activity in ten-minute slots, and needs no matching usage. It keeps its
+own dates: every slot in the selection, or every slot when all time is selected, even before the
+first day with usage. Subagents count as their parent session, so they never look like parallel
+work. A slot does not name a model, so selecting one keeps every slot of the days on which a session
+used it.
 
 ## Efficiency Signal
 
