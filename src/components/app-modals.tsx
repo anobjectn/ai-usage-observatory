@@ -10,6 +10,7 @@ import {
   Layers,
   Minimize2,
   PencilLine,
+  PanelBottom,
   PictureInPicture2,
   PanelsTopLeft,
   RefreshCw,
@@ -36,7 +37,7 @@ import {
 } from "../app/preferences";
 import { formatCompact, remainingLabel } from "../app/format";
 import { resetCountdownParts, quickOverviewCards, type QuotaBucket } from "../app/analytics";
-import { CLAUDE_USAGE_URL, QuotaNoticeCallout, SplitArc, glanceLeft, shortWindowLabel } from "./quota-cards";
+import { CLAUDE_USAGE_URL, QuotaNoticeCallout, SplitArc, glanceLeft, quickHeadroomState, quickWindowReading, shortWindowLabel } from "./quota-cards";
 import { fitQuotaPopout, useQuotaPopout } from "../hooks/use-quota-popout";
 import { PieGlyph } from "./pie-glyph";
 import { type BenchmarkSiteId, BENCHMARK_LINKS, BENCHMARK_SITES, benchmarkFaviconClass } from "./benchmark-launcher";
@@ -1234,31 +1235,14 @@ function DenseWindow({ bucket, now, gauge }: {
   now: number;
   gauge: boolean;
 }) {
-  const left = glanceLeft(bucket);
-  const reset = left !== null && bucket.resetAt !== null
-    ? resetCountdownParts(bucket.resetAt, now, false) : null;
-  const status = bucket.state === "unavailable" ? "n/a" : bucket.state;
-  const value = left === null ? "—" : remainingLabel(left);
-  const label = [
-    bucket.windowLabel,
-    left === null ? bucket.state : value + " left",
-    reset && `${bucket.resetVerb} in ${reset.countdown} · ${reset.stamp}`,
-    !bucket.historyWindow && bucket.detail,
-  ].filter(Boolean).join(" · ");
+  const { left, value, status, countdown, label } = quickWindowReading(bucket, now);
   return (
     <div className="quick-balance" title={label} data-tone={quickHeadroomState(left)?.tone}>
       <span className="sr-only">{label}</span>
       {!gauge && <><span aria-hidden>{shortWindowLabel(bucket)}</span><strong aria-hidden>{value}</strong></>}
-      <span aria-hidden>{left === null ? status : reset?.countdown.split(" ").slice(0, 2).join("")}</span>
+      <span aria-hidden>{left === null ? status : countdown}</span>
     </div>
   );
-}
-
-function quickHeadroomState(left: number | null) {
-  if (left === null) return null;
-  if (left > 50) return { tone: "go", label: "Plenty remaining" } as const;
-  if (left > 20) return { tone: "coast", label: "Use with care" } as const;
-  return { tone: "low", label: "Very low remaining" } as const;
 }
 
 /** The backdrop's top and bottom padding (.quick-overview-backdrop). */
@@ -1281,6 +1265,7 @@ export function QuickOverviewModal({
   onRefresh,
   size = null,
   onSizeChange,
+  onStrip,
   onClose,
 }: {
   quotas: DashboardData["quotas"];
@@ -1297,6 +1282,8 @@ export function QuickOverviewModal({
   /** Saved window size, or null for the automatic default. */
   size?: ModalSize | null;
   onSizeChange?: (size: ModalSize | null) => void;
+  /** Swaps the dialog for the strip on the edge of the page. */
+  onStrip?: () => void;
   onClose: () => void;
 }) {
   const [modelsOpen, setModelsOpen] = useState(false);
@@ -1437,6 +1424,12 @@ export function QuickOverviewModal({
           {child ? <PanelsTopLeft /> : canPin ? <PictureInPicture2 /> : <ExternalLink />}
           {!dense && <span>{detachLabel}</span>}
         </button>
+        {onStrip && !child && (
+          <button type="button" className="accent-icon-button quick-overview__strip"
+            aria-label="Edge strip" title="Shrink to a strip on the edge of the page" onClick={onStrip}>
+            <PanelBottom />{!dense && <span>Edge strip</span>}
+          </button>
+        )}
         <button type="button" className="modal-close" onClick={onClose} aria-label="Close quick overview">
           <X />
         </button>

@@ -8,8 +8,9 @@ import { quotaRetryDelaysMs, useSessionQuotaContexts } from "../../src/hooks/use
 import { useUpdate } from "../../src/hooks/use-update";
 import { UpdateControl } from "../../src/components/update-control";
 import { Sessions } from "../../src/views/sessions";
-import { TimeRangeControl } from "../../src/views/chrome";
+import { AgentFilter, TimeRangeControl } from "../../src/views/chrome";
 import { QuickOverviewModal } from "../../src/components/app-modals";
+import { QuickOverviewStrip } from "../../src/components/quick-overview-strip";
 import { QuotaDials } from "../../src/components/quota-cards";
 import { geminiGuides, practiceGuides } from "../fixtures/practice-guides";
 import { antigravityDailyRows, antigravityQuotaFixture, antigravityQuotaHistory, antigravitySessionFixture, dashboardFixture, fixtureDays, quickQuotaFixture } from "../fixtures/dashboard";
@@ -1609,6 +1610,75 @@ await test("Quick quota overview uses split arcs and reflows its provider table 
   } finally {
     fixtureRoot.unmount();
     remove();
+  }
+});
+
+await test("The Agent popover keeps its labels where the top bar hides its own", async () => {
+  const { doc, root: fixtureRoot, remove } = frameRoot(1280);
+  const noop = () => {};
+  try {
+    fixtureRoot.render(<div className="global-controls">
+      <AgentFilter selection={[]} onChange={noop} groups={[{
+        label: "claude", parent: { label: "claude", state: "unchecked", onToggle: noop },
+        options: [{ value: "model:claude-example", label: "claude-example", checked: false, onToggle: noop }],
+      }]} />
+      <label><span>Path</span><select /></label>
+    </div>);
+    await waitFor(() => !!doc.querySelector(".agent-filter__button"), "No Agent control");
+    doc.querySelector<HTMLButtonElement>(".agent-filter__button")!.click();
+    await waitFor(() => doc.querySelectorAll(".agent-filter__group label").length === 2, "No Agent popover");
+    for (const label of doc.querySelectorAll<HTMLElement>(".agent-filter__group label > span")) {
+      assert(label.offsetWidth > 20, `"${label.textContent}" is hidden`);
+    }
+    assert(doc.querySelector<HTMLElement>(".global-controls > label > span")!.offsetWidth === 1, "Path label takes top bar space");
+  } finally {
+    fixtureRoot.unmount();
+    remove();
+  }
+});
+
+await test("The quota strip follows a drag around the page edges, turns, and returns where it was left", async () => {
+  const key = "usage-observatory:quota-strip-edge";
+  const original = localStorage.getItem(key);
+  localStorage.removeItem(key);
+  const { doc, root: fixtureRoot, remove } = frameRoot(1280);
+  const render = (mode: "gauges" | "grid" = "grid") => fixtureRoot.render(<div className="app-shell">
+    <QuickOverviewStrip quotas={quickQuotaFixture()} mode={mode} onExpand={() => {}} onClose={() => {}} />
+  </div>);
+  const edge = () => doc.querySelector<HTMLElement>(".quota-rail")?.dataset.edge;
+  const box = () => doc.querySelector(".quota-strip")!.getBoundingClientRect();
+  const send = (type: string, clientX: number, clientY: number) => doc.querySelector(".quota-strip__grip")!
+    .dispatchEvent(new PointerEvent(type, { bubbles: true, button: 0, pointerId: 1, pointerType: "mouse", clientX, clientY }));
+  try {
+    render();
+    await waitFor(() => doc.querySelectorAll(".quota-strip__window").length === 7, "The strip lost a provider window");
+    assert(edge() === "top" && box().top === 72 && box().width > box().height * 8, "Not a flat strip under the top bar");
+    // The browser accepts a capture only from a real pointer.
+    doc.querySelector<HTMLElement>(".quota-strip")!.setPointerCapture = () => {};
+    const grip = doc.querySelector(".quota-strip__grip")!.getBoundingClientRect();
+    send("pointerdown", grip.x + 12, grip.y + 12);
+    send("pointermove", 1270, 300);
+    await waitFor(() => edge() === "right" && box().right === 1280 && Math.abs(box().top - 300) < 40,
+      "The strip did not follow the pointer to the right edge");
+    assert(box().height > box().width * 3, "The strip did not turn upright");
+    assert(localStorage.getItem(key) === null, "Saved a place before the drop");
+    send("pointerup", 1270, 300);
+    await waitFor(() => !!localStorage.getItem(key)?.includes("right"), "The drop was not saved");
+    const dropped = box().top;
+    fixtureRoot.render(null);
+    await waitFor(() => !edge(), "The strip did not close");
+    render();
+    await waitFor(() => edge() === "right" && Math.abs(box().top - dropped) < 1, "The strip did not return to its place");
+    assert(!doc.querySelector(".quota-arc"), "The grid strip draws gauges");
+    render("gauges");
+    await waitFor(() => doc.querySelectorAll(".quota-arc").length === 4, "The strip did not switch to gauges");
+    assert(doc.querySelectorAll(".quota-strip__window").length === 7 && !doc.querySelector(".quota-strip__window strong"),
+      "A gauge repeats its balance or lost a window");
+  } finally {
+    fixtureRoot.unmount();
+    remove();
+    if (original === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, original);
   }
 });
 

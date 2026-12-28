@@ -65,6 +65,8 @@ import {
   saveQuickOverviewDense,
   savedQuickOverviewShowSeconds,
   saveQuickOverviewShowSeconds,
+  savedQuotaStrip,
+  saveQuotaStrip,
   savedAccent,
   savedProviderColors,
   savedFavoriteAccents,
@@ -125,6 +127,7 @@ const AnthropicWebImportModal = lazy(() => import("./components/app-modals").the
 const AppearanceModal = lazy(() => import("./components/app-modals").then((module) => ({ default: module.AppearanceModal })));
 const BenchmarkModal = lazy(() => import("./components/app-modals").then((module) => ({ default: module.BenchmarkModal })));
 const QuickOverviewModal = lazy(() => import("./components/app-modals").then((module) => ({ default: module.QuickOverviewModal })));
+const QuickOverviewStrip = lazy(() => import("./components/quick-overview-strip").then((module) => ({ default: module.QuickOverviewStrip })));
 
 function comparisonTarget() {
   return initialView() === "sources" ? window.location.hash.match(/^#pattern-([a-f0-9]{16})$/)?.[1] ?? null : null;
@@ -213,6 +216,15 @@ export function App() {
   );
   const quotaWindow = useRef<Window | null>(null);
   const [quickOverview, setQuickOverview] = useState(false);
+  const openQuickOverview = () => {
+    if (quotaWindow.current && !quotaWindow.current.closed) quotaWindow.current.focus();
+    else setQuickOverview(true);
+  };
+  const [quotaStrip, setQuotaStrip] = useState(savedQuotaStrip);
+  const showQuotaStrip = (shown: boolean) => {
+    setQuotaStrip(shown);
+    saveQuotaStrip(shown);
+  };
   const [quickOverviewMode, setQuickOverviewMode] = useState<QuickOverviewMode>(
     savedQuickOverviewMode,
   );
@@ -778,10 +790,7 @@ export function App() {
             <button
               type="button"
               className="quick-overview-button"
-              onClick={() => {
-                if (quotaWindow.current && !quotaWindow.current.closed) quotaWindow.current.focus();
-                else setQuickOverview(true);
-              }}
+              onClick={openQuickOverview}
               title="Quick quota overview"
               aria-label="Open quick quota overview"
             >
@@ -1102,9 +1111,24 @@ export function App() {
           }}
           size={quickOverviewSize}
           onSizeChange={setQuickOverviewSize}
+          onStrip={() => {
+            showQuotaStrip(true);
+            setQuickOverview(false);
+          }}
           onClose={() => setQuickOverview(false)}
         />
       )}
+      </Suspense>
+      {/* Its own boundary: a dialog's first load must not hide the strip that opened it. */}
+      <Suspense fallback={null}>
+        {quotaStrip && (
+          <QuickOverviewStrip
+            quotas={data.quotas}
+            mode={quickOverviewMode}
+            onExpand={openQuickOverview}
+            onClose={() => showQuotaStrip(false)}
+          />
+        )}
       </Suspense>
       {sidebar && <div className="scrim" onClick={() => setSidebar(false)} />}
     </div>

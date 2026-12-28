@@ -5,6 +5,7 @@ import type { HeadroomProvider } from "../quota-headroom";
 import type { AgentSelection } from "../agent-filter";
 import type { DateRange } from "../time-range";
 import type { DashboardData, ExplorationDimension, ExplorationMetric, Session, SessionDetail } from "../types";
+import { normalizeStripPlacement, type StripPlacement } from "../edge-strip";
 import { carryUrlFilters, parseUrlFilters, sessionSearch, writeUrlFilters } from "../url-filters";
 
 export type View =
@@ -67,6 +68,9 @@ export const usageYearOpenStorageKey = "usage-observatory:usage-year-open";
 
 export const quickOverviewModeStorageKey = "usage-observatory:quick-overview-mode";
 const quickOverviewDenseStorageKey = "usage-observatory:quick-overview-dense";
+
+const quotaStripStorageKey = "usage-observatory:quota-strip";
+const quotaStripPlacementStorageKey = "usage-observatory:quota-strip-edge";
 
 export const quickOverviewShowSecondsStorageKey = "usage-observatory:quick-overview-show-seconds";
 
@@ -365,6 +369,35 @@ export function saveQuickOverviewDense(dense: boolean) {
   try {
     localStorage.setItem(quickOverviewDenseStorageKey, String(dense));
   } catch { /* Keep the in-memory choice when storage is disabled. */ }
+}
+
+/** Unlike the overview dialog, the strip is part of the page and returns after a reload. */
+export function savedQuotaStrip() {
+  try {
+    return localStorage.getItem(quotaStripStorageKey) === "true";
+  } catch {
+    return false;
+  }
+}
+
+export function saveQuotaStrip(shown: boolean) {
+  try {
+    localStorage.setItem(quotaStripStorageKey, String(shown));
+  } catch { /* Keep the in-memory choice when storage is disabled. */ }
+}
+
+export function savedStripPlacement(): StripPlacement {
+  try {
+    return normalizeStripPlacement(JSON.parse(localStorage.getItem(quotaStripPlacementStorageKey) ?? "null"));
+  } catch {
+    return normalizeStripPlacement(null);
+  }
+}
+
+export function saveStripPlacement(placement: StripPlacement) {
+  try {
+    localStorage.setItem(quotaStripPlacementStorageKey, JSON.stringify(placement));
+  } catch { /* The strip stays where it is until it closes. */ }
 }
 
 export function savedQuickOverviewMode(): QuickOverviewMode {

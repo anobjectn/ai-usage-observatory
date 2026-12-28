@@ -30,7 +30,7 @@ import {
   resetCopy,
   expiryCopy,
 } from "../app/format";
-import { quotaCards, type QuotaBucket, type QuotaCard } from "../app/analytics";
+import { quotaCards, resetCountdownParts, type QuotaBucket, type QuotaCard } from "../app/analytics";
 import { saveQuotaDetailsOpen, savedQuotaDetailsOpen } from "../app/preferences";
 
 function WarpQuotaDetails({ report }: { report: QuotaProvider | undefined }) {
@@ -469,7 +469,7 @@ function arcPath(from: number, to: number) {
   return `M${arcPoint(from)} A80 80 0 ${Math.abs(to - from) > 180 ? 1 : 0} ${to > from ? 1 : 0} ${arcPoint(to)}`;
 }
 
-function primaryWindows(card: QuotaCard) {
+export function primaryWindows(card: QuotaCard) {
   return card.buckets.filter((bucket) =>
     (bucket.historyWindow || card.provider === "warp") && bucket.state !== "suspended",
   );
@@ -508,7 +508,37 @@ export function shortWindowLabel(bucket: QuotaBucket) {
   return bucket.windowLabel.toLowerCase() === "monthly" ? "Mo" : bucket.windowLabel;
 }
 
-export function SplitArc({ card, compact = false }: { card: QuotaCard; compact?: boolean }) {
+export function quickHeadroomState(left: number | null) {
+  if (left === null) return null;
+  if (left > 50) return { tone: "go", label: "Plenty remaining" } as const;
+  if (left > 20) return { tone: "coast", label: "Use with care" } as const;
+  return { tone: "low", label: "Very low remaining" } as const;
+}
+
+/** One window's balance and reset for the overview's compact forms. They show the short parts and
+ * keep the full reading in `label`. */
+export function quickWindowReading(bucket: QuotaBucket, now: number) {
+  const left = glanceLeft(bucket);
+  const reset = left !== null && bucket.resetAt !== null
+    ? resetCountdownParts(bucket.resetAt, now, false) : null;
+  const value = left === null ? "—" : remainingLabel(left);
+  return {
+    left,
+    value,
+    status: bucket.state === "unavailable" ? "n/a" : bucket.state,
+    countdown: reset?.countdown.split(" ").slice(0, 2).join(""),
+    label: [
+      bucket.windowLabel,
+      left === null ? bucket.state : value + " left",
+      reset && `${bucket.resetVerb} in ${reset.countdown} · ${reset.stamp}`,
+      !bucket.historyWindow && bucket.detail,
+    ].filter(Boolean).join(" · "),
+  };
+}
+
+/** `mini` is the compact arc drawn at three quarters of its size without shrinking the balances. Two
+ * of them fit side by side only without percent signs, and the caller names the windows. */
+export function SplitArc({ card, compact = false, mini = false }: { card: QuotaCard; compact?: boolean; mini?: boolean }) {
   const windows = primaryWindows(card);
   const split = windows.length === 2;
   return (
@@ -523,12 +553,15 @@ export function SplitArc({ card, compact = false }: { card: QuotaCard; compact?:
               compact={compact} steps={compact ? (split ? 18 : 38) : (split ? 36 : 76)} />
             <g textAnchor="middle" transform={`translate(${split ? (i ? 40 : -40) : 0} 0)`}>
               <text fill={compact && left !== null && left <= 20 ? "var(--color-danger)" : left === 0 ? color : "var(--color-text)"}
-                fontSize={split ? 26 : 42} fontWeight={550} letterSpacing="-1">
-                {left === null ? "—" : remainingLabel(left)}
+                y={mini ? (split ? 13 : 19) : undefined} fontSize={mini ? (split ? 35 : 56) : split ? 26 : 42}
+                fontWeight={550} letterSpacing="-1">
+                {left === null ? "—" : mini ? remainingLabel(left).replace("%", "") : remainingLabel(left)}
               </text>
-              <text y={compact ? 28 : 23} fontSize={compact ? 21 : 14} fill="var(--color-text-muted)">
-                {compact ? shortWindowLabel(bucket) : bucket.windowLabel}
-              </text>
+              {!mini && (
+                <text y={compact ? 28 : 23} fontSize={compact ? 21 : 14} fill="var(--color-text-muted)">
+                  {compact ? shortWindowLabel(bucket) : bucket.windowLabel}
+                </text>
+              )}
             </g>
           </g>
         );

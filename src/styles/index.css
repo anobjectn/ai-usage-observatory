@@ -4,6 +4,7 @@
 @import "./base.css";
 @import "./primitives.css";
 @import "./chrome.css";
+@import "./quota-strip.css";
 @import "./views/models.css";
 @import "./views/sessions.css";
 @import "./views/explorer.css";

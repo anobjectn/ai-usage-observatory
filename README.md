@@ -261,6 +261,8 @@ Choose **Pin on top** to keep the panel floating above other apps. This works in
 
 Keep the dashboard tab open for live updates. Choose **Dock** to bring the panel back.
 
+Choose **Edge strip** to shrink the overview to a slim strip that stays put while the dashboard scrolls. Drag it along any edge of the page, or focus its grip and use the arrow keys. It starts under the top bar, lies flat at the top and bottom, and stands upright at the sides. It shows gauges or the grid, whichever the overview uses. Hover over a balance for its exact reset time.
+
 [![Quick Quota Overview in Dense mode pinned above other desktop windows](docs/screenshots/16.quick-quota-pinned.png)](docs/screenshots/16.quick-quota-pinned.png)
 
 ### From a recommendation to the evidence

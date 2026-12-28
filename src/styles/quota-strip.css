@@ -1,0 +1,272 @@
+/* Quota strip: the quick overview's smallest form, held to an edge of the page. */
+
+html {
+  /* Between a flat strip's edge and the page: one row of the grid, or a gauge. */
+  --quota-strip-height: var(--control-height);
+}
+html:has(.quota-strip[data-mode="gauges"]) { --quota-strip-height: 66px; }
+.app-shell {
+  /* Across a side edge: the longest provider name, and a balance beside its window's name. */
+  --quota-strip-width: calc(92px * var(--type-scale-ui));
+}
+/* The rail covers the page area, clear of the top bar and the sidebar. Two spacers share the free
+   length, so the strip's place needs no measuring and holds through any resize. */
+.quota-rail {
+  position: fixed;
+  inset: var(--topbar-height) 0 0 var(--sidebar-width);
+  /* Under the top bar's menus and the navigation drawer, over the page. */
+  z-index: 14;
+  container: quota-rail / inline-size;
+  display: flex;
+  pointer-events: none;
+  transition: left var(--duration-sidebar) var(--ease-sidebar);
+}
+.quota-rail::before,.quota-rail::after {
+  content: "";
+  flex: var(--strip-offset) 1 0px;
+}
+.quota-rail::after {
+  flex-grow: calc(1 - var(--strip-offset));
+}
+.quota-rail:is([data-edge="left"],[data-edge="right"]) { flex-direction: column; }
+.quota-rail:is([data-edge="top"],[data-edge="left"]) { align-items: flex-start; }
+.quota-rail:is([data-edge="bottom"],[data-edge="right"]) { align-items: flex-end; }
+@media (min-width:901px) {
+  /* The sidebar's toggle hangs into this corner. */
+  .quota-rail[data-edge="top"] { margin-left: var(--space-5); }
+  .quota-rail[data-edge="left"] { margin-top: var(--space-7); }
+}
+
+.quota-strip {
+  flex: 0 1 auto;
+  min-width: 0;
+  min-height: 0;
+  max-width: 100%;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-1);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-card);
+  background: var(--color-surface-glass);
+  backdrop-filter: blur(24px);
+  box-shadow: var(--shadow-lg);
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--leading-snug);
+  white-space: nowrap;
+  pointer-events: auto;
+  cursor: grab;
+  user-select: none;
+}
+.quota-strip[data-dragging],.quota-strip[data-dragging] * { cursor: grabbing; }
+.quota-strip[data-dragging] { border-color: var(--color-accent); }
+/* Flush with its edge: no border or rounding on that side. */
+[data-edge="top"]>.quota-strip { border-top: 0; border-top-left-radius: 0; border-top-right-radius: 0; }
+[data-edge="bottom"]>.quota-strip { border-bottom: 0; border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+[data-edge="left"]>.quota-strip { border-left: 0; border-top-left-radius: 0; border-bottom-left-radius: 0; }
+[data-edge="right"]>.quota-strip { border-right: 0; border-top-right-radius: 0; border-bottom-right-radius: 0; }
+
+.quota-strip ul {
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  list-style: none;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.quota-strip p { margin: 0 var(--space-2); }
+
+.quota-strip__provider {
+  --provider-color: var(--color-provider-anthropic);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-0-5) var(--space-2);
+}
+.quota-strip__provider+.quota-strip__provider { border-left: 1px solid var(--color-border); }
+.quota-strip__provider>b {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  color: var(--color-text);
+  font-weight: var(--weight-medium);
+}
+.quota-strip__provider>b::before {
+  content: "";
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-circle);
+  background: var(--provider-color);
+}
+.quota-strip__provider>i {
+  display: inline-flex;
+  color: var(--color-warn);
+}
+.quota-strip__provider>i svg {
+  width: 12px;
+  height: 12px;
+}
+
+.quota-strip__windows { display: contents; }
+.quota-strip__window {
+  /* Contains the visually hidden reading, which would otherwise widen the scroller. */
+  position: relative;
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-1);
+}
+.quota-strip__window .quick-overview__headroom-dot { margin: 0; }
+.quota-strip__window strong { color: var(--color-text); font-weight: var(--weight-semibold); }
+.quota-strip__window[data-tone="low"] strong { color: var(--color-danger); }
+.quota-strip__window small { font-size: calc(var(--text-xs) * .92); color: var(--color-text-subtle); }
+
+.quota-strip__actions { display: flex; }
+.quota-strip button {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: var(--radius-chip);
+  background: none;
+  color: var(--color-text-subtle);
+  cursor: pointer;
+}
+.quota-strip button:hover {
+  background: var(--color-surface-overlay);
+  color: var(--color-text);
+}
+.quota-strip button:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -2px;
+}
+.quota-strip button svg {
+  width: 14px;
+  height: 14px;
+}
+.quota-strip .quota-strip__grip {
+  cursor: inherit;
+  touch-action: none;
+}
+
+/* Gauges: the overview's arc, with each window's name and reset beside it in reading order. */
+.quota-strip[data-mode="gauges"] {
+  /* A second row of gauges would cover too much of the page, so a narrow one scrolls. */
+  ul { flex-wrap: nowrap; }
+  .quota-strip__provider {
+    display: grid;
+    grid-template: 1fr auto auto 1fr/auto auto;
+    column-gap: var(--space-2);
+    row-gap: 0;
+  }
+  .quota-strip__gauge { grid-area: 1/1/-1/2; }
+  .quota-strip__provider>b { grid-area: 2/2; }
+  .quota-strip__provider>i { grid-area: 2/3; }
+  .quota-strip__windows {
+    grid-area: 3/2/4/-1;
+    display: grid;
+  }
+  .quota-arc {
+    width: 66px;
+    margin: 0;
+  }
+  .quota-strip__actions { flex-direction: column; }
+}
+
+/* Four providers stay on one row beside the open sidebar without the pies. Below that they wrap. */
+@container quota-rail (width < 1160px) {
+  .quota-strip ul:has(>:nth-child(4)) .quick-overview__headroom-dot { display: none; }
+}
+@container quota-rail (width < 800px) {
+  .quota-strip[data-mode="gauges"] .quota-strip__provider {
+    column-gap: var(--space-1);
+    padding-inline: var(--space-1);
+  }
+}
+
+/* On the sides each provider stacks, with a window's reset under its balance. */
+.quota-rail:is([data-edge="left"],[data-edge="right"]) {
+  .quota-strip {
+    flex-direction: column;
+    width: var(--quota-strip-width);
+  }
+  .quota-strip__grip svg { transform: rotate(90deg); }
+  .quota-strip ul { flex-flow: column; align-self: stretch; }
+  .quota-strip p { margin: var(--space-1); }
+  .quota-strip__provider {
+    display: grid;
+    grid-template-columns: minmax(0,1fr) auto;
+    gap: var(--space-1);
+    padding: var(--space-2) var(--space-1);
+  }
+  .quota-strip__provider+.quota-strip__provider {
+    border-left: 0;
+    border-top: 1px solid var(--color-border);
+  }
+  .quota-strip__window {
+    grid-column: 1/-1;
+    display: grid;
+    grid-template-columns: 1.5em auto 1fr;
+    row-gap: 0;
+  }
+  .quota-strip__window .quick-overview__headroom-dot { display: block; align-self: center; }
+  .quota-strip__window small { grid-column: 2/-1; }
+
+  .quota-strip[data-mode="gauges"] {
+    .quota-strip__provider { grid-template: none/minmax(0,1fr) auto; row-gap: var(--space-0-5); }
+    .quota-strip__provider>b { grid-area: 1/1; }
+    .quota-strip__provider>i { grid-area: 1/2; }
+    .quota-strip__gauge { grid-area: 2/1/3/-1; }
+    .quota-strip__windows { grid-area: 3/1/4/-1; justify-content: center; }
+    .quota-strip__window { grid-template-columns: 1.5em auto; grid-column: auto; }
+    .quota-arc { margin: 0 auto; }
+    .quota-strip__actions { flex-direction: row; }
+  }
+}
+
+@media (max-width:900px) {
+  .quota-strip button {
+    width: var(--control-height);
+    height: var(--control-height);
+  }
+  /* Two buttons this tall would outgrow the gauges. */
+  .quota-strip[data-mode="gauges"] .quota-strip__actions { flex-direction: row; }
+}
+@media (max-width:620px) {
+  /* One row that scrolls sideways; wrapped rows would cover too much of a phone. Without the
+     countdowns the next provider shows at the end, which is the cue to scroll. */
+  .quota-strip ul { flex-wrap: nowrap; }
+  .quota-rail:is([data-edge="top"],[data-edge="bottom"]) .quota-strip[data-mode="grid"] .quota-strip__window[data-tone] small { display: none; }
+}
+
+/* The page makes room for the strip on every edge, and scrolled-to controls stop clear of it.
+   The top and sides wait for the drop, so a drag past them does not move or resize the page. */
+@media (min-width:901px) {
+  .app-shell:has(>.quota-rail[data-edge="left"]>.quota-strip:not([data-dragging])) .content {
+    padding-left: calc(var(--quota-strip-width) + var(--space-4));
+  }
+  .app-shell:has(>.quota-rail[data-edge="right"]>.quota-strip:not([data-dragging])) .content {
+    padding-right: calc(var(--quota-strip-width) + var(--space-4));
+  }
+}
+.app-shell:has(>.quota-rail[data-edge="top"]>.quota-strip:not([data-dragging])) .topbar {
+  margin-bottom: var(--quota-strip-height);
+}
+html:has(.quota-rail[data-edge="top"]) {
+  scroll-padding-top: calc(var(--topbar-height) + var(--quota-strip-height) + var(--space-4));
+}
+html:has(.quota-rail[data-edge="bottom"]) {
+  scroll-padding-bottom: calc(var(--quota-strip-height) + var(--space-4));
+}
+.app-shell:has(>.quota-rail[data-edge="bottom"]) main {
+  padding-bottom: var(--quota-strip-height);
+}

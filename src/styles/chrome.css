@@ -2,7 +2,8 @@
 
 .app-shell {
   display: grid;
-  grid-template-columns: 230px minmax(0,1fr);
+  --sidebar-width: 230px;
+  grid-template-columns: var(--sidebar-width) minmax(0,1fr);
   min-height: 100vh;
   position: relative;
   overflow-x: clip;
@@ -11,7 +12,7 @@
 }
 
 .app-shell.sidebar-collapsed {
-  grid-template-columns: 76px minmax(0,1fr);
+  --sidebar-width: 76px;
 }
 
 aside {
@@ -1716,24 +1717,15 @@ main {
 }
 
 @media (min-width:901px) and (max-width:1640px) {
-  /* Clipped, not `display: none`: the text is still the accessible name of Path and Show cache. */
-  .global-controls label:not(.date-range-fields label) span {
+  /* Clipped, not `display: none`: the text is still the accessible name of Path and Show cache.
+     The Agent and date popovers live under .global-controls too, and keep their labels. */
+  .global-controls label:not(.date-range-fields label,.agent-filter__menu label) span {
     position: absolute;
     width: 1px;
     height: 1px;
     margin: -1px;
     overflow: hidden;
     clip: rect(0,0,0,0);
-    white-space: nowrap;
-  }
-  /* The rule above is for topbar labels; the Agent popover lives under .global-controls too. */
-  .global-controls .agent-filter__group label span {
-    position: static;
-    width: auto;
-    height: auto;
-    margin: 0;
-    clip: auto;
-    overflow: hidden;
     white-space: nowrap;
   }
   .benchmark-split-pill {
@@ -2297,9 +2289,9 @@ main {
   border-radius: var(--radius-card);
   background: linear-gradient(145deg,color-mix(in srgb,var(--provider-color) 10%,transparent),transparent 72%),var(--color-surface-inset);
 }
-.quick-overview__provider.codex { --provider-color: var(--color-provider-openai); }
-.quick-overview__provider.warp { --provider-color: var(--color-provider-warp); }
-.quick-overview__provider.antigravity,.quick-overview__models.antigravity {
+:is(.quick-overview__provider,.quota-strip__provider).codex { --provider-color: var(--color-provider-openai); }
+:is(.quick-overview__provider,.quota-strip__provider).warp { --provider-color: var(--color-provider-warp); }
+:is(.quick-overview__provider,.quick-overview__models,.quota-strip__provider).antigravity {
   --provider-color: var(--color-provider-antigravity);
 }
 .quick-overview__provider>header {
@@ -2484,12 +2476,15 @@ main {
 @container quick-quota (width < 480px) {
   .quick-overview__title { padding-left: var(--space-3); }
   .quick-overview__title h2 { font-size: var(--text-sm); }
-  .quick-overview__title .accent-icon-button { white-space: nowrap; }
   .quick-overview__body { padding-inline: var(--space-3); }
   .quick-overview__actions,.quick-overview__mode { flex: 1 1 100%; }
   .quick-overview__footer .accent-icon-button { flex: 1 1 auto; }
 }
 
+.quick-overview__title .accent-icon-button { white-space: nowrap; }
+@container quick-quota (width < 540px) {
+  .quick-overview__strip span { display: none; }
+}
 /* Dense is independent of the selected view and whether the panel is docked. */
 @container quick-quota (width < 426px) {
   .quick-overview__detach span { display: none; }
@@ -2726,6 +2721,8 @@ main {
 @media (max-width:900px) {
   .app-shell,
   .app-shell.sidebar-collapsed {
+    /* The drawer covers the page instead of taking a column. */
+    --sidebar-width: 0px;
     grid-template-columns: 1fr;
   }
   aside {
