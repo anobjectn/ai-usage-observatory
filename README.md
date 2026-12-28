@@ -244,6 +244,10 @@ The dashboard shows a split gauge for each provider with five-hour and weekly li
 
 [![Overview with split quota gauges, plan tiers, a daily token strip, and a 30-day usage summary](docs/screenshots/1.dashboard.png)](docs/screenshots/1.dashboard.png)
 
+The strip under the gauges shows your tokens per day, brighter for more. Select a day to inspect it, or select **Full year** for the last 12 months.
+
+[![Full-year calendar of daily token use with the selected 30 days outlined](docs/screenshots/21.full-year.png)](docs/screenshots/21.full-year.png)
+
 ### One spike, three views
 
 These screenshots show **November 30–December 13, 2026**, with **December 12 pinned**. The 518.69M tokens that day include 378.52M from Codex. Expand the project and provider tables to see how much came from input, output, cache reads, and cache writes. Model and estimated API cost details follow the same selection.
