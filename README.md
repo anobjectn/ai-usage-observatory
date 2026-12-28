@@ -240,7 +240,7 @@ background service settings can never be changed remotely.
 
 The dashboard shows a split gauge for each provider with five-hour and weekly limits. For Claude, Codex, and Antigravity, you can see both remaining balances alongside your reported plan. Open **Details** for reset times, credits, and quota history.
 
-[![Overview with split quota gauges, plan tiers, and a 14-day usage summary](docs/screenshots/1.dashboard.png)](docs/screenshots/1.dashboard.png)
+[![Overview with split quota gauges, plan tiers, a daily token strip, and a 30-day usage summary](docs/screenshots/1.dashboard.png)](docs/screenshots/1.dashboard.png)
 
 ### One spike, three views
 
