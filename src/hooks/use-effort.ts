@@ -84,7 +84,14 @@ export function useConditional<T>(url: string | null) {
     setLoaded({ data: body, loadedUrl: url });
     setError(null);
   }, [url]);
-  return { data, error, load, accept, loadedUrl };
+  /** For data that must not come back, even if the next read fails. */
+  const drop = useCallback(() => {
+    inFlight.current?.abort();
+    inFlight.current = null;
+    etag.current = null;
+    setLoaded({ data: null, loadedUrl: null });
+  }, []);
+  return { data, error, load, accept, drop, loadedUrl };
 }
 
 const STATUS_POLL_MS = 5_000;

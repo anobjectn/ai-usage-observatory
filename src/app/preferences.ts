@@ -435,9 +435,12 @@ export function initialView(): View {
   return nav.some((item) => item.id === value) ? (value as View) : "overview";
 }
 
+/** Links from before Data had topics get theirs in the address, so it outlasts the anchor, which goes
+ * once the page has scrolled to it. */
 export function convertLegacyViewUrl() {
   const url = new URL(window.location.href);
-  if (url.searchParams.get("view") !== "limits") return;
+  const anchored = url.searchParams.get("view") === "sources" && !url.searchParams.has("topic") && url.hash !== "";
+  if (url.searchParams.get("view") !== "limits" && !anchored) return;
   url.searchParams.set("view", "sources");
   url.searchParams.set("topic", dataTopicFromUrl());
   window.history.replaceState(
@@ -497,7 +500,6 @@ export function dataTopicFromUrl(): DataTopic {
   if (params.get("view") === "limits") return "allowance";
   const wanted = params.get("topic");
   const { hash } = window.location;
-  // Overview links to a comparison by its anchor alone.
   return dataTopics.find((topic) => topic.id === wanted)?.id ?? (hash.startsWith("#pattern-") ? "review" : anchorTopics[hash] ?? "time");
 }
 

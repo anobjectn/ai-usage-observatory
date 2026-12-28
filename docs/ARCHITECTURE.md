@@ -369,8 +369,16 @@ session, day, model and effort, and only says how to split a total. For each age
 - Index rows that add up to less than ccusage counted leave a remainder, shown as not matched to a
   session.
 - Index rows that add up to more are scaled down to ccusage's figure.
-- Cost is ccusage's cost, split by each row's tokens at the rate card's prices.
+- Rows of a session that ccusage no longer reports are left out, because its totals no longer count
+  that session. The index can outlive a transcript, or a folder that is no longer configured.
+- Cost is ccusage's cost. Where the rate card explains it (`decomposeModelRow` in
+  `src/token-types.ts`), each token type carries its own share. Elsewhere a session gets what ccusage
+  charged it for that model, by tokens, and what is left is not matched. No price is invented.
 - Warp has no index. Its daily rows are its conversations, so those split them.
+
+A daily row's own totals hold in the same way over its model rows. What those leave has no model.
+Usage also counts as activity when it has no price, or is only cache while cache is hidden, so panels
+that list activity show it and the others say why they are empty.
 
 `projectActivity` is not used, because it dates a whole session by its last activity. That is why a
 project's figure for a few days can differ from Projects. Worktrees under `<repo>/.claude/worktrees`
@@ -381,10 +389,12 @@ The report has two ranges. `dates` is the selection, for what changed, concentra
 sessions and working rhythm. `history` is all collected days, for the biggest periods, cost per
 million, project lifecycle and model adoption. When all time is selected, **What changed** compares
 the latest 30 days with the 30 before. With indexing off, only model and agent splits remain, and a
-Path filter returns nothing because path tags belong to sessions.
+Path filter returns nothing because path tags belong to sessions. A selection of Warp alone keeps its
+projects and sessions, because those never come from the index.
 
 Working rhythm reads session activity in ten-minute slots. Subagents count as their parent session,
-so they never look like parallel work.
+so they never look like parallel work. A slot does not name a model, so selecting one keeps every slot
+of the days on which a session used it.
 
 ## Efficiency Signal
 
@@ -475,6 +485,12 @@ compare costs only.
 Reasoning share is `reasoningOutputTokens / outputTokens`, and is `null` when the provider reported
 no reasoning events at all. A provider-reported zero stays zero; the two are distinguished by the
 event count, never by the sum.
+
+A combo's `projects` and a contrast's `project` name repositories, not checkouts.
+
+`/api/effort?group=agentModel` returns one row for each agent and model, keyed `<agent> <model>`. Only
+this group narrows its rows to the Agent filter. The others select whole sessions, so a session that
+also ran another model brings it along.
 
 The session digest is version 2 and carries family and effort as separate indexes plus a per-session
 combo bitmask, so the Sessions table can render, sort, search, and filter by dominant combo. "Mixed

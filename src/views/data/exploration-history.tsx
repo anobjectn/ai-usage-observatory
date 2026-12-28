@@ -6,7 +6,7 @@ import { chartAxisProps, chartBarCursor, chartSolidGridProps, chartTickCompact, 
 import { dateRangeLabel, readableDate, shiftDateKey } from "../../time-range";
 import type { ExplorationProject, ExplorationRatePoint, ExplorationReport, ExplorationSession } from "../../types";
 import { datesIn, usageCeiling, usageLevel } from "../../usage-strip";
-import { activeAmount, entryOf, RankedParts, SelectionLink, SessionLink, share, type Openers } from "./exploration";
+import { activeAmount, entryOf, RankedParts, SelectionLink, SessionLink, share, unmeasured, type Openers } from "./exploration";
 import { providerLabel } from "./insights";
 import { count, Panel } from "./layout";
 
@@ -16,8 +16,10 @@ function Figure({ label, value, children }: { label: string; value: ReactNode; c
   return <div><span>{label}</span><b>{value}</b><small>{children}</small></div>;
 }
 
-const sessionName = (session: ExplorationSession, openers: Openers) => session.listed
-  ? <SessionLink id={session.sessionId} onOpenSession={openers.onOpenSession}>{session.project}</SessionLink> : session.project;
+const sessionName = (session: ExplorationSession, openers: Openers) =>
+  <SessionLink id={session.sessionId} onOpenSession={openers.onOpenSession}>{session.project}</SessionLink>;
+/** Past a few months of tiles the gaps alone would be wider than the panel. */
+const columns = (tiles: number) => ({ "--usage-columns": tiles, ...(tiles > 90 && { "--usage-gap": 0 }) }) as React.CSSProperties;
 
 const heldBy = { days: "active days", sessions: "sessions", projects: "projects" };
 
@@ -25,14 +27,16 @@ export function ActivityConcentration({ report, openers }: PanelProps) {
   const { metric, largestSessions } = report;
   return (
     <Panel name="concentration" icon={<Layers2 aria-hidden="true" />} overline="CONCENTRATION" title={`What half of your ${metric === "tokens" ? "tokens" : "cost"} came from`}>
-      <div className="measure-headline">
-        {report.concentration.map((row) => (
-          <Figure key={row.of} label={heldBy[row.of]} value={row.half?.toLocaleString() ?? "—"}>
-            {row.half === null ? <>half is not matched to {heldBy[row.of]}</> : <>of {row.count.toLocaleString()} made half</>}
-            {row.topTenth !== null && <>; the top tenth made {share(row.topTenth, 1)}</>}
-          </Figure>
-        ))}
-      </div>
+      {report.concentration.length === 0 ? <p>{unmeasured(metric)}</p> : (
+        <div className="measure-headline">
+          {report.concentration.map((row) => (
+            <Figure key={row.of} label={heldBy[row.of]} value={row.half?.toLocaleString() ?? "—"}>
+              {row.half === null ? <>half is not matched to {heldBy[row.of]}</> : <>of {row.count.toLocaleString()} made half</>}
+              {row.topTenth !== null && <>; the top tenth made {share(row.topTenth, 1)}</>}
+            </Figure>
+          ))}
+        </div>
+      )}
       {largestSessions && largestSessions.length > 0 && (
         <>
           <h4>Largest sessions</h4>
@@ -52,10 +56,8 @@ function DayTiles({ session, metric }: { session: ExplorationSession; metric: Ex
   const values = new Map(session.days.map((day) => [day.date, day.value]));
   const most = Math.max(...values.values());
   const dates = datesIn(session);
-  // Past a few months the gaps alone would be wider than the panel.
-  const style = { "--usage-columns": dates.length, ...(dates.length > 90 && { "--usage-gap": 0 }) } as React.CSSProperties;
   return (
-    <span className="usage-row" role="img" aria-label={`Active on ${session.days.length} of ${count(dates.length, "day")}`} style={style}>
+    <span className="usage-row" role="img" aria-label={`Active on ${session.days.length} of ${count(dates.length, "day")}`} style={columns(dates.length)}>
       {dates.map((date) => (
         <i key={date} className="usage-tile" data-level={usageLevel(values.get(date) ?? 0, most)}
           title={`${readableDate(date)} · ${values.has(date) ? activeAmount(values.get(date)!, metric) : "no usage"}`} />
@@ -71,7 +73,7 @@ export function LongSessions({ report, openers }: PanelProps) {
     <Panel name="long-sessions" icon={<CalendarRange aria-hidden="true" />} overline="LONG-RUNNING SESSIONS" title="Work that returned to the same session">
       <div className="measure-headline">
         <Figure label="On two or more days" value={long.toLocaleString()}>{share(long, of)} of {count(of, "session")}</Figure>
-        <Figure label={metric === "tokens" ? "Their tokens" : "Their cost"} value={share(held, 1)}>of what every session used</Figure>
+        <Figure label={metric === "tokens" ? "Their tokens" : "Their cost"} value={held === null ? "—" : share(held, 1)}>of what every session used</Figure>
         <Figure label="Longest" value={long ? count(longest, "day") : "None"}>with activity in one session</Figure>
       </div>
       {sessions.length > 0 && (
@@ -159,7 +161,11 @@ const hourName = (hour: number) => new Date(2024, 0, 1, hour).toLocaleTimeString
 const dayName = (row: number, weekday: "short" | "long") => new Date(`${shiftDateKey("2024-01-01", row)}T12:00:00`).toLocaleDateString(undefined, { weekday });
 const hours = (minutes: number) => `${(minutes / 60).toLocaleString(undefined, { maximumFractionDigits: minutes < 600 ? 1 : 0 })} h`;
 
-export function WorkingRhythm({ rhythm, from, timeZone }: { rhythm: NonNullable<ExplorationReport["rhythm"]>; from: string; timeZone: string }) {
+export function WorkingRhythm({ rhythm, from, timeZone, wholeDays }: {
+  rhythm: NonNullable<ExplorationReport["rhythm"]>; from: string; timeZone: string;
+  /** With a model selected: records do not say which model was at work. */
+  wholeDays: boolean;
+}) {
   const [inspected, setInspected] = useState<[number, number] | null>(null);
   const cells = rhythm.grid.flatMap((row, day) => row.map((minutes, hour) => ({ day, hour, minutes })));
   const busiest = cells.reduce((best, cell) => cell.minutes > best.minutes ? cell : best);
@@ -212,6 +218,7 @@ export function WorkingRhythm({ rhythm, from, timeZone }: { rhythm: NonNullable<
       </div>
       <footer>
         A session counts as active in each ten minutes it recorded something.
+        {wholeDays && " Records do not name a model, so a session counts for the whole of each day it used a selected one."}
         {late.length > 0 && ` Records begin ${late.map((entry) =>
           `${readableDate(entry.date, true)} for ${entry.provider === "warp" ? "Warp" : providerLabel(entry.provider)}`).join(", ")}.`}
       </footer>
@@ -225,7 +232,8 @@ export function ModelAdoption({ report, openers, controls }: PanelProps & { cont
   const recent = history ? shiftDateKey(history.to, -29) : "";
   return (
     <Panel name="adoption" wide controls={controls} icon={<Shuffle aria-hidden="true" />} overline="MODEL ADOPTION" title="When each model came into use, and what followed it">
-      <ol className="adoption" style={{ "--usage-columns": adoption.buckets.length } as React.CSSProperties}>
+      {adoption.models.length === 0 && <p>None of this usage names its model.</p>}
+      <ol className="adoption" style={columns(adoption.buckets.length)}>
         {adoption.models.map((model) => (
           <li key={model.key}>
             <span className="ranked-parts__name">
@@ -276,16 +284,20 @@ export function ProjectLifecycle({ report, openers }: PanelProps) {
   const lifecycle = report.lifecycle!;
   return (
     <Panel name="lifecycle" wide icon={<FolderClock aria-hidden="true" />} overline="PROJECT LIFECYCLE" title="What started, what stopped, and what was only tried once">
-      <div className="measure-headline">
-        <Figure label="Projects" value={lifecycle.total.toLocaleString()}>with any activity</Figure>
-        <Figure label="One day only" value={lifecycle.oneDay.toLocaleString()}>{share(lifecycle.oneDay, lifecycle.total)} of projects</Figure>
-        <Figure label="Gone quiet" value={lifecycle.quiet.toLocaleString()}>no activity in the last 30 days</Figure>
-        <Figure label="New" value={lifecycle.fresh.toLocaleString()}>first seen in the last 30 days</Figure>
-      </div>
-      <div className="change-columns">
-        <ProjectSpans title="Largest gone quiet" projects={lifecycle.quietest} metric={metric} openers={openers} empty="Every project was active in the last 30 days." />
-        <ProjectSpans title="Largest new" projects={lifecycle.freshest} metric={metric} openers={openers} empty="No project started in the last 30 days." />
-      </div>
+      {lifecycle.total === 0 ? <p>None of this usage matches a project.</p> : (
+        <>
+          <div className="measure-headline">
+            <Figure label="Projects" value={lifecycle.total.toLocaleString()}>with any activity</Figure>
+            <Figure label="One day only" value={lifecycle.oneDay.toLocaleString()}>{share(lifecycle.oneDay, lifecycle.total)} of projects</Figure>
+            <Figure label="Gone quiet" value={lifecycle.quiet.toLocaleString()}>no activity in the last 30 days</Figure>
+            <Figure label="New" value={lifecycle.fresh.toLocaleString()}>first seen in the last 30 days</Figure>
+          </div>
+          <div className="change-columns">
+            <ProjectSpans title="Largest gone quiet" projects={lifecycle.quietest} metric={metric} openers={openers} empty="Every project was active in the last 30 days." />
+            <ProjectSpans title="Largest new" projects={lifecycle.freshest} metric={metric} openers={openers} empty="No project started in the last 30 days." />
+          </div>
+        </>
+      )}
       <footer>The last 30 days end on the latest collected day.</footer>
     </Panel>
   );

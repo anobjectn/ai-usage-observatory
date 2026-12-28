@@ -18,7 +18,8 @@ import { familyOf } from "../src/model-family";
 import { repositoryGroup } from "../src/project-grouping";
 import { OTHER_PROVIDER, providerFromAgent } from "../src/provider";
 import { dateKeyInTimeZone, hourInTimeZone, systemTimeZone } from "../src/reporting-time";
-import { availableDateRange, calendarPeriod, rangeLength, shiftDateKey, validDateRange } from "../src/time-range";
+import { availableDateRange, calendarPeriod, rangeLength, shiftDateKey, validDateKey, validDateRange } from "../src/time-range";
+import { decomposeModelRow } from "../src/token-types";
 import { contains, datesIn, weekdayRow } from "../src/usage-strip";
 import { resolveModelFamilies, resolveProviders, sessionDate, type ScopeProvider } from "./effort-api";
 import { queryUsageIndex, type UsageIndexRow } from "./effort-store";
@@ -50,6 +51,8 @@ const largestLimit = 8;
 const changeLimit = 6;
 const sessionLimit = 6;
 const modelLimit = 14;
+/** Costs are whole billionths of a dollar here, so sums are exact and no token rounds to free. */
+const dollar = 1e9;
 
 export function resolveExplorationScope(params: URLSearchParams): ExplorationScope {
   const selected = { from: params.get("from") ?? "", to: params.get("to") ?? "" };
@@ -77,9 +80,11 @@ export function explorationEvidence(phase: EffortIndexStatus["phase"], timeZone 
 const buckets = ["inputTokens", "outputTokens", "cacheReadTokens", "cacheCreationTokens"] as const;
 type Tokens = Pick<ModelBreakdown, (typeof buckets)[number]>;
 type Project = { key: string; label: string };
-/** A share of one day's usage of one model, in whole tokens and millionths of a dollar, so sums are
- * exact. `sessionId` is null for the part no indexed session explains, `project` also for a session
- * without a folder, and `model` for a day ccusage did not break down. */
+/** One day's usage of one model by one agent, as ccusage counted it. `model` is null for what it did
+ * not break down. */
+type Cell = Tokens & { agent: string; day: string; model: string | null; cost: number };
+/** A session's share of a cell. `sessionId` is null for the part no indexed session explains, and
+ * `project` also for a session without a folder. */
 type Fact = {
   day: string;
   agent: string;
@@ -109,20 +114,22 @@ function groupBy<T, K>(rows: T[], keyOf: (row: T) => K) {
 const allTokens = (row: Tokens) => row.inputTokens + row.outputTokens + row.cacheReadTokens + row.cacheCreationTokens;
 const noTokens = (): Tokens => ({ inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0 });
 
-/** Splits a whole amount by weight into whole parts that add up to it. */
+/** Splits a whole amount by weight into whole parts that add up to it. The last part takes all of it
+ * when nothing has a weight. */
 function split(amount: number, weights: number[]) {
   const total = weights.reduce((sum, weight) => sum + weight, 0);
   let [seen, given] = [0, 0];
-  return weights.map((weight) => {
+  return weights.map((weight, index) => {
     seen += weight;
-    const part = (total > 0 ? Math.round(amount * (seen / total)) : 0) - given;
+    const share = total > 0 ? seen / total : index === weights.length - 1 ? 1 : 0;
+    const part = Math.round(amount * share) - given;
     given += part;
     return part;
   });
 }
 
-/** Divides ccusage's tokens between indexed rows, one token type at a time. The last part is what
- * they leave; rows that add up to more than ccusage counted are scaled down, so its total holds. */
+/** Divides ccusage's tokens between the rows that break them down, one token type at a time. The
+ * last part is what they leave; rows that add up to more are scaled down, so its total holds. */
 function reconcile(whole: Tokens, rows: Tokens[]) {
   const parts = [...rows, whole].map(noTokens);
   for (const bucket of buckets) {
@@ -133,15 +140,17 @@ function reconcile(whole: Tokens, rows: Tokens[]) {
   return parts;
 }
 
-/** Splits ccusage's cost between parts of a day; it never prices anything on its own. Cache writes
- * weigh what the other three types leave of that cost, which holds for any mix of 5-minute and
- * 1-hour writes. */
-function costWeight(whole: Tokens & { cost: number }, rate: ModelRate | null | undefined) {
-  if (!rate) return allTokens;
-  const known = (row: Tokens) => row.inputTokens * rate.input + row.outputTokens * rate.output + row.cacheReadTokens * rate.cacheRead;
-  const write = whole.cacheCreationTokens > 0 ? Math.max(0, whole.cost - known(whole)) / whole.cacheCreationTokens : 0;
-  const weigh = (row: Tokens) => known(row) + row.cacheCreationTokens * write;
-  return weigh(whole) > 0 ? weigh : allTokens;
+const costTypes = { inputTokens: "input", outputTokens: "output", cacheReadTokens: "cacheRead", cacheCreationTokens: "cacheWrite" } as const;
+
+/** Divides ccusage's cost of a cell between its `reconcile` parts; nothing is priced here. Where the
+ * rate card explains that cost, each token type carries its own share. Elsewhere a part gets what
+ * ccusage charged its session for the model (`charged`), by tokens, and the last part what is left. */
+function splitCost(cell: Cell, parts: Tokens[], rate: ModelRate | null, unpriced: boolean, charged: Array<ModelBreakdown | undefined>) {
+  const { costs } = decomposeModelRow({ ...cell, modelName: cell.model ?? "", cost: cell.cost / dollar }, rate, unpriced);
+  if (costs) return split(cell.cost, parts.map((part) => buckets.reduce((sum, bucket) => cell[bucket] > 0 ? sum + costs[costTypes[bucket]] * part[bucket] / cell[bucket] : sum, 0)));
+  const known = charged.map((own, index) => own && allTokens(own) > 0 ? own.cost * dollar * Math.min(1, allTokens(parts[index]!) / allTokens(own)) : 0);
+  const left = allTokens(parts.at(-1)!) > 0 ? cell.cost - known.reduce((sum, cost) => sum + cost, 0) : 0;
+  return split(cell.cost, [...known, Math.max(0, left)]);
 }
 
 function projectOf(cwd: string | null | undefined): Project | null {
@@ -152,71 +161,80 @@ function projectOf(cwd: string | null | undefined): Project | null {
 }
 const folderOf = (fact: Fact) => fact.project?.label ?? "Unknown folder";
 
+/** Warp names a model this when its database does not. */
+const modelName = (name: string) => name === "Unknown model" ? "" : name;
+
 /** Warp has no index. Its daily rows are its conversations dated by last activity, so the same
  * conversations explain them completely. */
 function warpUsage(data: DashboardData, timeZone: string): UsageIndexRow[] {
   return data.sessions.flatMap((session) => {
     const day = providerFromAgent(session.agent) === "warp" ? sessionDate(session, timeZone) : null;
     return day ? session.modelBreakdowns.map((model) => ({
-      ...model, sessionId: session.sessionId, agent: session.agent, cwd: session.cwd, day, model: model.modelName, effort: null,
+      ...model, sessionId: session.sessionId, agent: session.agent, cwd: session.cwd, day, model: modelName(model.modelName), effort: null,
     })) : [];
   });
 }
 
+/** ccusage's daily rows by agent, day and model. A row's own totals hold even where its models add up
+ * to less or more. */
+function dailyCells(data: DashboardData) {
+  const cells = new Map<string, Cell>();
+  for (const day of data.daily) {
+    for (const source of day.agents?.length ? day.agents : [day]) {
+      const models = source.modelBreakdowns;
+      const left = source.totalCost - models.reduce((sum, model) => sum + model.cost, 0);
+      // A smaller difference is only how the models' costs add up in floating point.
+      const costs = split(Math.round(source.totalCost * dollar), [...models.map((model) => model.cost), left > 1e-6 ? left : 0]);
+      reconcile(source, models).forEach((part, index) => {
+        const model = modelName(models[index]?.modelName ?? "");
+        const key = cellKey(source.agent, day.period, model);
+        const cell = cells.get(key) ?? { agent: source.agent, day: day.period, model: model || null, cost: 0, ...noTokens() };
+        cell.cost += costs[index]!;
+        for (const bucket of buckets) cell[bucket] += part[bucket];
+        cells.set(key, cell);
+      });
+    }
+  }
+  return cells;
+}
+const cellKey = (agent: string, day: string, model: string) => `${providerFromAgent(agent) ?? agent}\0${day}\0${model}`;
+
 function collectFacts(data: DashboardData, scope: ExplorationScope, evidence: ExplorationEvidence, timeZone: string) {
   const sessions = new Map(data.sessions.map((session) => [session.sessionId, session]));
   const unpriced = new Set(data.unpricedModels);
-  const keyOf = (agent: string, day: string, model: string) => `${providerFromAgent(agent) ?? agent}\0${day}\0${model}`;
-  const indexed = groupBy([...evidence.usage, ...warpUsage(data, timeZone)], (row) => keyOf(row.agent, row.day, row.model));
+  // The index keeps rows of sessions that have left ccusage's totals, so those explain none of them.
+  const indexed = groupBy([...evidence.usage.filter((row) => sessions.has(row.sessionId)), ...warpUsage(data, timeZone)], (row) => cellKey(row.agent, row.day, row.model));
   const projects = new Map<string, Project | null>();
   const projectFor = (row: UsageIndexRow) => {
-    const cwd = sessions.get(row.sessionId)?.cwd ?? row.cwd ?? "";
+    const cwd = sessions.get(row.sessionId)!.cwd ?? row.cwd ?? "";
     if (!projects.has(cwd)) projects.set(cwd, projectOf(cwd));
     return projects.get(cwd)!;
   };
-  const cells = new Map<string, Tokens & { agent: string; day: string; model: string | null; cost: number }>();
-  const add = (agent: string, day: string, model: string | null, usage: Tokens & { cost: number }) => {
-    const key = keyOf(agent, day, model ?? "");
-    const cell = cells.get(key) ?? { agent, day, model, cost: 0, ...noTokens() };
-    cell.cost += usage.cost;
-    for (const bucket of buckets) cell[bucket] += usage[bucket];
-    cells.set(key, cell);
-  };
-  for (const day of data.daily) {
-    for (const source of day.agents?.length ? day.agents : [day]) {
-      const rest = { ...source, cost: source.totalCost };
-      for (const model of source.modelBreakdowns) {
-        add(source.agent, day.period, model.modelName || null, model);
-        rest.cost = Math.max(0, rest.cost - model.cost);
-        for (const bucket of buckets) rest[bucket] = Math.max(0, rest[bucket] - model[bucket]);
-      }
-      // The day's total holds even where ccusage did not break all of it down by model.
-      if (allTokens(rest) > 0) add(source.agent, day.period, null, rest);
-    }
-  }
   const everything = scope.providers.length === 0 && scope.modelFamilies.length === 0;
   const shown = scope.cache === "include" ? allTokens : (row: Tokens) => row.inputTokens + row.outputTokens;
   const facts: Fact[] = [];
   let explained = true;
-  for (const [key, cell] of cells) {
+  for (const [key, cell] of dailyCells(data)) {
     const model = cell.model && familyToken(cell.agent, familyOf(cell.model));
     if (!everything && !scope.providers.includes(providerFromAgent(cell.agent) ?? OTHER_PROVIDER) && !(model && scope.modelFamilies.includes(model))) continue;
     const rows = indexed.get(key) ?? [];
-    const priced = cell.cost > 0 && !(cell.model && unpriced.has(cell.model)) && providerFromAgent(cell.agent) !== "warp";
+    const missingPrice = Boolean(cell.model && unpriced.has(cell.model));
+    const priced = cell.cost > 0 && !missingPrice && providerFromAgent(cell.agent) !== "warp";
     const parts = reconcile(cell, rows);
-    const costs = split(Math.round(cell.cost * 1e6), parts.map(costWeight(cell, cell.model ? data.rateCard.models[cell.model] : null)));
+    const costs = splitCost(cell, parts, (cell.model && data.rateCard.models[cell.model]) || null, missingPrice,
+      rows.map((row) => sessions.get(row.sessionId)!.modelBreakdowns.find((own) => own.modelName === cell.model)));
     parts.forEach((part, index) => {
       const [tokens, cost, row] = [allTokens(part), costs[index]!, rows[index]];
       if (tokens === 0 && cost === 0) return;
       if (!row) explained = false;
-      if (scope.pathTag !== "all" && !(row && sessions.get(row.sessionId)?.pathTags.includes(scope.pathTag))) return;
+      if (scope.pathTag !== "all" && !(row && sessions.get(row.sessionId)!.pathTags.includes(scope.pathTag))) return;
       facts.push({
         day: cell.day, agent: cell.agent, model, sessionId: row?.sessionId ?? null, project: row ? projectFor(row) : null, effort: row?.effort ?? null,
         value: scope.metric === "cost" ? cost : shown(part), tokens, rated: priced ? { tokens, cost, cacheRead: part.cacheReadTokens } : null,
       });
     });
   }
-  return { facts, explained, listed: new Set(sessions.keys()) };
+  return { facts, explained };
 }
 
 const sumOf = (facts: Fact[]) => facts.reduce((sum, fact) => sum + fact.value, 0);
@@ -266,12 +284,11 @@ export function concentration(totals: number[], whole: number) {
 
 /** Stands for usage without a project or model among real keys, which are never empty. */
 const unmatchedKey = "";
-const effortKey = (fact: Fact) => fact.sessionId === null ? null : fact.effort ?? "unknown";
 const dimensionKeys: Record<ExplorationDimension, (fact: Fact) => string | null | undefined> = {
   project: (fact) => fact.project?.key,
   model: (fact) => fact.model,
   session: (fact) => fact.sessionId,
-  effort: effortKey,
+  effort: (fact) => fact.effort,
 };
 
 /** Activity is any use of tokens, so what it finds does not depend on the metric, prices or cache. */
@@ -288,7 +305,7 @@ export function buildExploration(data: DashboardData, scope: ExplorationScope, e
   const known = detail !== "off";
   // A path tag belongs to a session, so without sessions there is nothing honest to total.
   const facts = known || scope.pathTag === "all" ? collection.facts : [];
-  const inMetric = (value: number) => scope.metric === "cost" ? value / 1e6 : value;
+  const inMetric = (value: number) => scope.metric === "cost" ? value / dollar : value;
 
   const collected = availableDateRange(data.daily);
   const wanted = collected && scope.selected ? {
@@ -300,7 +317,10 @@ export function buildExploration(data: DashboardData, scope: ExplorationScope, e
   const inDates = dates ? within(dates) : [];
   const covered = (range: ExplorationDates, rows: Fact[]): ExplorationCoverage => {
     const total = sumOf(rows);
-    return { ...range, total: inMetric(total), matched: scope.pathTag === "all" && total > 0 ? sumOf(rows.filter((fact) => fact.sessionId !== null)) / total : null };
+    return {
+      ...range, total: inMetric(total), activeDays: new Set(rows.map((fact) => fact.day)).size,
+      placed: known && scope.pathTag === "all" && total > 0 ? sumOf(rows.filter((fact) => fact.project)) / total : null,
+    };
   };
 
   const projectLabels = new Map(facts.flatMap((fact) => fact.project ? [[fact.project.key, fact.project.label] as const] : []));
@@ -310,11 +330,9 @@ export function buildExploration(data: DashboardData, scope: ExplorationScope, e
     const parts = order.slice(0, partLimit).map(([key, value]) => {
       if (dimension === "session") {
         const own = rows.filter((fact) => fact.sessionId === key);
-        return { key, label: folderOf(own[0]!), detail: mainModel(own), value: inMetric(value), listed: collection.listed.has(key) };
+        return { key, label: folderOf(own[0]!), detail: mainModel(own), value: inMetric(value) };
       }
-      const label = dimension === "project" ? projectLabels.get(key)!
-        : dimension === "model" ? familyTokenLabel(key)
-          : key === "unknown" ? "Not recorded" : effortLabel(key);
+      const label = dimension === "project" ? projectLabels.get(key)! : dimension === "model" ? familyTokenLabel(key) : effortLabel(key);
       return { key, label, value: inMetric(value) };
     });
     return {
@@ -374,7 +392,7 @@ export function buildExploration(data: DashboardData, scope: ExplorationScope, e
     const { from, to, days } = activitySpan(rows);
     return {
       sessionId, from, to, project: folderOf(rows[0]!), model: mainModel(rows), value: inMetric(sumOf(rows)),
-      days: days.map(([date, value]) => ({ date, value: inMetric(value) })), listed: collection.listed.has(sessionId),
+      days: days.map(([date, value]) => ({ date, value: inMetric(value) })),
     };
   };
   const multiDay = (): ExplorationReport["multiDay"] => {
@@ -382,7 +400,7 @@ export function buildExploration(data: DashboardData, scope: ExplorationScope, e
     const attributed = [...sessionTotals.values()].reduce((sum, value) => sum + value, 0);
     return {
       count: long.length, of: bySession.length,
-      share: attributed > 0 ? long.reduce((sum, row) => sum + sumOf(row.rows), 0) / attributed : 0,
+      share: attributed > 0 ? long.reduce((sum, row) => sum + sumOf(row.rows), 0) / attributed : null,
       longest: Math.max(0, ...long.map((row) => row.days)),
       sessions: long.sort((a, b) => b.days - a.days || sumOf(b.rows) - sumOf(a.rows)).slice(0, sessionLimit).map((row) => describe(row.id, row.rows)),
     };
@@ -405,7 +423,7 @@ export function buildExploration(data: DashboardData, scope: ExplorationScope, e
       ? bySession.map(([id, rows]) => ({ id, rows, value: sumOf(rows) })).filter((row) => row.value > 0).sort((a, b) => b.value - a.value).slice(0, largestLimit).map((row) => describe(row.id, row.rows))
       : null,
     multiDay: known ? multiDay() : null,
-    rhythm: known && dates ? workingRhythm(evidence.slots, facts, dates, timeZone) : null,
+    rhythm: known && dates ? workingRhythm(data, scope, evidence.slots, facts, dates, timeZone) : null,
 
     periods,
     rate: ratePoints(facts, collected),
@@ -418,7 +436,8 @@ function calendarBuckets(range: ExplorationDates, bucket: "day" | "week" | "mont
   const buckets: ExplorationDates[] = [];
   for (let from = range.from;;) {
     const to = calendarPeriod(from, bucket)?.to;
-    if (!to || to >= range.to) return [...buckets, { from, to: range.to }];
+    // The last week of the calendar ends past the last date a key can hold.
+    if (!validDateKey(to) || to >= range.to) return [...buckets, { from, to: range.to }];
     buckets.push({ from, to });
     from = shiftDateKey(to, 1);
   }
@@ -434,8 +453,8 @@ function ratePoints(facts: Fact[], dates: ExplorationDates | null): ExplorationR
       const sum = (part: keyof NonNullable<Fact["rated"]>) => rows.reduce((total, fact) => total + fact.rated![part], 0);
       const [tokens, cost, model] = [sum("tokens"), sum("cost"), topModel(rows, byTokens)];
       return {
-        ...range, tokens, cost: cost / 1e6,
-        perMillion: tokens > 0 ? cost / tokens : null,
+        ...range, tokens, cost: cost / dollar,
+        perMillion: tokens > 0 ? cost / dollar / tokens * 1e6 : null,
         cacheReadShare: tokens > 0 ? sum("cacheRead") / tokens : null,
         topModel: model ? familyTokenLabel(model) : null,
       };
@@ -485,19 +504,28 @@ function modelAdoption(facts: Fact[], collected: ExplorationDates | null, inMetr
   return { bucket, buckets, models: models.sort((a, b) => a.from.localeCompare(b.from) || a.to.localeCompare(b.to)), more: groups.length - models.length };
 }
 
-function workingRhythm(slots: ActivitySlot[], facts: Fact[], dates: ExplorationDates, timeZone: string): ExplorationReport["rhythm"] {
-  const used = new Set(facts.map((fact) => `${fact.sessionId}\0${fact.day}`));
+function workingRhythm(
+  data: DashboardData, scope: ExplorationScope, slots: ActivitySlot[], facts: Fact[], dates: ExplorationDates, timeZone: string,
+): ExplorationReport["rhythm"] {
+  const sessions = new Map(data.sessions.map((session) => [session.sessionId, session]));
   const days = new Map<number, string>();
   const dayOf = (startAt: number) => {
     if (!days.has(startAt)) days.set(startAt, dateKeyInTimeZone(new Date(startAt), timeZone)!);
     return days.get(startAt)!;
   };
-  // Records do not name a model, so a filter keeps the days on which a session used it.
-  const own = slots.filter((slot) => used.has(`${slot.sessionId}\0${dayOf(slot.startAt)}`));
+  // As with usage, a session that has left ccusage's totals counts nowhere.
+  const recorded = slots.filter((slot) => sessions.has(slot.sessionId));
+  // Records name no model, so a model keeps the days on which a session used it. Warp's usage has no
+  // days of its own: it is all dated by the conversation's last one.
+  const dayKey = (sessionId: string | null, provider: string | null, day: string) => provider === "warp" ? sessionId : `${sessionId}\0${day}`;
+  const used = new Set(facts.map((fact) => dayKey(fact.sessionId, providerFromAgent(fact.agent), fact.day)));
+  const everyAgent = scope.providers.length === 0 && scope.modelFamilies.length === 0;
+  const own = recorded.filter((slot) => (scope.pathTag === "all" || sessions.get(slot.sessionId)!.pathTags.includes(scope.pathTag))
+    && (everyAgent || scope.providers.includes(slot.provider) || used.has(dayKey(slot.sessionId, slot.provider, dayOf(slot.startAt)))));
   if (!own.length) return null;
-  // From every slot: a filter must not make its own quiet days look like missing records.
+  // From every record: a filter must not make its own quiet days look like missing ones.
   const first = new Map<ActivitySlot["provider"], number>(own.map((slot) => [slot.provider, slot.startAt]));
-  for (const { provider, startAt } of slots) if (startAt < (first.get(provider) ?? -Infinity)) first.set(provider, startAt);
+  for (const { provider, startAt } of recorded) if (startAt < (first.get(provider) ?? -Infinity)) first.set(provider, startAt);
   const grid = Array.from({ length: 7 }, () => Array<number>(24).fill(0));
   let [active, parallel, peak] = [0, 0, { sessions: 0, at: 0 }];
   for (const [startAt, together] of [...groupBy(own, (slot) => slot.startAt)].sort((a, b) => a[0] - b[0])) {

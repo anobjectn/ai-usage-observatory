@@ -178,6 +178,27 @@ test("rate changes, withheld prices and index deletion invalidate conditional re
   }
 });
 
+test("exploration answers a conditional read until its scope, prices or index change", async () => {
+  db.run("SAVEPOINT exploration_etag");
+  try {
+    const first = await request("/api/exploration?metric=cost");
+    expect(first.status).toBe(200);
+    expect(await first.json()).toMatchObject({ metric: "cost", detail: "off", indexed: false, history: { activeDays: 1 } });
+    const tag = first.headers.get("etag")!;
+    const check = async (query = "metric=cost") => (await request(`/api/exploration?${query}`, "GET", undefined, { "if-none-match": tag })).status;
+    expect(await check()).toBe(304);
+    for (const query of ["metric=tokens", "metric=cost&providers=codex", "metric=cost&from=2026-01-01&to=2026-01-02", "metric=cost&cache=exclude"]) expect(await check(query)).toBe(200);
+    snapshot.unpricedModels.push("fixture");
+    expect(await check()).toBe(200);
+    snapshot.unpricedModels.pop();
+    setEffortEnabled(true);
+    expect(await check()).toBe(200);
+  } finally {
+    db.run("ROLLBACK TO exploration_etag");
+    db.run("RELEASE exploration_etag");
+  }
+});
+
 test("the insights ETag changes when pending activity changes the phase at the same index version", async () => {
   const catalog = getEffortCatalog();
   db.run("SAVEPOINT insights_phase");

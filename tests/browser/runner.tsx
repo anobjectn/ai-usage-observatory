@@ -187,6 +187,13 @@ await test("starting points open a narrower view, survive Back, and fail apart f
   let failing = false;
   let hold: Promise<void> | null = null;
   window.fetch = (async (input, init) => {
+    if (String(input).startsWith("/api/dashboard")) {
+      // A second project whose name contains the linked one's.
+      const body = await (await originalFetch(input, { ...init, headers: {} })).json() as DashboardData;
+      const trend = body.daily.map((row) => ({ ...row, date: row.period }));
+      const projects = ["/fixture/project", "/fixture/project-two"].map((name) => ({ name, tokens: 1, cost: 1, sessions: 1, models: ["gpt-fixture"], trend }));
+      return Response.json({ ...body, projects } satisfies DashboardData);
+    }
     if (!String(input).startsWith("/api/exploration")) return originalFetch(input, init);
     if (failing) return new Response(null, { status: 503 });
     await hold;
@@ -211,7 +218,10 @@ await test("starting points open a narrower view, survive Back, and fail apart f
     await waitFor(() => Boolean(document.querySelector<HTMLInputElement>(".project-controls .search input")), "Projects did not open");
     assert(params().get("view") === "projects" && params().get("from") === day && params().get("to") === day, "The project opened on other dates");
     const search = document.querySelector<HTMLInputElement>(".project-controls .search input")!;
-    assert(search.value === "project", "Projects did not search for the linked project");
+    const listed = () => [...document.querySelectorAll(".project-card h3")].map((name) => name.textContent).join();
+    assert(search.value === "project" && listed() === "project", `The link opened other projects: ${listed()}`);
+    enter(".project-controls .search input", "projec");
+    await waitFor(() => listed().includes("project-two"), "Typing did not search project names");
     enter(".project-controls .search input", "other");
     await waitFor(() => !params().has("project"), "A new search kept the linked project in the address");
     history.back();
@@ -292,6 +302,7 @@ await test("Data shows one topic at a time and states the dates of each group", 
     history.replaceState(null, "", "?view=sources&range=7#model-breakdown");
     window.dispatchEvent(new PopStateEvent("popstate"));
     await waitFor(() => open() === "Models & cost" && document.activeElement?.id === "model-breakdown", "An old anchor does not reach its panel");
+    assert(!location.hash && params().get("topic") === "models", "A reload after an old anchor opens another topic");
 
     const search = () => document.querySelector<HTMLInputElement>(".project-controls .search input")?.value;
     history.replaceState(null, "", "?view=projects&project=first");
@@ -2594,7 +2605,7 @@ await test("disabled insights clear open quota details before the status poll", 
   await state("efficiency");
   history.replaceState({}, "", "?view=sources&topic=models&range=7");
   window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-    if (holdStatus && input === "/api/effort/status") return new Response(null, { status: 503 });
+    if (holdStatus && (input === "/api/effort/status" || String(input).startsWith("/api/exploration"))) return new Response(null, { status: 503 });
     if (input === "/api/dashboard") return Response.json({ ...await (await originalFetch(input)).json(), daily: [] });
     return originalFetch(input, init);
   }) as typeof window.fetch;
@@ -2602,6 +2613,9 @@ await test("disabled insights clear open quota details before the status poll", 
     appRoot.render(<App />);
     await waitFor(() => Boolean(document.querySelector(".agent-effort") && document.querySelector(".effort-board tbody tr")),
       "Missing effort evidence before disabling");
+    const explored = () => document.querySelectorAll('[data-topic="time"] [data-panel]').length;
+    click(topicLink("time"));
+    await waitFor(() => explored() > 0, "Missing starting points before disabling");
     click(topicLink("review"));
     await waitFor(() => Boolean(document.querySelector(".pattern-examples summary")), "Missing examples");
     assert(document.querySelector(".pattern .overline")?.textContent?.includes("Last 7 days"), "Lost preset without daily totals");
@@ -2642,6 +2656,21 @@ await test("disabled insights clear open quota details before the status poll", 
     await waitFor(() => Boolean(document.querySelector(".source-list")), "Sources did not open");
     assert(!document.querySelector(".effort-index-actions") && document.body.textContent?.includes("Waiting for the latest privacy settings."),
       "Old indexing controls survived a cross-tab change");
+    const failed = () => Boolean(document.querySelector('[data-topic="time"] .exploration [role=alert]'));
+    click(topicLink("time"));
+    await waitFor(failed, "The failed read is not shown");
+    assert(explored() === 0, "Projects and sessions from the index survived disabling");
+    const enabled = await originalFetch("/api/effort/settings", {
+      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enabled: true }),
+    });
+    assert(enabled.ok, "Could not enable indexing");
+    click(topicLink("review"));
+    await waitFor(() => Boolean(document.querySelector(".rule-chips button:not(.active):enabled")), "No rule to choose");
+    click(".rule-chips button:not(.active):enabled");
+    await waitFor(() => document.querySelector(".finding-results")?.getAttribute("aria-busy") === "false" && !document.body.textContent?.includes("Effort indexing is off"), "Indexing did not come back");
+    click(topicLink("time"));
+    await waitFor(failed, "The failed read is not shown after enabling");
+    assert(explored() === 0, "What indexing had supplied before came back without a new read");
   } finally {
     appRoot.unmount();
     history.replaceState({}, "", previousUrl);

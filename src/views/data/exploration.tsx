@@ -10,7 +10,7 @@ import { useConditional } from "../../hooks/use-effort";
 import { dateKeyInTimeZone } from "../../reporting-time";
 import { dateRangeLabel, type DateRange } from "../../time-range";
 import type {
-  DashboardData, EffortIndexStatus, ExplorationBreakdown, ExplorationChange, ExplorationDimension, ExplorationMetric, ExplorationPart, ExplorationPeriod,
+  DashboardData, ExplorationBreakdown, ExplorationChange, ExplorationDimension, ExplorationMetric, ExplorationPart, ExplorationPeriod,
   ExplorationReport,
 } from "../../types";
 import { Segmented } from "../chrome";
@@ -23,6 +23,9 @@ export const amount = (value: number, metric: ExplorationMetric) =>
   metric === "tokens" ? formatCompact(value) : value >= 1000 ? `$${formatCompact(value)}` : formatMoney(value);
 /** For what is listed because it was active: without a cost, it has no price rather than a price of zero. */
 export const activeAmount = (value: number, metric: ExplorationMetric) => metric === "cost" && value === 0 ? "no price" : amount(value, metric);
+/** Why a figure is empty although there was activity. */
+export const unmeasured = (metric: ExplorationMetric) =>
+  metric === "cost" ? "None of this usage has a price." : "None of this usage has tokens outside the cache, which is hidden.";
 export const share = (part: number, whole: number) => {
   const percent = whole > 0 ? part / whole * 100 : 0;
   return percent > 0 && percent < 1 ? "<1%" : percent > 99 && percent < 100 ? ">99%" : `${Math.round(percent)}%`;
@@ -69,12 +72,15 @@ export function RankedParts({ parts, whole, metric, nameOf, note }: {
 const dimensionNames: Record<ExplorationDimension, [one: string, many: string]> = {
   project: ["project", "projects"], model: ["model", "models"], session: ["session", "sessions"], effort: ["effort level", "effort levels"],
 };
+const unknownNames: Record<ExplorationDimension, string> = {
+  project: "not matched to a project", model: "without a model name", session: "not matched to a session", effort: "no effort recorded",
+};
 
 function breakdownNote(breakdown: ExplorationBreakdown, by: ExplorationDimension, whole: number) {
   const more = breakdown.count - breakdown.parts.length;
   return [
     more > 0 ? `${count(more, "other")} · ${share(breakdown.rest, whole)}` : null,
-    breakdown.unmatched > 0 ? `not matched to a ${dimensionNames[by][0]} · ${share(breakdown.unmatched, whole)}` : null,
+    breakdown.unmatched > 0 ? `${unknownNames[by]} · ${share(breakdown.unmatched, whole)}` : null,
   ].filter(Boolean).join("; ") || null;
 }
 
@@ -89,7 +95,7 @@ function PeriodCard({ period, by, report, openers }: { period: ExplorationPeriod
   const nameOf = (part: ExplorationPart) =>
     shownBy === "project" ? <SelectionLink to={{ view: "projects", range, project: part.label }} onOpen={openers.onOpen}>{part.label}</SelectionLink>
       : shownBy === "model" ? <SelectionLink to={{ view: "explorer", range, agent: [entryOf(part.key)] }} onOpen={openers.onOpen}>{part.label}</SelectionLink>
-        : shownBy === "session" && part.listed ? <SessionLink id={part.key} onOpenSession={openers.onOpenSession}>{part.label}</SessionLink>
+        : shownBy === "session" ? <SessionLink id={part.key} onOpenSession={openers.onOpenSession}>{part.label}</SessionLink>
           : part.label;
   return (
     <section className="period-card">
@@ -130,7 +136,7 @@ function BiggestPeriods({ report, by, onBy, openers }: { report: ExplorationRepo
         </div>
       )}
       <footer>
-        {report.periods.length === 0 ? "Your history is too short to compare one period with another." : <>
+        {!report.history!.total ? unmeasured(report.metric) : report.periods.length === 0 ? "Your history is too short to compare one period with another." : <>
           Periods can start on any day, so a busy stretch is never cut in half by a calendar week or month.
           {missing.length > 0 && ` Your history is too short to compare spans of ${missing.map((days) => count(days, "day")).join(" or ")}.`}
         </>}
@@ -170,11 +176,13 @@ function WhatChanged({ report, allTime, today, openers }: { report: ExplorationR
     const { from, to } = row.current > 0 ? changes!.current : changes!.previous;
     return { from, to };
   };
+  const measured = changes && (changes.current.value > 0 || changes.previous.value > 0);
   return (
     <Panel name="changes" wide icon={<ArrowLeftRight aria-hidden="true" />} overline="WHAT CHANGED"
       title={changes ? <>{dateRangeLabel(changes.current)} against {dateRangeLabel(changes.previous)}</> : "The selected dates against the period before"}
-      controls={changes && <span className="measure-chip">{amount(changes.previous.value, metric)} → {amount(changes.current.value, metric)}</span>}>
-      {!changes ? <p>{report.dates ? "Nothing was collected before these dates, so there is no earlier period to compare." : "Nothing was collected in these dates."}</p> : (
+      controls={measured && <span className="measure-chip">{amount(changes.previous.value, metric)} → {amount(changes.current.value, metric)}</span>}>
+      {!changes ? <p>{report.dates ? "Nothing was collected before these dates, so there is no earlier period to compare." : "Nothing was collected in these dates."}</p>
+        : !measured ? <p>Neither period has any {metric === "cost" ? "cost" : "tokens to show"}.</p> : (
         <>
           <div className="change-columns">
             {changes.projects && (
@@ -205,7 +213,7 @@ export type ExplorationFilters = {
 };
 
 /** The history report behind Time, Projects & sessions, and part of Models & cost. */
-export function useExploration({ dateRange, providers, modelFamilies, pathTag, showCache }: ExplorationFilters, data: DashboardData, indexStatus: EffortIndexStatus | null, enabled: boolean) {
+export function useExploration({ dateRange, providers, modelFamilies, pathTag, showCache }: ExplorationFilters, data: DashboardData, index: { version?: number; phase?: string; disabled: boolean }, enabled: boolean) {
   const [view, setView] = useState(savedExplorationView);
   const change = (next: Partial<ExplorationView>) => {
     setView({ ...view, ...next });
@@ -219,14 +227,18 @@ export function useExploration({ dateRange, providers, modelFamilies, pathTag, s
   if (providers.length) params.set("providers", providers.join(","));
   if (modelFamilies.length) params.set("modelFamilies", modelFamilies.join(","));
   const url = `/api/exploration?${params}`;
-  const { data: loaded, error, load, loadedUrl } = useConditional<ExplorationReport>(enabled ? url : null);
-  useEffect(() => { void load(); }, [load, data.collectedAt, indexStatus?.indexVersion, indexStatus?.phase]);
-  // Turning indexing off must drop what it supplied, even if the next read fails.
-  const report = indexStatus?.enabled === false && loaded?.indexed ? null : loaded;
-  // The dates the report answers. They stay with it while another selection loads, or fails to.
+  const { data: loaded, error, load, drop, loadedUrl } = useConditional<ExplorationReport>(enabled ? url : null);
+  // Turning indexing off, or deleting the index, drops what it supplied for good, even if the next
+  // read fails or indexing comes back first. This must run before that read.
+  const revoked = index.disabled && loaded?.indexed;
+  useEffect(() => { if (revoked) drop(); }, [revoked, drop]);
+  useEffect(() => { void load(); }, [load, data.collectedAt, index.version, index.phase, index.disabled]);
+  // Another selection's report stays while this one's loads, but not once that has failed.
+  const report = revoked || (error && loadedUrl !== url) ? null : loaded;
+  // The dates the report answers.
   const asked = new URLSearchParams(loadedUrl?.split("?")[1]);
   const range = asked.has("from") ? { from: asked.get("from")!, to: asked.get("to")! } : null;
-  return { report, range, error, retry: load, updating: !error && loadedUrl !== url, view, change, pathTag, agentFilter: providers.length > 0 };
+  return { report, range, error, retry: load, updating: !error && loadedUrl !== url, view, change, pathTag, agents: providers.length > 0, models: modelFamilies.length > 0 };
 }
 
 export type ExplorationState = ReturnType<typeof useExploration>;
@@ -245,7 +257,7 @@ export function MeasureControl({ exploration: { report, updating, view, change }
  * in for them until then: what needs no report. */
 export function ExplorationPanels({ exploration, without, children }: { exploration: ExplorationState; without?: ReactNode; children: (report: ExplorationReport) => ReactNode }) {
   const { report, error, retry, updating, pathTag } = exploration;
-  const shown = report && report.adoption.models.length > 0 ? report : null;
+  const shown = report?.history?.activeDays ? report : null;
   return (
     <div className="exploration" aria-busy={updating}>
       {error && (
@@ -264,8 +276,8 @@ export function ExplorationPanels({ exploration, without, children }: { explorat
 /** What the effort index leaves unknown about projects, sessions and effort. */
 function IndexNotice({ report, onOpenTopic }: { report: ExplorationReport; onOpenTopic: OpenTopic }) {
   const partial = [
-    { of: "the selected dates", ...report.dates }, { of: "all history", ...report.history },
-  ].flatMap(({ of, matched }) => typeof matched === "number" && matched < 0.97 ? `${share(matched, 1)} of ${of}` : []);
+    { of: "the selected dates", placed: report.dates?.placed ?? 1 }, { of: "all history", placed: report.history?.placed ?? 1 },
+  ].filter(({ placed }) => placed < 1);
   return (
     <>
       {report.detail === "off" && (
@@ -276,25 +288,27 @@ function IndexNotice({ report, onOpenTopic }: { report: ExplorationReport; onOpe
       )}
       {report.detail === "failed" && <p className="exploration-notice">The last indexing run failed, so projects and sessions may be out of date.</p>}
       {report.detail === "indexing" && <p className="exploration-notice">Indexing is still running. Projects and sessions fill in as it finishes.</p>}
-      {report.detail !== "off" && partial.length > 0 && (
-        <p className="exploration-notice">Only part of this usage matches a recorded session: {partial.join(", ")}. Lists of projects and sessions leave out the rest.</p>
+      {partial.length > 0 && (
+        <p className={partial.some(({ placed }) => placed < 0.97) ? "exploration-notice" : "exploration-note"}>
+          A project is known for {partial.map(({ of, placed }) => `${share(placed, 1)} of ${of}`).join(" and ")}. The rest matches no recorded session, or one without a folder.
+        </p>
       )}
     </>
   );
 }
 
 /** Where an opened view counts more, or on other days, than the figure that links to it. */
-const LinkNote = ({ exploration: { agentFilter, pathTag } }: { exploration: ExplorationState }) => (
+const LinkNote = ({ exploration: { agents, models, pathTag } }: { exploration: ExplorationState }) => (
   <p className="exploration-note">
     Projects, and project lists in Explorer, date a whole session by its last day, so their daily figures can differ.
-    {(agentFilter || pathTag !== "all") && " Projects ignores the Agent and Path filters."}
-    {agentFilter && " A model opens for every agent that ran it."}
+    {(agents || models || pathTag !== "all") && " Projects ignores the Agent and Path filters."}
+    {agents && " A model opens for every agent that ran it."}
   </p>
 );
 
 type TopicProps = Openers & { data: DashboardData; dateRange: DateRange | null; exploration: ExplorationState; onOpenTopic: OpenTopic };
 
-export function TimeTopic({ data, dateRange, exploration, onOpenTopic, ...openers }: TopicProps) {
+export function TimeTopic({ data, exploration, onOpenTopic, ...openers }: TopicProps) {
   return (
     <>
       <TopicHead controls={<MeasureControl exploration={exploration} />}>When you used the most, what changed, and which hours you work.</TopicHead>
@@ -303,8 +317,8 @@ export function TimeTopic({ data, dateRange, exploration, onOpenTopic, ...opener
           <IndexNotice report={report} onOpenTopic={onOpenTopic} />
           <SelectedDates range={exploration.range ?? report.dates} counts="usage">
             <div className="measure-grid">
-              <WhatChanged report={report} allTime={!dateRange} today={dateKeyInTimeZone(data.collectedAt, data.timeZone)} openers={openers} />
-              {report.rhythm && <WorkingRhythm rhythm={report.rhythm} from={report.dates!.from} timeZone={data.timeZone} />}
+              <WhatChanged report={report} allTime={!exploration.range} today={dateKeyInTimeZone(data.collectedAt, data.timeZone)} openers={openers} />
+              {report.rhythm && <WorkingRhythm rhythm={report.rhythm} from={report.dates!.from} timeZone={data.timeZone} wholeDays={exploration.models} />}
             </div>
           </SelectedDates>
           <AllHistory range={report.history}>
@@ -328,7 +342,7 @@ export function WorkTopic({ exploration, onOpenTopic, onOpen, onOpenSession }: T
         <>
           <IndexNotice report={report} onOpenTopic={onOpenTopic} />
           <SelectedDates range={exploration.range ?? report.dates} counts="usage">
-            {report.concentration.length === 0 ? <p className="data-empty">No usage in these dates.</p> : (
+            {!report.dates?.activeDays ? <p className="data-empty">No usage in these dates.</p> : (
               <div className="measure-grid">
                 <ActivityConcentration report={report} openers={openers} />
                 {report.multiDay && report.multiDay.of > 0 && <LongSessions report={report} openers={openers} />}

@@ -1,47 +1,117 @@
 import { expect, test } from "bun:test";
 import { createElement, type ComponentProps } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { DashboardData, ExplorationReport, ExplorationSession } from "./types";
-import { WorkTopic } from "./views/data/exploration";
-import { LongSessions } from "./views/data/exploration-history";
+import type { DashboardData, ExplorationReport, ExplorationSession, QuotaHistory } from "./types";
+import { AllowanceTopic } from "./views/data/allowance";
+import { TimeTopic, WorkTopic } from "./views/data/exploration";
+import { LongSessions, ModelAdoption } from "./views/data/exploration-history";
+import { SelectedDates } from "./views/data/layout";
 
 const openers = { onOpen: () => {}, onOpenSession: () => {} };
 const session = (overrides: Partial<ExplorationSession> = {}): ExplorationSession => ({
-  sessionId: "s1", from: "2026-01-01", to: "2026-01-02", project: "app", model: "claude-opus-5", value: 20, listed: true,
+  sessionId: "s1", from: "2026-01-01", to: "2026-01-02", project: "app", model: "claude-opus-5", value: 20,
   days: [{ date: "2026-01-01", value: 10 }, { date: "2026-01-02", value: 10 }], ...overrides,
 });
-const dates = { from: "2026-01-01", to: "2026-01-31", total: 20, matched: 1 };
+const dates = { from: "2026-01-01", to: "2026-01-31", total: 20, activeDays: 2, placed: 1 };
 const report: ExplorationReport = {
   metric: "tokens", detail: "ready", indexed: true, dates, history: dates, changes: null, periods: [],
   concentration: [{ of: "sessions", count: 1, half: 1, topTenth: null }], largestSessions: [session()],
   multiDay: { count: 1, of: 1, share: 1, longest: 2, sessions: [session()] },
-  rhythm: null, rate: { bucket: "day", points: [] }, lifecycle: null,
-  adoption: { bucket: "week", buckets: [], models: [{ key: "claude-opus-5", label: "claude-opus-5" }], more: 0 } as unknown as ExplorationReport["adoption"],
+  rhythm: null, rate: { bucket: "day", points: [] }, lifecycle: null, adoption: { bucket: "week", buckets: [], models: [], more: 0 },
 };
+type State = ComponentProps<typeof WorkTopic>["exploration"];
+const topic = (Topic: typeof WorkTopic, changed: Partial<ExplorationReport> = {}, state: Partial<State> = {}) => renderToStaticMarkup(createElement(Topic, {
+  data: { collectedAt: "2026-01-31T12:00:00.000Z", timeZone: "UTC" } as DashboardData, dateRange: null, onOpenTopic: () => {}, ...openers,
+  exploration: {
+    report: { ...report, ...changed }, range: null, error: null, retry: async () => {}, updating: false,
+    view: { metric: "tokens", by: "project" }, change: () => {}, pathTag: "all", agents: false, models: false, ...state,
+  },
+})).replaceAll("&gt;", ">");
 
-test("the heading keeps the dates of the figures below it while other dates load or fail", () => {
-  const exploration: ComponentProps<typeof WorkTopic>["exploration"] = {
-    report, range: { from: "2026-01-01", to: "2026-01-31" }, error: "Server returned 503", retry: async () => {}, updating: false,
-    view: { metric: "tokens", by: "project" }, change: () => {}, pathTag: "all", agentFilter: false,
+test("headings and notes keep the dates of the figures below them while other dates load", () => {
+  const selected = { from: "2026-01-01", to: "2026-01-31" };
+  const changes: ExplorationReport["changes"] = {
+    current: { ...selected, value: 20 }, previous: { from: "2025-12-01", to: "2025-12-31", value: 10 }, previousComplete: true, projects: null, models: [],
   };
-  const markup = renderToStaticMarkup(createElement(WorkTopic, {
-    data: {} as DashboardData, dateRange: { from: "2026-03-01", to: "2026-03-02" }, exploration, onOpenTopic: () => {}, ...openers,
-  }));
-  expect(markup).toContain("31 days</b>");
-  expect(markup).not.toContain("Mar 1");
+  expect(topic(WorkTopic, {}, { range: selected, updating: true })).toContain("31 days</b>");
+  expect(topic(TimeTopic, { changes }, { range: selected, updating: true })).not.toContain("compares the latest 30 days");
+  expect(topic(TimeTopic, { changes })).toContain("compares the latest 30 days");
 });
 
-test("a long session's tiles fit their panel, and only a listed session is a link", () => {
+test("a long session's tiles fit their panel, and each opens its session", () => {
   const rows = (long: ExplorationSession) => renderToStaticMarkup(createElement(LongSessions, { report: { ...report, multiDay: { ...report.multiDay!, sessions: [long] } }, openers }));
   expect(rows(session())).toContain("--usage-columns:2\"");
   expect(rows(session({ to: "2026-09-07" }))).toContain("--usage-columns:250;--usage-gap:0\"");
   expect(rows(session())).toContain("session=s1");
-  expect(rows(session({ listed: false }))).not.toContain("session=s1");
 });
 
-test("activity without a price is not shown as free", () => {
-  const long = { ...report.multiDay!, sessions: [session({ value: 0 })] };
-  const markup = renderToStaticMarkup(createElement(LongSessions, { report: { ...report, metric: "cost", multiDay: long }, openers }));
-  expect(markup).toContain("<b>2 days</b> no price");
-  expect(markup).not.toContain("$0.00");
+test("usage without a price is shown as activity, not as free or as nothing", () => {
+  const coverage = { ...dates, total: 0, placed: null };
+  const unpriced: Partial<ExplorationReport> = {
+    metric: "cost", dates: coverage, history: coverage, concentration: [], largestSessions: [],
+    multiDay: { ...report.multiDay!, share: null, sessions: [session({ value: 0 })] },
+    changes: { current: { from: "2026-01-02", to: "2026-01-31", value: 0 }, previous: { from: "2025-12-03", to: "2026-01-01", value: 0 }, previousComplete: false, projects: [], models: [] },
+  };
+  const work = topic(WorkTopic, unpriced);
+  expect(work).toContain("<b>2 days</b> no price");
+  expect(work).toContain("None of this usage has a price.");
+  expect(work).not.toContain("No usage");
+  const time = topic(TimeTopic, unpriced);
+  expect(time).toContain("Neither period has any cost.");
+  expect(time).not.toContain("too short");
+  for (const markup of [work, time]) expect(markup).not.toContain("$0.00");
+  expect(topic(WorkTopic, { ...unpriced, metric: "tokens" })).toContain("tokens outside the cache");
+});
+
+test("usage without a model name still opens every topic", () => {
+  expect(topic(WorkTopic)).toContain("LONG-RUNNING SESSIONS");
+  expect(renderToStaticMarkup(createElement(ModelAdoption, { report, openers, controls: null }))).toContain("None of this usage names its model.");
+  expect(topic(WorkTopic, { dates: { ...dates, activeDays: 0 } })).toContain("No usage in these dates.");
+  expect(topic(WorkTopic, { history: { ...dates, activeDays: 0 } })).toContain("No usage matches these filters.");
+});
+
+test("missing projects are stated, never read as all active", () => {
+  const none = { total: 0, oneDay: 0, quiet: 0, fresh: 0, quietest: [], freshest: [] };
+  const markup = topic(WorkTopic, { lifecycle: none, history: { ...dates, placed: 0 } });
+  expect(markup).toContain("None of this usage matches a project.");
+  expect(markup).not.toContain("Every project was active");
+  expect(markup).toContain('class="exploration-notice">A project is known for 0% of all history.');
+  // A small gap is still stated, but quietly.
+  expect(topic(WorkTopic, { dates: { ...dates, placed: 0.99 }, history: { ...dates, placed: 0.997 } }))
+    .toContain('class="exploration-note">A project is known for 99% of the selected dates and >99% of all history.');
+  expect(topic(WorkTopic)).not.toContain("A project is known");
+});
+
+test("effort that was not recorded is named as such", () => {
+  const effort = { count: 1, parts: [{ key: "high", label: "High", value: 10 }], rest: 0, unmatched: 10 };
+  const periods = [{ days: 1, from: "2026-01-01", to: "2026-01-01", value: 20, next: [], breakdowns: { project: null, model: effort, session: null, effort } }];
+  const markup = topic(TimeTopic, { periods }, { view: { metric: "tokens", by: "effort" } });
+  expect(markup).toContain("no effort recorded · 50%");
+  expect(markup).toContain("1 effort level");
+});
+
+test("the note about linked views follows each part of the Agent filter", () => {
+  const [projects, everyAgent] = ["Projects ignores the Agent and Path filters.", "A model opens for every agent"];
+  expect(topic(WorkTopic)).not.toContain(projects);
+  expect(topic(WorkTopic, {}, { models: true })).toContain(projects);
+  expect(topic(WorkTopic, {}, { models: true })).not.toContain(everyAgent);
+  expect(topic(WorkTopic, {}, { agents: true })).toContain(everyAgent);
+});
+
+test("a date filter without collected days is named, not called empty", () => {
+  const heading = (selection?: string) => renderToStaticMarkup(createElement(SelectedDates, { range: null, selection, counts: "sessions", children: null }));
+  expect(heading("Last 7 days")).toContain("<b>Last 7 days</b>");
+  expect(heading()).toContain("<b>No usage yet</b>");
+});
+
+test("quota history ends on its last record of any kind", () => {
+  const at = (date: string) => Date.parse(`${date}T12:00:00.000Z`);
+  const history: QuotaHistory = {
+    available: true, trackingSince: at("2026-01-01"), series: [],
+    windows: [{ provider: "codex", window: "weekly", reachedCount: 1, lastReachedAt: at("2026-02-01"), reachedAt: [at("2026-02-01")] }],
+    codexBankedResets: { usedCount: 1, used: [{ id: "r", title: "Reset", usedAt: at("2026-03-17") }] },
+  };
+  const data = { timeZone: "UTC", quotas: { available: false, history }, warp: { daily: [], available: false } } as unknown as DashboardData;
+  const analysis = { insights: null, error: null, facets: {}, onFacets: () => {} } as unknown as ComponentProps<typeof AllowanceTopic>["analysis"];
+  expect(renderToStaticMarkup(createElement(AllowanceTopic, { data, analysis, onUpdateWebCredits: () => {} }))).toContain("76 days</b>");
 });

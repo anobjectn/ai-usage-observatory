@@ -863,14 +863,15 @@ export function Projects({
   onOpenSession: (sessionId: string) => void;
 }) {
   const [openProject, setOpenProject] = useState<string | null>(null);
-  const [query, setQueryText] = useState(projectFromUrl);
+  // A link names one project, so it must not also list those whose name or model contains it.
+  const [{ query, linked }, setSearch] = useState(() => ({ query: projectFromUrl(), linked: true }));
   const setQuery = (next: string) => {
-    setQueryText(next);
+    setSearch({ query: next, linked: false });
     forgetProjectInUrl();
   };
   // Browser history can go from one linked project to another while this view stays open.
   useEffect(() => {
-    const follow = () => setQueryText(projectFromUrl());
+    const follow = () => setSearch({ query: projectFromUrl(), linked: true });
     window.addEventListener("popstate", follow);
     return () => window.removeEventListener("popstate", follow);
   }, []);
@@ -906,11 +907,9 @@ export function Projects({
       "name" | "tokens" | "cost" | "sessions",
       "asc" | "desc",
     ];
-    const matches = scopedProjects.filter((project) =>
-      `${project.label} ${project.models.join(" ")}`
-        .toLowerCase()
-        .includes(query.trim().toLowerCase()),
-    );
+    const wanted = query.trim().toLowerCase();
+    const matches = scopedProjects.filter((project) => linked && wanted ? project.key === wanted
+      : `${project.label} ${project.models.join(" ")}`.toLowerCase().includes(wanted));
     return [...matches].sort((left, right) => {
       const value = (project: GroupedProjectSummary): string | number =>
         key === "name" ? project.label : project[key];
@@ -922,7 +921,7 @@ export function Projects({
           : String(a).localeCompare(String(b));
       return direction === "asc" ? comparison : -comparison;
     });
-  }, [scopedProjects, query, sort]);
+  }, [scopedProjects, query, linked, sort]);
   const projectPages = Math.max(1, Math.ceil(visibleProjects.length / projectPageSize));
   const currentProjectPage = Math.min(projectPage, projectPages);
   const projectStart = (currentProjectPage - 1) * projectPageSize;

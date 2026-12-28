@@ -5,7 +5,7 @@ import { familyTokenLabel } from "../../agent-filter";
 import type { OpenTopic } from "../../app/preferences";
 import { useEffortAggregate, useEffortRefreshOnIndexChange } from "../../hooks/use-effort";
 import { repositoryGroup } from "../../project-grouping";
-import type { DateRange, MetricRange } from "../../time-range";
+import { metricRangeLabel, type DateRange, type MetricRange } from "../../time-range";
 import { AgentEffort } from "./agent-effort";
 import { EfficiencyFindings } from "./efficiency";
 import { ReasoningEffortAnalysis, useReasoningEffort } from "./effort";
@@ -49,10 +49,13 @@ export function useAnalysis({ data, days, dateRange, providers, modelFamilies, p
   // A second tab can disable indexing before this tab's status poll succeeds.
   // Never expose retained analysis while either response reports a disabled index.
   const withheld = insights?.facets.effortAvailable === false;
+  const disabled = withheld || effort.status?.enabled === false;
+  const { drop } = agentEffort;
+  useEffect(() => { if (disabled) drop(); }, [disabled, drop]);
   return {
     ...state, insights, effort, facets, onFacets, withheld,
-    disabled: withheld || effort.status?.enabled === false,
-    agentEffort,
+    disabled, agentEffort,
+    selection: metricRangeLabel(days, dateRange),
     scope: [summary, pathTag === "all" ? "all path tags" : pathTag, showCache ? "cache included" : "cache excluded"].join(" · "),
   };
 }
@@ -120,7 +123,7 @@ export function ModelsTopic({ data, dateRange, history, analysis, exploration, o
   return (
     <>
       <TopicHead>Which models you ran, how much effort they were set to, and what they cost.</TopicHead>
-      <SelectedDates range={dateRange ?? history} counts="sessions">
+      <SelectedDates range={dateRange ?? history} selection={analysis.selection} counts="sessions">
         <AnalysisPanels analysis={analysis}>{(insights) => (
           <div className="measure-grid">
             <ModelBreakdown insights={insights} />
@@ -167,7 +170,7 @@ export function ReviewTopic({ data, days, dateRange, history, analysis, patternT
   return (
     <>
       <TopicHead>Patterns that repeat across sessions, and single sessions worth opening.</TopicHead>
-      <SelectedDates range={dateRange ?? history} counts="sessions">
+      <SelectedDates range={dateRange ?? history} selection={analysis.selection} counts="sessions">
         <AnalysisPanels analysis={analysis}>{(insights) => (
           <>
             <RecurringPatterns range={dateRange} preset={days} indexKey={insights.facets.indexKey} filtered={facets.effort !== "all" || facets.outliers !== "all"}

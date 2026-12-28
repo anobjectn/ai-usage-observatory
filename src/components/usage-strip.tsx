@@ -13,12 +13,14 @@ const levels = [0, 1, 2, 3, 4, 5] as const;
 const tilePitch = 11;
 const tickWidth = 96;
 
-type Day = { date: string; collected: boolean; tokens: number; cost: number };
+/** `cached` says that a day without visible tokens still read or wrote cache, which is hidden. */
+type Day = { date: string; collected: boolean; tokens: number; cost: number; cached: boolean };
 
 const inUtc = (date: string, options: Intl.DateTimeFormatOptions) =>
   new Date(`${date}T00:00:00Z`).toLocaleDateString(undefined, { ...options, timeZone: "UTC" });
 const dayName = (date: string) => inUtc(date, { weekday: "short", month: "short", day: "numeric", year: "numeric" });
-const dayUsage = (day: Day) => day.tokens > 0 ? `${formatCompact(day.tokens)} tokens · ${formatMoney(day.cost)}` : "no usage";
+const dayUsage = (day: Day) => day.tokens > 0 ? `${formatCompact(day.tokens)} tokens · ${formatMoney(day.cost)}`
+  : day.cached ? `only cache use · ${formatMoney(day.cost)}` : "no usage";
 
 /** One keyboard stop per grid. Arrow keys move by day, and by week across the year's columns. */
 const DayTiles = memo(function DayTiles({ days, ceiling, selectedDay, columns, label, onSelect, onInspect }: {
@@ -85,11 +87,13 @@ const DayTiles = memo(function DayTiles({ days, ceiling, selectedDay, columns, l
 });
 
 /** Daily token use as tiles in the accent color: one row for the chosen period, or the full year.
- * `rows` holds every collected day after the agent and path filters. */
-export function UsageStrip({ rows, collected, range, previousRange, returnLabel, onSelectDay, onReturn }: {
+ * `rows` holds every collected day after the agent and path filters. A `range` of one day is not
+ * always a selected day: it can be all there is. */
+export function UsageStrip({ rows, collected, range, selectedDay, previousRange, returnLabel, onSelectDay, onReturn }: {
   rows: MetricRow[];
   collected: DateRange;
   range: DateRange;
+  selectedDay: string | null;
   previousRange: DateRange | null;
   returnLabel: string;
   onSelectDay: (date: string) => void;
@@ -114,11 +118,10 @@ export function UsageStrip({ rows, collected, range, previousRange, returnLabel,
     return () => observer.disconnect();
   }, []);
 
-  const selectedDay = range.from === range.to ? range.from : null;
   const base = stripRange(range, previousRange, collected.to);
   const fitted = fitRange(base, Math.max(7, Math.floor(width / tilePitch)), selectedDay);
   const page = useRef<DateRange | null>(null);
-  const year = page.current = yearRange(range, collected.to, page.current);
+  const year = yearRange(range, collected.to, page.current);
   const byDate = useMemo(() => new Map(rows.map((row) => [row.period, row])), [rows]);
   const describe = useCallback((date: string): Day => {
     const row = byDate.get(date);
@@ -127,6 +130,7 @@ export function UsageStrip({ rows, collected, range, previousRange, returnLabel,
       collected: contains(collected, date),
       tokens: row?.totalTokens ?? 0,
       cost: row?.totalCost ?? 0,
+      cached: Boolean(row && row.cacheReadTokens + row.cacheCreationTokens > 0),
     };
   }, [byDate, collected.from, collected.to]);
   const stripDays = useMemo(() => datesIn(fitted).map(describe), [describe, fitted.from, fitted.to]);
@@ -155,7 +159,10 @@ export function UsageStrip({ rows, collected, range, previousRange, returnLabel,
     saveUsageYearOpen(!open);
   };
   const latestReturn = useRef({ onReturn, onSelectDay });
-  latestReturn.current = { onReturn, onSelectDay };
+  useLayoutEffect(() => {
+    page.current = year;
+    latestReturn.current = { onReturn, onSelectDay };
+  });
   const select = useCallback((date: string) => {
     if (date === selectedDay) latestReturn.current.onReturn();
     else latestReturn.current.onSelectDay(date);
@@ -219,7 +226,7 @@ export function UsageStrip({ rows, collected, range, previousRange, returnLabel,
         <p>
           {reading ? <><b>{dayName(reading)}</b> · {contains(collected, reading) ? dayUsage(describe(reading)) : "no data collected"}</>
             : busiest ? <>Busiest day: <b>{readableDate(busiest.date)}</b> · {formatCompact(busiest.tokens)} tokens{clipped && ` · ${clipped}`}</>
-              : clipped ? `No usage in the latest days · ${clipped}` : "No usage in this period"}
+              : <>{shown.some((day) => day.cached) ? "Only cache use" : "No usage"} in {clipped ? `the latest days · ${clipped}` : "this period"}</>}
         </p>
         {selectedDay && (
           <button type="button" className="usage-strip__return" onClick={onReturn}>Back to {returnLabel}</button>
@@ -230,7 +237,7 @@ export function UsageStrip({ rows, collected, range, previousRange, returnLabel,
             <span>0</span>
             {levels.map((level) => (
               <i key={level} className="usage-tile" data-level={level}
-                title={level === 0 ? "No usage"
+                title={level === 0 ? "No tokens"
                   : level === 5 ? `Over ${formatCompact(usageLevelFloor(5, ceiling))} tokens`
                     : `Up to ${formatCompact(usageLevelFloor(level + 1, ceiling))} tokens`} />
             ))}

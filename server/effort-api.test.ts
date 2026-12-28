@@ -120,8 +120,21 @@ describe("scoped denominators", () => {
     const snapshot = snapshotOf([session({ sessionId: "s1" }), session({ sessionId: "s2", agent: "antigravity" })]);
     seed("s1", "claude", "/fixture/alpha", [{ day: today, model: "claude-opus-5", effort: "high", observations: 1, tokens: 700 }]);
     seed("s2", "antigravity", "/fixture/alpha", [{ day: today, model: "claude-opus-5", effort: "low", observations: 1, tokens: 300 }]);
-    expect(api.buildEffortAggregate(snapshot, api.resolveEffortScope(params("")), "agentModel").rows.map((row) => [row.key, row.summary.attributedTokens, row.summary.eligibleTokens]))
-      .toEqual([["claude claude-opus-5", 700, 1_000], ["antigravity claude-opus-5", 300, 1_000]]);
+    expect(api.buildEffortAggregate(snapshot, api.resolveEffortScope(params("")), "agentModel").rows.map((row) => [row.key, row.label, row.summary.attributedTokens, row.summary.eligibleTokens]))
+      .toEqual([["claude claude-opus-5", "Claude Code · claude-opus-5", 700, 1_000], ["antigravity claude-opus-5", "Antigravity · claude-opus-5", 300, 1_000]]);
+  });
+
+  test("effort by agent holds only the models the Agent filter selects", () => {
+    const models = (names: string[]) => names.map((modelName) => ({ modelName, inputTokens: 500, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0, cost: 1 }));
+    const usage = (names: string[]) => names.map((model) => ({ day: today, model, effort: "high", observations: 1, tokens: 500 }));
+    const mixed = ["claude-opus-5", "claude-haiku-5"];
+    const snapshot = snapshotOf([session({ sessionId: "s1", modelBreakdowns: models(mixed) }), session({ sessionId: "s2", agent: "codex", modelBreakdowns: models(["gpt-5.5"]) })]);
+    seed("s1", "claude", "/fixture/alpha", usage(mixed));
+    seed("s2", "codex", "/fixture/alpha", usage(["gpt-5.5"]));
+    const keys = (query: string) => api.buildEffortAggregate(snapshot, api.resolveEffortScope(params(query)), "agentModel").rows.map((row) => row.key).sort();
+    expect(keys("modelFamilies=claude-opus-5")).toEqual(["claude claude-opus-5"]);
+    expect(keys("modelFamilies=claude-opus-5&providers=codex")).toEqual(["claude claude-opus-5", "codex gpt-5.5"]);
+    expect(keys("providers=anthropic")).toEqual(["claude claude-haiku-5", "claude claude-opus-5"]);
   });
 
   test("known plus unknown equals the eligible total", () => {
@@ -578,7 +591,15 @@ describe("the combo scoreboard", () => {
     seed("s1", "claude", "/fixture/alpha", [{ day: today, model: "claude-opus-5", effort: "high", observations: 1, tokens: 100 }]);
     seed("s2", "claude", "/fixture/beta", [{ day: today, model: "claude-opus-5", effort: "high", observations: 1, tokens: 800 }]);
     expect(rowFor(board(snapshot), "claude-opus-5", "high")!.projects)
-      .toEqual([{ projectId: "/fixture/beta", tokens: 800 }, { projectId: "/fixture/alpha", tokens: 100 }]);
+      .toEqual([{ projectId: "beta", tokens: 800 }, { projectId: "alpha", tokens: 100 }]);
+  });
+
+  test("a repository's worktrees count toward it in the top projects", () => {
+    const [alpha, worktree] = ["/fixture/alpha", "/fixture/alpha/.claude/worktrees/try"];
+    seed("s1", "claude", alpha!, [{ day: today, model: "claude-opus-5", effort: "high", observations: 1, tokens: 100 }]);
+    seed("s2", "claude", worktree!, [{ day: today, model: "claude-opus-5", effort: "high", observations: 1, tokens: 900 }]);
+    const snapshot = snapshotOf([session({ sessionId: "s1", cwd: alpha }), session({ sessionId: "s2", cwd: worktree })]);
+    expect(rowFor(board(snapshot), "claude-opus-5", "high")!.projects).toEqual([{ projectId: "alpha", tokens: 1_000 }]);
   });
 
   test("a reported zero reasoning share survives aggregation as zero, not null", () => {

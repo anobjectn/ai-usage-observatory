@@ -132,6 +132,7 @@ test("mergeEffortSummaries passes single members through untouched", () => {
 test("repositoryPath folds agent worktrees and leaves other folders alone", () => {
   expect(repositoryPath("/work/app/.claude/worktrees/fix-login")).toBe("/work/app");
   expect(projectGroup(repositoryPath("/Users/me/.t3/worktrees/app/fix-login")).key).toBe("app");
+  expect(repositoryPath(".t3/worktrees/app/fix-login")).toBe("app");
   expect(repositoryPath("/work/worktrees/app")).toBe("/work/worktrees/app");
   expect(repositoryPath("/Users/me/.t3/worktrees/app/fix-login/.claude/worktrees/try")).toBe("app");
 });
@@ -145,4 +146,15 @@ test("mergeProjectSummaries folds a repository's worktrees into it", () => {
   ]);
   expect(rows.map(({ key, label, tokens, memberIds }) => [key, label, tokens, memberIds.length]))
     .toEqual([["app", "app", 80, 3], ["fix-login", "fix-login", 5, 1]]);
+});
+
+test("merged worktrees keep one-hour cache writes only when every checkout reports them", () => {
+  const writes = (name: string, oneHour?: number) => {
+    const trend = day("2026-08-26", 0, 1);
+    Object.assign(trend.modelBreakdowns[0]!, { cacheCreationTokens: 100, ...(oneHour !== undefined && { cacheCreation1hTokens: oneHour }) });
+    return project(name, [trend]);
+  };
+  const merged = (oneHour?: number) => mergeProjectSummaries([writes("/work/app", 100), writes("/work/app/.claude/worktrees/x", oneHour)])[0]!.trend[0]!.modelBreakdowns[0]!;
+  expect(merged(40)).toMatchObject({ cacheCreationTokens: 200, cacheCreation1hTokens: 140 });
+  expect(merged()).not.toHaveProperty("cacheCreation1hTokens");
 });

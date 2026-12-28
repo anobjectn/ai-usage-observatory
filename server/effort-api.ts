@@ -298,7 +298,20 @@ function providerGroupKey(agent: string) {
 
 const providerGroupLabels: Record<string, string> = { claude: "Claude Code", codex: "Codex", warp: "Warp", antigravity: "Antigravity" };
 
-function labelFor(group: EffortGroup, key: string) {
+/** Which rows of an `agentModel` answer the Agent filter picked. The other groups count whole
+ * sessions, so a session that also ran another model counts with it. */
+function selectsAgentModel(scope: EffortScope, key: string) {
+  if (scope.providers.length === 0 && scope.modelFamilies.length === 0) return true;
+  const [agent, model] = splitAgentModel(key);
+  return scope.providers.includes(providerFromAgent(agent) ?? OTHER_PROVIDER) || scope.modelFamilies.includes(familyToken(agent, familyOf(model)));
+}
+const splitAgentModel = (key: string) => [key.slice(0, key.indexOf(" ")), key.slice(key.indexOf(" ") + 1)] as const;
+
+function labelFor(group: EffortGroup, key: string): string {
+  if (group === "agentModel") {
+    const [agent, model] = splitAgentModel(key);
+    return `${labelFor("provider", agent)} · ${labelFor("model", model)}`;
+  }
   if (group === "provider") return providerGroupLabels[key] ?? key;
   if (group === "project") return key === "" ? "Unassigned" : key;
   if (group === "model") return key === "" ? "Unknown model" : key;
@@ -400,7 +413,8 @@ export function buildEffortAggregate(snapshot: DashboardData, scope: EffortScope
 
   const sessionIds = sessions.map((session) => session.sessionId);
   const timeZone = snapshotTimeZone(snapshot);
-  const rows = foldGroupedRows(queryEffortGrouped(effortQuery(group, scope, sessionIds, timeZone)), (key) => eligible.get(key) ?? 0, quality)
+  const grouped = queryEffortGrouped(effortQuery(group, scope, sessionIds, timeZone)).filter((row) => group !== "agentModel" || selectsAgentModel(scope, row.key));
+  const rows = foldGroupedRows(grouped, (key) => eligible.get(key) ?? 0, quality)
     .map((row) => ({ ...row, label: labelFor(group, row.key) }))
     .sort((a, b) => (group === "day" ? a.key.localeCompare(b.key) : b.summary.attributedTokens - a.summary.attributedTokens || a.key.localeCompare(b.key)));
 
@@ -690,7 +704,10 @@ export function buildEffortComboBoard(snapshot: DashboardData, scope: EffortScop
       entry.reasoningReportedEvents += bucket.reasoningReportedEvents;
       entry.sessionsAppeared += 1;
       if (tied) entry.tiesExcluded += 1;
-      if (project && bucket.effort !== "") entry.projects.set(project, (entry.projects.get(project) ?? 0) + bucket.tokens);
+      if (project && bucket.effort !== "") {
+        const { key: repository } = repositoryGroup(project);
+        entry.projects.set(repository, (entry.projects.get(repository) ?? 0) + bucket.tokens);
+      }
       if (key === leader) {
         // A session that ran a model ccusage could not price has a 0 or understated cost.
         const priced = !hasUnpricedModel(session, snapshot.unpricedModels ?? []);

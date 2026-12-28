@@ -58,8 +58,9 @@ const countedBy = {
   sessions: "A session counts whole, on its last active day.",
 };
 
-export function SelectedDates({ range, counts, children }: { range: DateRange | null; counts: keyof typeof countedBy; children: ReactNode }) {
-  return <DateBand title="Selected dates" dates={rangeText(range)} note={`Set by the date filter. ${countedBy[counts]}`}>{children}</DateBand>;
+/** `selection` names the date filter where no collected day gives it dates. */
+export function SelectedDates({ range, selection, counts, children }: { range: DateRange | null; selection?: string; counts: keyof typeof countedBy; children: ReactNode }) {
+  return <DateBand title="Selected dates" dates={!range && selection || rangeText(range)} note={`Set by the date filter. ${countedBy[counts]}`}>{children}</DateBand>;
 }
 
 export function AllHistory({ range, note = "The date filter does not change this.", children }: { range: DateRange | null; note?: string; children: ReactNode }) {

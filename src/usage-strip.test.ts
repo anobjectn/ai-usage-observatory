@@ -1,4 +1,9 @@
 import { describe, expect, test } from "bun:test";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { withoutCacheMetricRow } from "./app/analytics";
+import { UsageStrip } from "./components/usage-strip";
+import type { MetricRow } from "./types";
 import {
   datesIn, fitRange, rangeOutline, stripRange, tickIndexes, usageCeiling, usageLevel, usageLevelFloor, weekdayRow, yearRange,
 } from "./usage-strip";
@@ -81,5 +86,27 @@ describe("year grid", () => {
     expect(tickIndexes(3, 7)).toEqual([0, 1, 2]);
     expect(tickIndexes(1, 7)).toEqual([0]);
     expect(tickIndexes(0, 7)).toEqual([]);
+  });
+});
+
+describe("the strip on a history of one day", () => {
+  const range = day(latest);
+  const row: MetricRow = {
+    agent: "all", period: latest, inputTokens: 0, outputTokens: 0, cacheReadTokens: 1_000, cacheCreationTokens: 0, totalTokens: 1_000, totalCost: 2, modelsUsed: [], modelBreakdowns: [],
+  };
+  const strip = (rows: MetricRow[], selectedDay: string | null) => renderToStaticMarkup(createElement(UsageStrip, {
+    rows, range, selectedDay, collected: range, previousRange: range, returnLabel: "all time", onReturn: () => {}, onSelectDay: () => {},
+  }));
+
+  test("only a day the reader chose is pressed and offers a way back", () => {
+    expect(strip([row], null)).not.toMatch(/aria-pressed="true"|Back to/);
+    expect(strip([row], latest)).toMatch(/aria-pressed="true".*Back to all time/);
+  });
+
+  test("hidden cache use is not called no usage", () => {
+    const hidden = strip([withoutCacheMetricRow(row)], null);
+    expect(hidden).toContain("only cache use · $2.00");
+    expect(hidden).toContain("Only cache use in the latest days");
+    expect(strip([], null)).toContain("No usage in the latest days");
   });
 });

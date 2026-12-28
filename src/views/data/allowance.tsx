@@ -313,8 +313,11 @@ function WarpLedger({ data }: { data: DashboardData }) {
 export function AllowanceTopic({ data, analysis, onUpdateWebCredits }: { data: DashboardData; analysis: Analysis; onUpdateWebCredits: () => void }) {
   const { insights, error, facets, onFacets, updatingPolicy } = analysis;
   const { history } = data.quotas;
-  // Quotas refresh apart from usage, so the last reading says where this history ends.
-  const tracked = history?.trackingSince ? [history.trackingSince, (history.series ?? []).reduce((last, reading) => Math.max(last, reading.capturedAt), history.trackingSince)] : null;
+  // Quotas refresh apart from usage, so the last record of any kind says where this history ends.
+  const tracked = history?.trackingSince ? [history.trackingSince, [
+    ...(history.series ?? []).map((reading) => reading.capturedAt), ...history.windows.map((window) => window.lastReachedAt ?? 0),
+    ...history.codexBankedResets.used.map((reset) => reset.usedAt),
+  ].reduce((last, at) => Math.max(last, at), history.trackingSince)] : null;
   const [since, until] = (tracked ?? []).map((at) => dateKeyInTimeZone(new Date(at), data.timeZone));
   const warpDays = data.warp.daily.filter((day) => day.credits > 0 || day.sessions > 0).map((day) => day.date).sort();
   return (

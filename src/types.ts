@@ -233,7 +233,8 @@ export type EffortSummary = EffortCoverageFields & {
 
 export type EffortReasoningEvidence = { outputTokens: number; reasoningOutputTokens: number; reportedEvents: number };
 
-/** An `agentModel` key is the agent, a space, and the model that agent ran. */
+/** An `agentModel` key is the agent, a space, and the model that agent ran. Its rows hold only what
+ * the Agent filter selects; the rows of every other group hold whole sessions. */
 export type EffortGroup = "total" | "day" | "project" | "model" | "agentModel" | "provider";
 
 export type EffortGroupRow = { key: string; label: string; summary: EffortSummary };
@@ -306,6 +307,7 @@ export type EffortComboBoardRow = {
   medianCostPerLedSession: number | null;
   flagRate: number | null;
   verdict: { rated: number; good: number; mixed: number; bad: number; goodRate: number | null };
+  /** The three largest, as the board's `project` filter names them (`repositoryGroup`). */
   projects: Array<{ projectId: string; tokens: number }>;
 };
 
@@ -707,15 +709,14 @@ export type DashboardData = {
 export type ExplorationMetric = "tokens" | "cost";
 export type ExplorationDates = { from: string; to: string };
 export type ExplorationDimension = "project" | "model" | "session" | "effort";
-/** `listed` is given for sessions, as in `ExplorationSession`. */
-export type ExplorationPart = { key: string; label: string; detail?: string; value: number; listed?: boolean };
+export type ExplorationPart = { key: string; label: string; detail?: string; value: number };
 export type ExplorationBreakdown = {
   /** Distinct projects, models, sessions or effort levels, including those past `parts`. */
   count: number;
   parts: ExplorationPart[];
   /** Everything identified but past `parts`. */
   rest: number;
-  /** Usage without a known project, model or session. */
+  /** Usage without a known project, model, session or effort. */
   unmatched: number;
 };
 export type ExplorationPeriod = ExplorationDates & {
@@ -735,8 +736,6 @@ export type ExplorationSession = ExplorationDates & {
   value: number;
   /** One entry per day with usage, oldest first. */
   days: Array<{ date: string; value: number }>;
-  /** False for a session the dashboard no longer lists, which has no page to open. */
-  listed: boolean;
 };
 export type ExplorationConcentration = {
   of: "days" | "sessions" | "projects";
@@ -767,8 +766,11 @@ export type ExplorationModelUse = ExplorationDates & {
 export type ExplorationProject = ExplorationDates & { key: string; label: string; value: number; activeDays: number };
 export type ExplorationCoverage = ExplorationDates & {
   total: number;
-  /** Share of `total` matched to a session; null when a path filter leaves no total to compare. */
-  matched: number | null;
+  /** Days with any usage, also where `total` is zero because none of it has a price or cache is hidden. */
+  activeDays: number;
+  /** Share of `total` with a known project; null without the index, a total, or, under a path filter,
+   * anything to compare it with. */
+  placed: number | null;
 };
 /** Every figure covers one of two ranges, so a reader never has to guess which: `history` is every
  * collected day, and `dates` is the part of it the date filter selects. */
@@ -795,7 +797,7 @@ export type ExplorationReport = {
   } | null;
   concentration: ExplorationConcentration[];
   largestSessions: ExplorationSession[] | null;
-  multiDay: { count: number; of: number; share: number; longest: number; sessions: ExplorationSession[] } | null;
+  multiDay: { count: number; of: number; share: number | null; longest: number; sessions: ExplorationSession[] } | null;
   rhythm: {
     /** Minutes with at least one active session, by weekday from Monday, then hour. */
     grid: number[][];

@@ -552,7 +552,7 @@ export function App() {
     if (nextView === view && !focusSessionId) return;
     setPatternTarget(pattern);
     if (pattern) setDataFacets(resetReviewFilters);
-    window.history.pushState({ view: nextView }, "", viewHref(nextView) + (pattern ? `#pattern-${pattern}` : ""));
+    window.history.pushState({ view: nextView }, "", pattern ? dataHref("review", `pattern-${pattern}`) : viewHref(nextView));
     setFocusSessionId(null);
     setView(nextView);
     setDataTopic(dataTopicFromUrl());

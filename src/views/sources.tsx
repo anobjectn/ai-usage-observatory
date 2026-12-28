@@ -139,7 +139,7 @@ export function Sources({
     // Sources reads them only to learn that another tab turned the index off.
     uses: { insights: topic !== "time" && topic !== "work", models: topic === "models", sessions: topic === "review" },
   });
-  const exploration = useExploration(filters, data, analysis.effort.status, topic === "time" || topic === "work" || topic === "models");
+  const exploration = useExploration(filters, data, { version: analysis.effort.status?.indexVersion, phase: analysis.effort.status?.phase, disabled: analysis.disabled }, topic === "time" || topic === "work" || topic === "models");
   const openers = { onOpen, onOpenSession };
   const shared = { data, dateRange, onOpenTopic };
   return (

@@ -47,7 +47,7 @@ import {
 import { useInsights } from "./data/insights";
 import { useActivityCache } from "../components/activity-settings";
 import { PatternExplanation, PatternScope, patternTitle } from "./data/pattern-copy";
-import { viewHref, sessionHref } from "../app/preferences";
+import { dataHref, viewHref, sessionHref } from "../app/preferences";
 import { formatMoney, formatCompact, SessionDateStamp, formatSessionDate } from "../app/format";
 import {
   metricTotals,
@@ -352,6 +352,7 @@ export function Overview({
             rows={stripRows}
             collected={collectedRange}
             range={dateRange ?? collectedRange}
+            selectedDay={spanDays === 1 && dateRange ? dateRange.from : null}
             previousRange={resolvedDateRange(data.daily, widerRange.range, widerRange.customRange)}
             returnLabel={widerRange.range === "custom" ? returnLabel : returnLabel.toLowerCase()}
             onSelectDay={(date) => onMetricRangeChange("custom", { from: date, to: date })}
@@ -697,7 +698,7 @@ export function Overview({
                 <h2>{patternTitle(pattern)}</h2>
                 <p><PatternScope pattern={pattern} preset={metricRange} range={dateRange} /></p>
               </div>
-              <a className="text-link" href={`${viewHref("sources")}#pattern-${pattern.id}`}
+              <a className="text-link" href={dataHref("review", `pattern-${pattern.id}`)}
                 onClick={event => {
                   if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
                   event.preventDefault();

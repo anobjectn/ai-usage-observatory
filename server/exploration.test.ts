@@ -37,7 +37,7 @@ function history(uses: Use[], range: { from: string; to: string }, folders: Reco
       modelBreakdowns: [{ modelName: model, ...tokens, cost: use.cost ?? 0 }],
     } as unknown as Session);
   }
-  for (const day of [range.from, range.to]) if (!days.has(day)) days.set(day, { agent: "all", period: day, modelBreakdowns: [], agents: [] });
+  for (const day of [range.from, range.to]) if (!days.has(day)) days.set(day, { agent: "all", period: day, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0, totalTokens: 0, totalCost: 0, modelBreakdowns: [], agents: [] });
   const data = {
     timeZone: "UTC", collectedAt: `${range.to}T18:00:00.000Z`, unpricedModels: [], rateCard: { models: {} }, sessions: [...sessions.values()],
     daily: [...days.values()].sort((a, b) => a.period.localeCompare(b.period)),
@@ -82,7 +82,7 @@ describe("splitting ccusage's totals", () => {
     expect(day.value).toBe(1_000);
     expect(day.breakdowns.project).toMatchObject({ parts: [{ label: "a", value: 600 }], unmatched: 400 });
     expect(day.breakdowns.model).toMatchObject({ parts: [{ value: 1_000 }], unmatched: 0 });
-    expect(report().history!.matched).toBe(0.6);
+    expect(report().history!.placed).toBe(0.6);
   });
   test("an index that counted more is scaled down to ccusage", () => {
     const { report } = history([{ day: "2026-02-01", session: "a", tokens: 1_000, indexed: 4_000 }], year);
@@ -114,6 +114,52 @@ describe("splitting ccusage's totals", () => {
     data.rateCard.models = { "claude-opus-5": { input: 1e-6, output: 5e-6, cacheRead: 1e-7, cacheWrite5m: 1.25e-6, cacheWrite1h: 2e-6 } } as unknown as DashboardData["rateCard"]["models"];
     expect(report({ metric: "cost" }).periods[0]!.breakdowns.project!.parts).toMatchObject([{ label: "hour", value: 2 }, { label: "input", value: 1 }]);
   });
+  test("without rates that explain it, cost follows what ccusage charged each session", () => {
+    const split = (session: Omit<Use, "day">, rest: Omit<Use, "day">, rate?: object) => {
+      const { data, report } = history([session, rest].map((use) => ({ ...use, day: "2026-02-01" })), year);
+      if (rate) data.rateCard.models = { "claude-opus-5": rate } as unknown as DashboardData["rateCard"]["models"];
+      const { value, breakdowns } = report({ metric: "cost" }).periods[0]!;
+      return [value, breakdowns.project!.parts.map((part) => part.value), breakdowns.project!.unmatched];
+    };
+    const input = { session: "input", tokens: 1_000_000 };
+    // As many tokens each, but the session accounts for only $1 of the $6.
+    expect(split({ ...input, cost: 1 }, { session: null, tokens: 1_000_000, output: 1_000_000, cost: 5 })).toEqual([6, [1], 5]);
+    // These rates put the input alone at the whole cost, and cache writes at more than nothing.
+    expect(split({ ...input, cost: 0.4 }, { session: null, tokens: 1_000_000, cacheWrite: 1_000_000, cost: 0.6 }, { input: 1e-6, output: 5e-6, cacheRead: 1e-7, cacheWrite5m: 1.25e-6, cacheWrite1h: 2e-6 }))
+      .toEqual([1, [0.4], 0.6]);
+    expect(split({ ...input, cost: 1 }, { session: "output", tokens: 1_000_000, output: 1_000_000, cost: 5 })).toEqual([6, [5, 1], 0]);
+  });
+  test("a day's own total holds over what its models add up to", () => {
+    for (const [tokens, cost] of [[1_500, 15], [1_000, 6], [400, 10]] as const) {
+      const { data, report } = history([{ day: "2026-02-01", session: "a", tokens, cost }], year);
+      Object.assign(data.daily.find((day) => day.period === "2026-02-01")!.agents![0]!, { inputTokens: 1_000, totalTokens: 1_000, totalCost: 10 });
+      expect([report().history!.total, report({ metric: "cost" }).history!.total]).toEqual([1_000, 10]);
+    }
+  });
+  test("what models add up to in floating point leaves no unnamed cost", () => {
+    const { data, report } = history([{ day: "2026-02-01", session: "a", tokens: 10, cost: 0.1 }, { day: "2026-02-01", session: "b", model: "claude-dear", tokens: 10, cost: 0.2 }], year);
+    const [first, second] = data.daily.find((day) => day.period === "2026-02-01")!.agents!;
+    data.daily.find((day) => day.period === "2026-02-01")!.agents = [{ ...first!, inputTokens: 20, totalTokens: 20, totalCost: 0.3, modelBreakdowns: [...first!.modelBreakdowns, ...second!.modelBreakdowns] }];
+    expect(report({ metric: "cost" }).periods[0]).toMatchObject({ value: 0.3, breakdowns: { model: { count: 2, unmatched: 0 } } });
+  });
+  test("the smallest price still has a rate", () => {
+    const { report } = history([{ day: "2026-02-01", session: "a", tokens: 1, cost: 2e-7 }], year);
+    expect(report().rate.points.find((point) => point.tokens > 0)!.perMillion).toBeCloseTo(0.2);
+  });
+  test("a session that has left ccusage's totals explains none of them", () => {
+    const { evidence, report } = history([{ day: "2026-02-01", tokens: 1_000 }, { day: "2026-02-02", session: "current", tokens: 10 }], year);
+    evidence.usage.push({ ...evidence.usage[0]!, sessionId: "gone", cwd: "/work/gone", day: "2026-02-01", inputTokens: 1_000 });
+    expect(report().periods[0]!.breakdowns.project).toMatchObject({ count: 0, unmatched: 1_000 });
+  });
+  test("a model Warp does not name is not a model", () => {
+    const { report } = history([{ day: "2026-02-01", session: "w", agent: "warp", model: "Unknown model", tokens: 10 }], year);
+    expect(report().adoption.models).toEqual([]);
+    expect(report().periods[0]!.breakdowns).toMatchObject({ model: { count: 0, unmatched: 10 }, project: { parts: [{ label: "w", value: 10 }] } });
+  });
+  test("usage without a recorded effort is not an effort level", () => {
+    const { report } = history([{ day: "2026-02-01", session: "a", tokens: 10, effort: "high" }, { day: "2026-02-01", session: "b", tokens: 30 }], year);
+    expect(report().periods[0]!.breakdowns.effort).toMatchObject({ count: 1, parts: [{ label: "High", value: 10 }], unmatched: 30 });
+  });
   test("a day without a model breakdown keeps its total", () => {
     const { data, report } = history([{ day: "2026-02-01", tokens: 10_000 }, { day: "2026-02-02", tokens: 2_000 }], year);
     data.daily.find((day) => day.period === "2026-02-01")!.agents![0]!.modelBreakdowns = [];
@@ -124,7 +170,8 @@ describe("splitting ccusage's totals", () => {
   test("sessions without a folder are not one project", () => {
     const { report } = history([{ day: "2026-02-01", session: "a", tokens: 10 }, { day: "2026-02-02", session: "b", tokens: 10 }], year, { a: "", b: "/" });
     expect(report().lifecycle!.total).toBe(0);
-    expect(report().periods[0]!.breakdowns).toMatchObject({ project: { count: 0, unmatched: 10 }, session: { parts: [{ label: "Unknown folder", listed: true }] } });
+    expect(report().periods[0]!.breakdowns).toMatchObject({ project: { count: 0, unmatched: 10 }, session: { parts: [{ label: "Unknown folder" }] } });
+    expect(report().history).toMatchObject({ total: 20, placed: 0 });
   });
   test("cost follows ccusage's cost, and cache can be left out of tokens", () => {
     const { report } = history([{ day: "2026-02-01", session: "a", tokens: 1_000, cacheRead: 900, cost: 2.5 }], year);
@@ -143,7 +190,7 @@ describe("splitting ccusage's totals", () => {
     ], year);
     expect(report({ providers: ["codex"] }).history!.total).toBe(20);
     expect(report({ pathTag: "a" }).history!.total).toBe(10);
-    expect(report({ pathTag: "a" }).history!.matched).toBeNull();
+    expect(report({ pathTag: "a" }).history!.placed).toBeNull();
   });
 });
 
@@ -173,8 +220,8 @@ test("a selection narrows what it says it narrows, and nothing else", () => {
   const all = report();
   const narrowed = report({ selected });
   for (const panel of ["periods", "rate", "lifecycle", "adoption", "history"] as const) expect(narrowed[panel]).toEqual(all[panel]);
-  expect(narrowed.history).toMatchObject({ ...year, total: 1_000, matched: 0.95 });
-  expect(narrowed.dates).toMatchObject({ ...selected, total: 100, matched: 0.5 });
+  expect(narrowed.history).toMatchObject({ ...year, total: 1_000, placed: 0.95 });
+  expect(narrowed.dates).toMatchObject({ ...selected, total: 100, placed: 0.5 });
   expect(narrowed.largestSessions!.map((session) => session.sessionId)).toEqual(["late"]);
   expect(narrowed.multiDay!.of).toBe(1);
   expect(narrowed.concentration.find((row) => row.of === "sessions")!.count).toBe(1);
@@ -221,7 +268,7 @@ test("long-running sessions are ordered by active days, not elapsed days", () =>
   ], year);
   expect(report().multiDay).toMatchObject({
     count: 2, of: 3, share: 0.9, longest: 3,
-    sessions: [{ sessionId: "steady" }, { sessionId: "returned", from: "2026-01-05", to: "2026-03-05", days: [{ value: 40 }, { value: 20 }], listed: true }],
+    sessions: [{ sessionId: "steady" }, { sessionId: "returned", from: "2026-01-05", to: "2026-03-05", days: [{ value: 40 }, { value: 20 }] }],
   });
 });
 
@@ -247,6 +294,7 @@ test("activity does not depend on prices", () => {
   const [tokens, cost] = [report(), report({ metric: "cost" })];
   for (const field of ["total", "oneDay", "quiet", "fresh"] as const) expect(cost.lifecycle![field]).toBe(tokens.lifecycle![field]);
   expect(cost.multiDay).toMatchObject({ count: 1, of: 2, longest: 2 });
+  expect([cost.history!.activeDays, tokens.history!.activeDays]).toEqual([3, 3]);
   expect(cost.adoption.models.map((model) => [model.label, model.from, model.to])).toEqual(tokens.adoption.models.map((model) => [model.label, model.from, model.to]));
   expect(cost.adoption.models.find((model) => model.label === "mystery")!.buckets.filter((value) => value !== null)).toEqual([0]);
 });
@@ -261,7 +309,9 @@ test("the leading model of a rate is the one with the most tokens, whatever is m
 });
 
 test("a history can end on the last calendar date", () => {
-  expect(history([{ day: "9999-12-31", tokens: 1 }], { from: "9999-12-31", to: "9999-12-31" }).report().rate.points).toHaveLength(1);
+  const { rate, adoption } = history([{ day: "9999-12-31", tokens: 1 }], { from: "9999-12-31", to: "9999-12-31" }).report();
+  expect(rate.points).toHaveLength(1);
+  expect(adoption.buckets).toEqual([{ from: "9999-12-31", to: "9999-12-31" }]);
 });
 
 test("project lifecycle covers all history whatever is selected", () => {
@@ -325,6 +375,19 @@ test("working rhythm keeps the days on which a session used the selected model",
   const slots = ["2026-02-02", "2026-02-03"].map((day) => ({ sessionId: "a", provider: "anthropic" as const, startAt: Date.parse(`${day}T09:00Z`) }));
   expect(report({ modelFamilies: ["claude-x"] }, { slots }).rhythm).toMatchObject({ activeMinutes: 10 });
   expect(report({ modelFamilies: ["claude-x"], selected: { from: "2026-02-03", to: "2026-02-03" } }, { slots }).rhythm).toBeNull();
+});
+
+test("working rhythm counts recorded activity on days without matching usage", () => {
+  // Warp dates a conversation's usage by its last day, but records activity on each.
+  const { report } = history([{ day: "2026-02-03", session: "w", agent: "warp", model: "gpt-5.5", tokens: 100 }, { day: "2026-02-03", session: "a", tokens: 1, indexed: 0 }], year);
+  const slots = [["w", "warp", "2026-02-02"], ["w", "warp", "2026-02-03"], ["a", "anthropic", "2026-02-02"], ["gone", "anthropic", "2026-01-02"]]
+    .map(([sessionId, provider, day], index) => ({ sessionId: sessionId!, provider: provider as "warp", startAt: Date.parse(`${day}T09:${index}0Z`) }));
+  const minutes = (overrides: Partial<ExplorationScope>) => report(overrides, { slots }).rhythm?.activeMinutes;
+  expect(minutes({})).toBe(30);
+  expect(minutes({ providers: ["warp"] })).toBe(20);
+  expect(minutes({ modelFamilies: ["gpt-5.5"] })).toBe(20);
+  expect(minutes({ pathTag: "a" })).toBe(10);
+  expect(report({}, { slots }).rhythm!.since).toContainEqual({ provider: "anthropic", date: "2026-02-02" });
 });
 
 test("a filter does not move the date the records begin", () => {

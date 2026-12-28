@@ -1,4 +1,4 @@
-import type { DashboardData, EffortSummary, ProjectTrendRow } from "./types";
+import { addOneHourWrites, type DashboardData, type EffortSummary, type ProjectTrendRow } from "./types";
 
 type ProjectSummary = DashboardData["projects"][number];
 
@@ -42,7 +42,7 @@ export function projectGroup(projectPath: string): ProjectGroupInfo {
 export function repositoryPath(projectPath: string) {
   // A T3 Code worktree can hold Claude Code worktrees of its own.
   const checkout = projectPath.match(/^(.+?)\/\.claude\/worktrees\/[^/]+/)?.[1] ?? projectPath;
-  return checkout.match(/\/\.t3\/worktrees\/([^/]+)\/[^/]+/)?.[1] ?? checkout;
+  return checkout.match(/(?:^|\/)\.t3\/worktrees\/([^/]+)\/[^/]+/)?.[1] ?? checkout;
 }
 
 /** The project a folder counts toward: `projectGroup`, with worktrees under their repository. */
@@ -80,6 +80,7 @@ function mergeTrends(trends: ProjectTrendRow[][]): ProjectTrendRow[] {
           existing.cacheReadTokens += model.cacheReadTokens;
           existing.cacheCreationTokens += model.cacheCreationTokens;
           existing.cost += model.cost;
+          addOneHourWrites(existing, model);
         } else {
           current.modelBreakdowns.push({ ...model });
         }
