@@ -5,7 +5,7 @@ All notable changes to AI Usage Observatory are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.47.0] - 2026-12-28
 
 ### Added
 
@@ -16,7 +16,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 ### Changed
 
 - Find related figures together in **Data**. It is now six topics: Time, Projects & sessions, Models & cost, Session review, Allowance, and Sources. Each group of figures starts with the dates it covers, so you can see what follows the date filter and what always covers all history. Effort by agent moved from the allowance cards to Models & cost, and the indexing controls moved to Sources.
-- See a repository as one project. **Projects** now counts Claude Code and T3 Code worktrees toward the repository they belong to, including in its effort chart.
+- See a repository as one project. **Projects** now counts Claude Code and T3 Code worktrees toward the repository they belong to, including in its effort chart. Effort comparisons and Efficiency Signals group them the same way.
 
 ### Fixed
 
@@ -663,6 +663,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   the local API cannot provide details, show the error and a Retry action instead
   of reporting the record as unavailable.
 
+[1.47.0]: https://github.com/anobjectn/ai-usage-observatory/compare/v1.46.1...v1.47.0
 [1.46.1]: https://github.com/anobjectn/ai-usage-observatory/compare/v1.46.0...v1.46.1
 [1.46.0]: https://github.com/anobjectn/ai-usage-observatory/compare/v1.45.0...v1.46.0
 [1.45.0]: https://github.com/anobjectn/ai-usage-observatory/compare/v1.44.0...v1.45.0

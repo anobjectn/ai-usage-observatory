@@ -1,6 +1,6 @@
 # AI Usage Observatory
 
-![Version](https://img.shields.io/badge/version-1.46.1-0f766e)
+![Version](https://img.shields.io/badge/version-1.47.0-0f766e)
 ![Runtime](https://img.shields.io/badge/runtime-Bun%201.3%2B-fbf0df?logo=bun&logoColor=black)
 ![Language](https://img.shields.io/badge/language-TypeScript-3178C6?logo=typescript&logoColor=white)
 ![Privacy](https://img.shields.io/badge/privacy-local--first%20%26%20no%20telemetry-0f766e)
@@ -31,6 +31,12 @@ Higher or lower usage is not scored as better or worse. Set a baseline, change h
 
 ### Recent changes
 
+**[1.47.0](https://github.com/anobjectn/ai-usage-observatory/releases/tag/v1.47.0)**
+
+- Find where to look first with the new starting points in **Data**
+- See daily token use at a glance on Overview
+- Keep quotas in view with the **Edge strip**
+
 **[1.46.1](https://github.com/anobjectn/ai-usage-observatory/releases/tag/v1.46.1)**
 
 - Faster quota history with [quota-service 1.9.0](https://github.com/anobjectn/quota-service/releases/tag/v1.9.0)
@@ -41,10 +47,6 @@ Higher or lower usage is not scored as better or worse. Set a baseline, change h
 - [Run the app in the background](docs/RUNNING.md), with optional start at login
 - See which subscription tier was active when you reached a limit
 - Select a day in a chart to reveal its quota events
-
-**[1.45.0](https://github.com/anobjectn/ai-usage-observatory/releases/tag/v1.45.0)**
-
-- Copy a ready-made agent prompt from an [Efficiency Signal](#from-a-recommendation-to-the-evidence) finding
 
 **[Full changelog →](CHANGELOG.md)**
 
