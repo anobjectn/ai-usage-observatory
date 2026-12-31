@@ -1364,9 +1364,16 @@ button.usage-tile:is([aria-pressed=true],:focus-visible) {
 }
 
 .recent-panel {
+  container: recent-panel / inline-size;
   padding-bottom: var(--space-2);
 }
+/* The list owns the column tracks and every row is a subgrid of them, so the fixed-content columns
+   are as wide as their widest value at any text size and still line up from row to row. */
 .recent-list {
+  display: grid;
+  grid-template-columns: minmax(64px,max-content) max-content max-content minmax(120px,1fr) minmax(0,.4fr) max-content max-content 18px 38px;
+  column-gap: var(--space-3);
+  align-content: start;
   max-height: min(560px,calc(100vh - 240px));
   margin: var(--space-2) -8px 0;
   padding-bottom: var(--space-2);
@@ -1390,9 +1397,12 @@ button.usage-tile:is([aria-pressed=true],:focus-visible) {
   font: var(--text-2xs) var(--font-label);
   letter-spacing: .04em;
 }
+.recent-list>* {
+  grid-column: 1/-1;
+}
 .recent-session {
   display: grid;
-  grid-template-columns: minmax(0,1fr) 38px;
+  grid-template-columns: subgrid;
   align-items: stretch;
   border-top: 1px solid var(--color-border);
   transition: background var(--duration-speedy) ease;
@@ -1401,11 +1411,11 @@ button.usage-tile:is([aria-pressed=true],:focus-visible) {
   background: color-mix(in srgb,var(--color-accent) var(--tint-faint),transparent);
 }
 .recent-session__details {
+  grid-column: 1/-2;
   min-width: 0;
   display: grid;
-  grid-template-columns: 76px 82px 62px minmax(120px,1.15fr) minmax(0,.55fr) minmax(152px,1fr) 84px 18px;
+  grid-template-columns: subgrid;
   align-items: center;
-  gap: var(--space-2-5);
   padding: var(--space-3) var(--space-2);
   color: inherit;
   text-align: left;
@@ -1489,6 +1499,18 @@ button.usage-tile:is([aria-pressed=true],:focus-visible) {
   font: var(--text-2xs) var(--font-label);
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
+}
+.recent-session__activity time {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+/* One pill per line, all on the column's right edge. */
+.recent-session .session-combo-cell {
+  flex-direction: column;
+  flex-wrap: nowrap;
+  align-items: flex-end;
 }
 
 .recent-session .agent-pill {
@@ -2234,11 +2256,40 @@ button.usage-tile:is([aria-pressed=true],:focus-visible) {
 
 /* The quota and activity columns take the room the path tags had; below this the tags are the first thing the row can do without, since the working directory is already on the line. */
 @media (max-width:1240px) {
-  .recent-session__details {
-    grid-template-columns: 76px 82px 62px minmax(120px,1.2fr) minmax(152px,1fr) 84px 18px;
+  .recent-list {
+    grid-template-columns: minmax(64px,max-content) max-content max-content minmax(120px,1fr) max-content max-content 18px 38px;
   }
   .recent-session .path-tags {
     display: none;
+  }
+}
+
+/* A panel too narrow for a pill column beside a readable title puts the pills under the title.
+   Phones have their own row, below. */
+@media (min-width:621px) {
+  @container recent-panel (max-width:720px) {
+    .recent-list {
+      grid-template-columns: minmax(64px,max-content) max-content max-content minmax(0,1fr) max-content 18px 38px;
+    }
+    .recent-session__details {
+      row-gap: var(--space-1-5);
+    }
+    .recent-session__details>* {
+      grid-row: 1/3;
+    }
+    .recent-session__details>.session-main {
+      grid-area: 1/4;
+    }
+    .recent-session__details>.session-effort {
+      grid-area: 2/4;
+      justify-content: flex-start;
+    }
+    .recent-session .session-combo-cell {
+      flex-flow: row wrap;
+    }
+    .recent-session .path-tags {
+      display: none;
+    }
   }
 }
 
@@ -2299,18 +2350,6 @@ button.usage-tile:is([aria-pressed=true],:focus-visible) {
   }
   .recent-panel {
     grid-column: auto;
-  }
-  /* The 1240px track widths add up to more than a tablet panel, which pushed the chevron under
-     the tag button; the flexible tracks give way here instead. */
-  /* The title keeps a readable minimum; the effort pills give way and wrap instead of
-     squeezing it to a column of single letters. */
-  .recent-session__details {
-    grid-template-columns: 64px 92px 62px minmax(120px,1fr) fit-content(190px) 76px 16px;
-    gap: var(--space-2);
-  }
-  .recent-session .session-effort {
-    flex-wrap: wrap;
-    gap: var(--space-1);
   }
   /* The title and project wrap at their hyphens and commas instead of being cut off. */
   .recent-session .session-main :is(b,small) {
@@ -2382,14 +2421,18 @@ button.usage-tile:is([aria-pressed=true],:focus-visible) {
   .panel-wide {
     grid-column: auto;
   }
+  .recent-list {
+    display: block;
+  }
   .recent-session {
     grid-template-columns: minmax(0,1fr) var(--control-height-touch);
   }
   /* The title and project take the full row; agent, tokens and cost sit on a second line, so a
      model name is never broken mid-word in a narrow column. */
   .recent-session__details {
+    grid-column: auto;
     grid-template-columns: max-content minmax(0,1fr) 15px;
-    row-gap: var(--space-1-5);
+    gap: var(--space-1-5) var(--space-2);
   }
   .recent-session__details .session-main {
     grid-column: 1/3;

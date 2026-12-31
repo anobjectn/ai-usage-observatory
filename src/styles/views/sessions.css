@@ -1559,7 +1559,7 @@
   bottom: auto;
 }
 
-.session-table :is(.session-col--quota,.session-col--pwd,.session-col--tokens,.session-col--cost) {
+.session-table :is(.session-col--quota,.session-col--activity,.session-col--pwd,.session-col--tokens,.session-col--cost) {
   padding-left: var(--space-2-5);
   padding-right: var(--space-2-5);
 }
@@ -1608,6 +1608,11 @@
 .session-table .session-activity {
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
+}
+.session-table .session-activity time {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
 }
 
 .session-table .agent-pill {

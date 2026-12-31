@@ -48,7 +48,7 @@ import { useInsights } from "./data/insights";
 import { useActivityCache } from "../components/activity-settings";
 import { PatternExplanation, PatternScope, patternTitle } from "./data/pattern-copy";
 import { dataHref, viewHref, sessionHref } from "../app/preferences";
-import { formatMoney, formatCompact, SessionDateStamp, formatSessionDate } from "../app/format";
+import { formatMoney, formatCompact, SessionDateStack, SessionDateStamp, formatSessionDate } from "../app/format";
 import {
   metricTotals,
   selectedDailyRows,
@@ -837,7 +837,7 @@ export function Overview({
                     </span>
                     <span className="recent-session__activity">
                       {session.metadata?.lastActivity ? (
-                        <SessionDateStamp value={session.metadata.lastActivity} />
+                        <SessionDateStack value={session.metadata.lastActivity} />
                       ) : (
                         "—"
                       )}

@@ -41,7 +41,7 @@ import {
   sessionPageSizeOptions,
   type SessionPageSize,
 } from "../app/preferences";
-import { formatCompact, DateStamp, SessionDateStamp, formatWarpCredits, formatMoney } from "../app/format";
+import { formatCompact, DateStamp, SessionDateStack, formatWarpCredits, formatMoney } from "../app/format";
 import {
   sessionSearchMatcher,
   sessionQuotaDividers,
@@ -603,7 +603,7 @@ export function Sessions({
                     <td className="session-col session-col--activity" data-label="Active">
                       <span className="session-activity">
                         {session.metadata?.lastActivity
-                          ? <SessionDateStamp value={session.metadata.lastActivity} />
+                          ? <SessionDateStack value={session.metadata.lastActivity} />
                           : "—"}
                       </span>
                     </td>

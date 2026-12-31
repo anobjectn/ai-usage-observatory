@@ -79,6 +79,17 @@ export function SessionDateStamp({ value }: { value: string }) {
   return <time dateTime={value}>{formatSessionDate(value)}</time>;
 }
 
+/** The same stamp in two parts, so a narrow column can put the time under the day. */
+export function SessionDateStack({ value }: { value: string }) {
+  if (!Number.isFinite(Date.parse(value))) return <>—</>;
+  const { day, time, period } = compactDateParts(value);
+  return (
+    <time dateTime={value}>
+      <span>{day}</span> <span>{time}{period}</span>
+    </time>
+  );
+}
+
 export const formatPromptTimestamp = (value: string | null) =>
   value
     ? new Date(value).toLocaleString(undefined, {

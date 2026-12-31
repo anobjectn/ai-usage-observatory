@@ -810,18 +810,20 @@ td>small {
   margin-left: var(--space-1-5);
 }
 
-/* The ledger keeps nine named columns under every sort. Quota gets enough room for value-first readings; Verdict stays narrow because its rows contain one compact badge. */
+/* The ledger keeps nine named columns under every sort. Columns whose content has a known size are
+   set in pixels, so all the width left after the model goes to the working directory, the one
+   value that is usually cut. */
 .table-panel .session-table {
   table-layout: fixed;
   min-width: 1100px;
 }
 
 .table-panel .session-table col.session-col--quota {
-  width: 5.5%;
+  width: 80px;
 }
 
 .table-panel .session-table col.session-col--activity {
-  width: 12%;
+  width: 106px;
 }
 
 .table-panel .session-table col.session-col--model {
@@ -829,29 +831,29 @@ td>small {
 }
 
 .table-panel .session-table col.session-col--pwd {
-  width: 19.5%;
+  width: auto;
 }
 
 /* Wide enough for "38M total" and "308:1 carry" to stay on one line each. */
 .table-panel .session-table col.session-col--tokens {
-  width: 10%;
+  width: 116px;
 }
 
 .table-panel .session-table col.session-col--cost {
-  width: 7.5%;
+  width: 88px;
 }
 
 /* Wide enough for the "Unrated" label, which the cards show too. */
 .table-panel .session-table col.session-col--verdict {
-  width: 7%;
+  width: 82px;
 }
 
 .table-panel .session-table col.session-col--actions {
-  width: 6.5%;
+  width: 74px;
 }
 
 .table-panel .session-table col.session-col--toggle {
-  width: 4%;
+  width: 46px;
 }
 
 .session-quota-balance-header {

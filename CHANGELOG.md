@@ -5,6 +5,16 @@ All notable changes to AI Usage Observatory are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- See more of each path in **Sessions**. Dates and times now take two lines, and the working directory gets most of the space this frees.
+
+### Fixed
+
+- Read **Latest sessions** on Overview without overlapping columns. Agent labels no longer run into the model name, and model and effort labels line up on the right. In narrow windows, they move under the model name instead of being cut off.
+
 ## [1.47.0] - 2026-12-28
 
 ### Added
